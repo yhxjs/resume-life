@@ -1,16 +1,23 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
+import { availableParallelism } from "node:os";
+
+const ciOrWindows = process.env.CI === "true" || process.platform === "win32";
 
 export default defineConfig({
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     environment: "node",
     globals: true,
-    // 测试可能启动 PDF/OCR/崩溃恢复子进程；Windows 限为两个 worker，
-    // 减少单 worker 的总耗时，同时控制并行子进程对 CPU 和磁盘的争用。
-    maxWorkers: process.platform === "win32" ? 2 : 4,
-    // Windows CI coverage is slow under concurrent SQLite and subprocess work.
-    testTimeout: process.platform === "win32" ? 30_000 : 5_000,
+    // PDF/OCR/崩溃恢复测试还会启动子进程；CI 和 Windows 至多两个 worker，
+    // 并且不超过可用 CPU，避免大载荷测试争用托管 runner 的资源。
+    maxWorkers: Math.min(availableParallelism(), ciOrWindows ? 2 : 4),
+    // CI 包含多 MiB 检查点与完整分页的功能验证，沿用 Windows 的 30s 预算。
+    // 检索耗时由独立基准测量；生产请求时限不受测试配置影响。
+    testTimeout: ciOrWindows ? 30_000 : 5_000,
+    // SQLite 夹具建库和磁盘清理同样受 CI/Windows I/O 波动影响，
+    // hook 使用与正文相同的 30s 上限；本地其它平台保留默认 10s。
+    hookTimeout: ciOrWindows ? 30_000 : 10_000,
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "lcov"],

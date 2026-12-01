@@ -8,6 +8,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Git 工作约定
+
+- 在现有主分支 `main` 上修改和提交；除非用户明确要求，不要创建或推送新分支。
+
 ## 项目架构约定
 
 - **SQL 所有权**：applications/resumes/reviews/backup 等域的 SQL 收口在 `src/lib` 领域模块；`bank`/`notebook`/`interviews`/`intros`/`tools` 等域由 route 内联 SQL（见 `src/app/api`）。新增查询/写入路径优先落 `src/lib`；被 ≥2 个 route 共用的写路径**必须**落 lib，并沿用 `ApplicationInputError→400 / 其余→500` 的错误收口约定（参考 `src/lib/applications.ts` 头注）。多表写入一律用 `inTransaction`（BEGIN IMMEDIATE）包事务。

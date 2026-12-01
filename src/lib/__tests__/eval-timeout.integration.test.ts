@@ -9,6 +9,12 @@ import path from "node:path";
 const directories: string[] = [];
 const servers: Server[] = [];
 const syntheticKey = "synthetic-timeout-key-never-a-real-credential";
+// 期限包含首次调用的 SQLite/HTTP 初始化；给 Windows CI 留出收到响应头的余量，
+// 同时让相同的真实 SSE 延迟明确落在短、长期限之间。
+const shortTimeoutMs = 5_000;
+const responseDelayMs = 10_000;
+const longTimeoutMs = 30_000;
+const fixtureProcessTimeoutMs = 45_000;
 
 async function delayedService() {
   const requests: { closedBeforeReply: boolean }[] = [];
@@ -25,7 +31,7 @@ async function delayedService() {
         "data: [DONE]",
         "",
       ].join("\n\n"));
-    }, 1500);
+    }, responseDelayMs);
     res.once("close", () => {
       request.closedBeforeReply = !res.writableEnded;
       clearTimeout(timer);
@@ -64,7 +70,7 @@ export default { ...base, root: ${JSON.stringify(process.cwd())}, test: { ...bas
   child.stdout.on("data", data => { text += data; });
   child.stderr.on("data", data => { text += data; });
   const code = await new Promise<number | null>((resolve, reject) => {
-    const timer = setTimeout(() => { child.kill(); reject(new Error("Timeout integration fixture exceeded 20s")); }, 20_000);
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`Timeout integration fixture exceeded ${fixtureProcessTimeoutMs}ms`)); }, fixtureProcessTimeoutMs);
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("exit", status => { clearTimeout(timer); resolve(status); });
   });
@@ -91,19 +97,19 @@ afterEach(async () => {
 describe("评测期限的实际调用边界（仅本地合成 SSE）", () => {
   it("相同延迟在短期限下取消，在较长期限下完成，保留两份真实报告", async () => {
     const service = await delayedService();
-    const short = await runEvaluation("500", true, service.url);
+    const short = await runEvaluation(String(shortTimeoutMs), true, service.url);
     expect(short.code).toBe(1);
-    expect(short.read("summary")).toMatchObject({ status: "failed", timeoutMs: 500, recordedSamples: 1, missingSamples: 0 });
-    expect(short.read("delayed-answer")).toMatchObject({ timeoutMs: 500, protocol: "error", failureStage: "call", raw: null, callDeadlineExceeded: true, observedHttpStatuses: [200] });
+    expect(short.read("summary")).toMatchObject({ status: "failed", timeoutMs: shortTimeoutMs, recordedSamples: 1, missingSamples: 0 });
+    expect(short.read("delayed-answer")).toMatchObject({ timeoutMs: shortTimeoutMs, protocol: "error", failureStage: "call", raw: null, callDeadlineExceeded: true, observedHttpStatuses: [200] });
     expect(service.requests).toEqual([{ closedBeforeReply: true }]);
 
-    const longer = await runEvaluation("5000", true, service.url);
+    const longer = await runEvaluation(String(longTimeoutMs), true, service.url);
     expect(longer.code).toBe(0);
-    expect(longer.read("summary")).toMatchObject({ status: "completed", timeoutMs: 5000, recordedSamples: 1, missingSamples: 0, semanticQuality: "pending-human-review" });
-    expect(longer.read("delayed-answer")).toMatchObject({ timeoutMs: 5000, protocol: "pass", failureStage: null, raw: '{"accepted":true}', callDeadlineExceeded: false, observedHttpStatuses: [200] });
+    expect(longer.read("summary")).toMatchObject({ status: "completed", timeoutMs: longTimeoutMs, recordedSamples: 1, missingSamples: 0, semanticQuality: "pending-human-review" });
+    expect(longer.read("delayed-answer")).toMatchObject({ timeoutMs: longTimeoutMs, protocol: "pass", failureStage: null, raw: '{"accepted":true}', callDeadlineExceeded: false, observedHttpStatuses: [200] });
     expect(longer.read("delayed-answer").semanticReviewItems[0].verdict).toBe("pending");
     expect(service.requests).toEqual([{ closedBeforeReply: true }, { closedBeforeReply: false }]);
-  }, 45_000);
+  }, 2 * fixtureProcessTimeoutMs + 5_000);
 
   it.each([false, true].flatMap(live => ["", "300001"].map(timeoutMs => ({ live, timeoutMs }))))(
     "无效期限保留失败汇总且零调用、零数据库：live=$live，timeout=$timeoutMs", async ({ live, timeoutMs }) => {
@@ -115,7 +121,7 @@ describe("评测期限的实际调用边界（仅本地合成 SSE）", () => {
       expect(service.requests).toEqual([]);
       expect(fs.existsSync(path.join(result.output, "data"))).toBe(false);
       expect(fs.existsSync(path.join(result.output, "delayed-answer.json"))).toBe(false);
-    }, 25_000,
+    }, fixtureProcessTimeoutMs + 5_000,
   );
 
   it("非默认期限的快照只记录参数，不调用模型或创建数据库", async () => {
@@ -126,5 +132,5 @@ describe("评测期限的实际调用边界（仅本地合成 SSE）", () => {
     expect(result.read("delayed-answer")).toMatchObject({ timeoutMs: 120_000, protocol: "not-run", raw: null, callDeadlineExceeded: null });
     expect(service.requests).toEqual([]);
     expect(fs.existsSync(path.join(result.output, "data"))).toBe(false);
-  }, 25_000);
+  }, fixtureProcessTimeoutMs + 5_000);
 });

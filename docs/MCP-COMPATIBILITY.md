@@ -1,6 +1,44 @@
 # MCP 本机 Host 兼容验证与 Tasks 评估
 
-核查日期：2026-11-26。范围仅限本机 stdio、合成数据和独立 Host 配置。本页记录 Inspector 验收及协议扩展评估；Codex 的真实 Host 验收由 `check:mcp:codex` 单独负责。
+核查日期：2026-12-01。范围仅限本机 stdio、合成数据和独立 Host 配置。本页记录 Inspector 验收及协议扩展评估；Codex 的真实 Host 验收由 `check:mcp:codex` 单独负责。
+
+## 2026-12-01：DB v18 发布验收
+
+本次从提交 `a3b484ad5b220197f44e33e1eb569aa6cdbff672` 启动 GitHub 托管 Windows/Linux 验收。[首轮运行](https://github.com/yhxjs/resume-life/actions/runs/46587933481) 和第二轮运行 `46591529645` 在 MCP 测试阶段发现下列问题，均未到达 Inspector 检查，不计为通过：
+
+- Windows 的仓库增量采集误将已删除文件标为 `not-captured`。目录配置使用 `realpathSync`，删除检查原用 `fs/promises.realpath` 的原生解析；两者对盘符大小写和 `RUNNER~1` 这类 8.3 短路径的输出不同。修复后使用与目录配置相同语义的回调版 `realpath`，按平台路径规则比较，仍拒绝根目录、祖先目录和子目录中的符号链接重定向。盘符及真实短路径的采集→删除→预览→保存回归用例均在修复前复现失败、修复后通过。
+- Linux 的大载荷功能测试在并发运行时超过默认 5 秒，包括超过 100 页的材料比较、超过 32 MiB 的草稿和检查点、转义正文的请求大小检查。CI 的 worker 数限制为可用 CPU 数且最多 2 个，统一沿用 Windows 的 30 秒功能测试预算；本地 Linux 保留原默认值。保留全部数据规模、分页、大小边界和快照断言，生产请求时限不变；耗时结论继续由独立检索基准提供。
+
+验收时提交为 `e511aad71fdd9db4ab8dd1c0c99505e17909f5ac`，包含路径修复、CI 配置修复及回归用例的严格类型修正。托管运行 `46595964001` 的 Windows/Linux 两个 job 均为 `success`，报告与日志已归档。本机补充验证包括首批双平台 196 项相关测试、CI 配置下的 WSL2 261 项测试、Windows 最终仓库更新 10 项测试，以及改动文件的 ESLint。中间运行 `46593698127`、`46594743933` 在后续本机检查发现尚需修正的短路径或测试类型问题后主动取消，不作为验收证据。上述临时分支、关联 tag 和运行记录随后按要求清理，改动合并为主线提交；这里的提交和运行编号仅标识本机历史归档，不作为当前可下载的远端证据。
+
+| 最终 CI 检查 | Windows | Linux |
+| --- | --- | --- |
+| MCP 测试 | 30 文件，1,028 通过、1 跳过 | 30 文件，1,028 通过、1 跳过 |
+| 领域及设置相关测试 | 27 文件，979 通过 | 27 文件，979 通过 |
+| 任务管理器 Playwright | 2 通过 | 2 通过 |
+| 工具契约、工作流示例、类型检查、生产构建 | 全部通过 | 全部通过 |
+
+两平台跳过的是各自不适用的用例：Windows 跳过 POSIX 前台进程组 SIGINT，Linux 跳过 Windows 8.3 短路径；没有为取得通过而跳过失败用例。能力契约仍为 171 工具（104 只读、64 写入、3 模型）和 30 工作流。本次是现有 MCP 矩阵验收，未将它表述为全项目 `check:release` 的全量运行；构建仍有既有的动态文件系统 tracing 警告。
+
+两平台的 Inspector 报告均为 `ok:true`，由该次 GitHub Actions 运行生成并已下载归档。两者均为服务 1.7.0、DB v18、项目 Node 24.21.0、Inspector Node 24.22.1；legacy / modern 均发现 104 个只读工具，并通过实际写入、同键重放、并发冲突、PDF 分页与本地 OCR、任务取消和执行进程中断验证。SDK fallback 探针是补充协议检查，不计为额外 Host。
+
+| 托管 runner | Inspector 实际调用数 | 每代 PDF / OCR | 受测源码清单 SHA-256（1,501 文件） |
+| --- | ---: | --- | --- |
+| `windows-latest` | 114 | 26,503 字节 / 127 个识别字符 | `1cb05cc36deec796ec39ee95f0d9110386922e6124710814b5fe42f78176e823` |
+| `ubuntu-latest` | 110 | 21,483 字节 / 128 个识别字符 | `2ea45f18d3c14699be3273846bd16eb84644360fb8cbb2ef002b602a6287c7f8` |
+
+平台 checkout 的换行符和 PDF 字体不同，所以不要求源码字节摘要或 PDF 字节一致；两份报告绑定同一提交，且分别校验执行前后源码未改变、每个产物与其回执哈希一致。四个取消竞争场景均由提交先完成，已提交结果仍可读取；先取消或杀死执行进程的场景无提交回执，同键也未重新执行。测试仅用合成数据，不改用户 Host 配置，不调用模型。
+
+| 本机归档（`.test-artifacts/mcp-20261201/`） | GitHub artifact ID | 报告文件 SHA-256 |
+| --- | ---: | --- |
+| `ci-windows/ci-report.json` | `15462209331` | `e1581b5890224aa4758e5a46d2df1acfefbd7033c596ae71992cd60ba810f9f3` |
+| `ci-linux/ci-report.json` | `15461982261` | `74dd42b3164ecb3c374a7bb6403acfa56f05f04908cdb3fb8dfa07afda2c3b19` |
+
+归档产物名分别为 `mcp-hosts-windows-latest-e511aad71fdd9db4ab8dd1c0c99505e17909f5ac` 和 `mcp-hosts-ubuntu-latest-e511aad71fdd9db4ab8dd1c0c99505e17909f5ac`。本机同目录保留 `ci-final-run.json`、`ci-final-artifacts.json`、两份 `ci-*-final.log` 以及完整性核查 `acceptance-manifest.json`。历史本机 Codex Host 验收仍保留在下文，本轮没有将它冒充为同提交的新测试。
+
+长正文检索已在同一最终提交 `e511aad` 上分别于 Windows 与 WSL2 原生目录复验，数据库为 v18；完整结果和历史性能对照见 [2026-12-01 检索基准](MCP-SEARCH-BENCHMARK.md#2026-12-01当前提交复验db-v18)。报告保留各自的源码哈希和工作树状态。
+
+以下 1.7 / 1.6 章节保留当时的本机报告，其中的旧数据库记录不替代本次 v18 验收。
 
 ## 1.7 验收范围与复跑方法
 

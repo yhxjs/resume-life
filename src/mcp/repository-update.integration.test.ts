@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { readContext, readAllPages } from "../../examples/mcp/helpers.mjs";
 
 type Bag = Record<string, unknown>;
@@ -195,12 +196,46 @@ it("observes deletion when every source file and project marker has disappeared"
   expect(db.prepare("SELECT COUNT(*) n FROM project_repository_evidence").get()).toEqual({ n: 6 });
 });
 
+it("observes a removed file with the configured root's Windows drive spelling", async () => {
+  // Windows realpathSync preserves the input drive casing; async realpath uses native casing.
+  const configuredRoot = process.platform === "win32" ? repository.charAt(0).toLowerCase() + repository.slice(1) : repository;
+  vi.stubEnv("RESUME_LIFE_MCP_REPO_ROOTS", JSON.stringify([configuredRoot]));
+  await seed();
+  fs.unlinkSync(path.join(repository, "removed.ts"));
+  await capture("next-capture", "base-capture");
+  const { basis, input } = await edit(source, [{ locator: locator("removed.ts"), action: "remove" }]);
+  expect(basis.value.changes).toContainEqual(expect.objectContaining({ locator: locator("removed.ts"), kind: "deleted" }));
+  await call("save_repository_evidence_update", input);
+  expect(db.prepare("SELECT COUNT(*) n FROM project_materials").get()).toEqual({ n: 2 });
+});
+
+it.skipIf(process.platform !== "win32")("observes deletions from a Windows short-name repository root", async () => {
+  // Pass the fixture path through the child environment, never shell interpolation.
+  const shortRoot = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], {
+    input: "$fixture = New-Object -ComObject Scripting.FileSystemObject\n$fixture.GetFolder($env:MCP_FIXTURE_ROOT).ShortPath\n",
+    env: { ...process.env, MCP_FIXTURE_ROOT: repository }, encoding: "utf8", windowsHide: true,
+  }).trim();
+  expect(fs.statSync(shortRoot).ino).toBe(fs.statSync(repository).ino);
+  vi.stubEnv("RESUME_LIFE_MCP_REPO_ROOTS", JSON.stringify([shortRoot]));
+  const base = await seed();
+  fs.unlinkSync(path.join(repository, "removed.ts"));
+  await capture("next-capture", "base-capture");
+  const removed = base.value.files.find(file => file.locator.endsWith("/removed.ts"))!;
+  const { basis, input } = await edit(source, [{ locator: removed.locator, action: "remove" }]);
+  expect(basis.value.changes).toContainEqual(expect.objectContaining({ locator: removed.locator, kind: "deleted" }));
+  await call("save_repository_evidence_update", input);
+  expect(db.prepare("SELECT COUNT(*) n FROM project_materials").get()).toEqual({ n: 2 });
+});
+
 it("does not follow replacement directory links and enforces the complete read dependency set", async () => {
   await seed();
   const { observeMissingRepositoryFile } = await import("@/lib/repo-scanner/source-presence");
   const outside = path.join(directory, "outside"); fs.mkdirSync(outside);
   fs.symlinkSync(outside, path.join(repository, "redirect"), process.platform === "win32" ? "junction" : "dir");
   expect(await observeMissingRepositoryFile(repository, "redirect/missing.ts")).toBe("not-captured");
+  expect(await observeMissingRepositoryFile(path.join(repository, "redirect"), "missing.ts")).toBe("not-captured");
+  fs.mkdirSync(path.join(outside, "nested"));
+  expect(await observeMissingRepositoryFile(path.join(repository, "redirect", "nested"), "missing.ts")).toBe("not-captured");
   expect(await observeMissingRepositoryFile(repository, "../outside/missing.ts")).toBe("not-captured");
   const tools = ["get_project", "list_project_materials", "get_project_material_context", "get_repository_catalog", "get_repository_capture", "get_repository_evidence_diff"];
   await capture("next-capture", "base-capture");

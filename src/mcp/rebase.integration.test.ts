@@ -348,6 +348,7 @@ it("continues chunked captures and comparisons under a writer lock, and invalida
   } finally { if (writer.isTransaction) writer.exec("ROLLBACK"); writer.close(); }
 });
 
+// The 32 MiB fixture exercises bounded previews, not a 5s end-to-end latency contract.
 it("reads an oversized formal draft preview and its details on a WAL snapshot while a writer is active", async () => {
   const { captureResumeDraft, getResumeDraftContext, previewResumeDraftEdit } = await import("@/lib/mcp-resume-draft");
   const { mcpContextRevision } = await import("@/lib/mcp-context");
@@ -378,7 +379,7 @@ it("reads an oversized formal draft preview and its details on a WAL snapshot wh
     writer.exec("COMMIT");
     expect(() => previewResumeDraftEdit(input, {}, detail)).toThrowError(expect.objectContaining({ code: "CONFLICT" }));
   } finally { if (writer.isTransaction) writer.exec("ROLLBACK"); writer.close(); }
-});
+}, 30_000);
 
 it("persists oversized comparisons through the normal client and reads pinned conflict details", async () => {
   const rows = (size: number) => Array.from({ length: 50 }, (_, i) => ({ id: `row-${i}`, school: "school", degree: "", field: "", start: "", end: "", description: "a".repeat(size) }));

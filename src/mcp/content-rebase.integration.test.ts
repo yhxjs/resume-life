@@ -346,6 +346,7 @@ it("reads cached capture and comparison pages while another connection holds the
   } finally { writer.exec("ROLLBACK"); writer.close(); }
 });
 
+// Building 10,000 provenance markers and reading 100+ pages exceeds the default 5s on CI.
 it("pages a large cached material report without reloading or serializing its full bodies", async () => {
   const source = "[表格]\n[表格结束]\n".repeat(5000);
   const tableProvenance = { version: 1 as const, format: "docx" as const, offsetUnit: "utf16" as const,
@@ -378,7 +379,7 @@ it("pages a large cached material report without reloading or serializing its fu
   expect(serializations).toHaveBeenCalled();
   expect(largeSerializations).toBe(0);
   expect(JSON.parse(text)).toMatchObject({ original: { content }, proposed: { content, title: "renamed" }, blockers: [] });
-});
+}, 30_000);
 
 it.each(["insert", "update", "delete"])("invalidates cached material pages after a provenance %s from another connection", async change => {
   const provenance = String(db.prepare("SELECT provenance FROM project_material_table_provenance WHERE material_id=?").get(materialId)!.provenance);

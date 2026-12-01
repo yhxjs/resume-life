@@ -1,36 +1,8 @@
 name: MCP checks
 on:
-  pull_request:
-    paths:
-      - 'src/mcp/**'
-      - 'src/lib/**'
-      - 'scripts/*mcp*.mjs'
-      - 'scripts/mcp-host-dependencies/**'
-      - 'src/app/api/applications/**'
-      - 'src/app/api/bank/**'
-      - 'src/app/api/drills/**'
-      - 'src/app/api/projects/**'
-      - 'src/app/api/interviews/**'
-      - 'src/app/api/notebook/**'
-      - 'src/app/api/reviews/**'
-      - 'src/app/api/intros/**'
-      - 'src/app/api/resumes/**'
-      - 'src/app/api/templates/**'
-      - 'src/app/api/upload/**'
-      - 'src/app/api/tools/**'
-      - 'src/app/api/settings/mcp/**'
-      - 'src/app/settings/**'
-      - 'src/components/settings/**'
-      - 'tests/e2e/mcp*.spec.ts'
-      - 'tests/e2e/global-setup.ts'
-      - 'playwright.config.ts'
-      - 'examples/mcp/**'
-      - 'docs/MCP*.md'
-      - 'README.md'
-      - 'package*.json'
-      - 'tsconfig.json'
-      - 'vitest*.mts'
-      - '.github/workflows/mcp.yml'
+  push:
+    tags:
+      - '**'
   workflow_dispatch:
 permissions:
   contents: read
