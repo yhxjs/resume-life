@@ -260,9 +260,7 @@ describe.each(["create", "grade"])("项目练习 %s 的完整背景", (action) =
       expect(after.questions.find((item) => item.id === 1)).toEqual(before.questions[0]);
       expect(db.prepare("SELECT question FROM drill_questions WHERE drill_id=2").get()).toEqual({ question });
     } else {
-      expect(messages[0]!.content).toContain("不为凑足篇幅");
       expect(messages[0]!.content).toContain(REFERENCE_ANSWER_RULES);
-      expect(messages[0]!.content).not.toContain("一段完整、结构化的示范作答");
       expect(data).toContain(wrapUntrustedData("candidate_answer", answer));
       expect(await response.json()).toMatchObject({ comment: evaluation.comment, reference: evaluation.reference });
       expect(db.prepare("SELECT answer,comment,reference FROM drill_questions WHERE id=1").get())

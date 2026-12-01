@@ -282,7 +282,7 @@ test("editor preview supports Ctrl + wheel zoom and mouse panning", async ({ pag
   if (box) {
     // 按住空格键触发抓手平移
     await page.keyboard.down("Space");
-    await expect(viewport).toHaveClass(/cursor-grab/);
+    await expect(viewport).toHaveCSS("cursor", "grab");
 
     const startX = box.x + box.width / 2;
     const startY = box.y + box.height / 2;
@@ -299,7 +299,7 @@ test("editor preview supports Ctrl + wheel zoom and mouse panning", async ({ pag
 
     await viewport.evaluate((el) => { el.scrollLeft = 0; el.scrollTop = 0; });
     await page.keyboard.down("Control");
-    await expect(viewport).toHaveClass(/cursor-grab/);
+    await expect(viewport).toHaveCSS("cursor", "grab");
 
     await page.mouse.move(startX, startY);
     await page.mouse.down();

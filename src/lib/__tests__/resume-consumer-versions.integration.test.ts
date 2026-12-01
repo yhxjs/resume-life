@@ -110,7 +110,7 @@ it.each(["gentle", "mining", "series"])("%s 首题超长不展示、不创建记
   const { POST } = await import("@/app/api/interviews/route");
   const body = { resume_id: 1, resume_version_id: version.id, jd: "JD", style: mode, mode: mode === "series" ? "series" : "single" };
   const events = await (await POST(request(body))).text();
-  expect(events).toContain("不能超过 800 字符");
+  expect(events).toContain(`不能超过 ${INTERVIEW_QUESTION_MAX_CHARS} 字符`);
   expect(events).not.toContain("event: delta");
   expect(events).not.toContain("event: done");
   for (const table of ["interviews", "interview_series", "interview_turns"]) {
@@ -121,7 +121,6 @@ it.each(["gentle", "mining", "series"])("%s 首题超长不展示、不创建记
   expect(retried).toContain(`event: delta\ndata: ${JSON.stringify({ text: question })}`);
   expect(retried).toContain("event: done");
   expect(db.prepare("SELECT question FROM interview_turns").get()).toEqual({ question });
-  expect(model.stream.mock.calls[0]![1][0].content).toContain("不超过 800 字符");
 });
 
 it("进阶面试下一轮沿用首轮绑定版本", async () => {

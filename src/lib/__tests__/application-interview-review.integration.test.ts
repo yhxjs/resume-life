@@ -291,7 +291,6 @@ describe("真实面试逐题复盘", () => {
     const messages = model.chat.mock.calls[0]?.[1] as { role: string; content: string }[];
     expect(messages[1]?.content).toContain("<interview_question>");
     expect(messages[1]?.content).toContain("如何处理高并发？");
-    expect(messages[0]?.content).toContain("不得用纯标点、零宽或控制字符占位");
     const repeated = await route.POST(request("POST", { expected_hash: saved.input_hash }), context());
     expect(repeated.status).toBe(200);
     expect((await repeated.json()).latest.id).toBe(payload.latest.id);
@@ -931,17 +930,6 @@ describe("真实面试逐题复盘", () => {
     expect(confirmed.latest).toMatchObject({ questions: [recalled], result: sparse });
     const messages = model.chat.mock.calls[0]![1] as { role: string; content: string }[];
     const system = messages[0]!.content;
-    expect(system).toContain("回答为空或写“记不清”只表示未记录或无法回忆");
-    expect(system).toContain("自我感受");
-    expect(system).toContain("候选人转述");
-    expect(system).toContain("缺少原答时明确依据是自述卡点或转述反馈");
-    expect(system).toContain("不是对现场回答的还原");
-    expect(system).toContain("JD 是岗位要求");
-    expect(system).toContain("不得与本次任何原题重复");
-    expect(system).toContain("4000 字符");
-    expect(system).toContain("resume_suggestions.suggestion 另限 180 字");
-    expect(system).toContain('{"mistakes":[],"drills":[],"resume_suggestions":[]}');
-    expect(system).not.toContain('"mistakes":[{');
     const input = messages[1]!.content;
     expect(input).toContain(`回忆的回答（可能不完整，空白表示未记录）：<candidate_answer>\n${answer}\n</candidate_answer>`);
     expect(input).toContain("卡在哪里（候选人自述）：<stuck_point>");

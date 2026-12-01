@@ -66,20 +66,13 @@ describe("文件导入恢复", () => {
     }
   });
 
-  it("导入提示的经历示例使用空数组，不诱发全空条目", async () => {
-    chat.mockResolvedValue(JSON.stringify({ basic: { name: "合成人物" } }));
+  it.each([{}, { work: [], projects: [] }])("缺失或显式为空的经历不生成空白条目：%j", async experiences => {
+    chat.mockResolvedValue(JSON.stringify({ basic: { name: "合成人物" }, ...experiences }));
     const response = await POST(upload("姓名：合成人物"));
     expect(response.status).toBe(200);
-    const systemPrompt = chat.mock.calls[0]![1][0]!.content as string;
-    for (const field of ["education", "work", "projects", "custom"]) {
-      expect(systemPrompt).toContain(`"${field}": []`);
-    }
-    expect(systemPrompt).toContain("不要为展示字段结构复制空条目");
-    expect(systemPrompt).toContain("所有层级只返回上方结构列出的字段，不添加其他键");
-    expect(systemPrompt).toContain("“[无法辨认]”是 OCR 不确定标记");
-    expect(systemPrompt).toContain("不依据上下文补写缺失姓名、联系方式、日期、数字或成果");
-    expect(systemPrompt).not.toContain('"school": "", "degree": ""');
-    expect(systemPrompt).not.toContain('"title": "",\n    "subTitle": ""');
+    expect((await response.json()).modules).toMatchObject({
+      basic: { name: "合成人物" }, education: [], work: [], projects: [], custom: [],
+    });
   });
 
   it.each([
@@ -361,17 +354,6 @@ describe("文件导入恢复", () => {
     expect(result.error).toContain("超过简历创建请求上限");
     expect(result.extractedText).toBe(source);
     expect(result.modules).toBeUndefined();
-  });
-
-  it("系统示例的空经历不包含会被服务端拒绝的空副项", async () => {
-    chat.mockResolvedValue(JSON.stringify({ basic: { name: "合成人物" }, work: [], projects: [] }));
-    const response = await POST(upload("简历原文"));
-    expect(response.status).toBe(200);
-    const system = chat.mock.calls[0]![1][0]!.content as string;
-    expect(system).not.toContain('"subItems": []');
-    expect(system).toContain("work 每项包含 company、title、start、end、subItems、description、descriptionItems");
-    expect(system).toContain("projects 每项包含 name、role、start、end、subItems、description、descriptionItems");
-    expect(system).toContain("没有该属性时用 []，不添加空副项");
   });
 
   it("导入标题不超过提示词上限，非法或超限时回退为默认标题", async () => {

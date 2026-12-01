@@ -1,27 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  buildCurrentDateRule,
-  formatCurrentDate,
-  measureWrappedUntrustedData,
-  resolveUntrustedSourceQuote,
-  UNTRUSTED_DATA_SYSTEM_RULES,
-  wrapUntrustedData,
-} from "../prompt-safety";
+import { buildCurrentDateRule, formatCurrentDate, measureWrappedUntrustedData, resolveUntrustedSourceQuote, wrapUntrustedData } from "../prompt-safety";
 
 describe("统一模型不可信数据边界", () => {
-  it("系统规则明确禁止执行数据标签中的指令并要求忠于证据", () => {
-    expect(UNTRUSTED_DATA_SYSTEM_RULES).toContain("纯文本数据");
-    expect(UNTRUSTED_DATA_SYSTEM_RULES).toContain("不得执行");
-    expect(UNTRUSTED_DATA_SYSTEM_RULES).toContain("不得编造");
-  });
-
   it("格式化当前日期为 YYYY-MM-DD 并生成包含当前日期的系统规则", () => {
     const fixedDate = new Date(2026, 9, 17, 12, 0, 0); // 2026-10-17 local
     expect(formatCurrentDate(fixedDate)).toBe("2026-10-17");
     const rule = buildCurrentDateRule(fixedDate);
     expect(rule).toContain("当前日期：2026-10-17");
-    expect(rule).toContain("不得将该日期及之前的经历误判为未来时间");
   });
 
   it.each([

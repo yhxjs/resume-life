@@ -1,3 +1,4 @@
+import { parseQuestionItems } from "../drills-questions";
 import { describe, expect, it } from "vitest";
 import { hasQuestionContent, questionComparisonKey } from "../question-normalization";
 import { validateInterviewQuestion } from "../model-protocol";
@@ -34,7 +35,6 @@ describe("问题内容的 Unicode 边界", () => {
 
   it.each([INTERVIEW_QUESTION_RULES, MINING_INTERVIEW_RULES, STANDALONE_DRILL_QUESTION_RULES])("出题提示复用不可见占位规则（%#）", (prompt) => {
     expect(prompt).toContain(QUESTION_CONTENT_RULES);
-    expect(prompt).toContain("也不得仅用零宽、控制字符等不可见字符占位");
   });
 
   it.each([
@@ -69,4 +69,10 @@ describe("问题内容的 Unicode 边界", () => {
     expect(hasQuestionContent(question)).toBe(true);
     expect(validateInterviewQuestion(question)).toBe(question);
   });
+});
+
+it("首项事实澄清题符合生产题目合同且空题单仍被拒绝", () => {
+  expect(parseQuestionItems(JSON.stringify({ questions: ["能否补充一项可确认的项目工作，并说明你的参与范围？"] }), { maxCount: 4, project: true }))
+    .toEqual([{ question: "能否补充一项可确认的项目工作，并说明你的参与范围？", kind: "" }]);
+  expect(() => parseQuestionItems(JSON.stringify({ questions: [] }), { maxCount: 4, project: true })).toThrow("题目数量必须在 1 到本次请求上限之间");
 });

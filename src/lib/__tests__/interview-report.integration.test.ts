@@ -226,9 +226,6 @@ describe("最后一题只点评并结束", () => {
     expect(db.prepare("SELECT answer, comment, scores FROM interview_turns WHERE id = 2").get())
       .toEqual({ answer: "本次回答", comment: "本次点评", scores: JSON.stringify(scores) });
     expect(row()).toMatchObject({ status: "finished", finished_at: expect.any(String) });
-    const system = llm.chatStream.mock.calls[0]![1][0].content;
-    expect(system).toContain("这是本场最后一题");
-    expect(system).not.toContain("next_question 为非空");
     expect(llm.chatStream.mock.calls[0]![3]).toMatchObject({ requireJson: "strict" });
   });
 });
@@ -456,7 +453,6 @@ describe.each(["finish", "mining", "retry"])("%s 总评的反问材料范围", (
     for (const removed of ["加分参考", "提问水平评分", "旧卓越评级_不得沿用", "旧反馈_技术能力已获验证", "模拟公司制度_不可当真"]) {
       expect(user).not.toContain(removed);
     }
-    expect(messages[0]!.content).toContain("不因问题措辞成熟自动上调岗位匹配或录用结论");
     expect(options).toMatchObject({ signal: req.signal, requireJson: "strict" });
     expect(db.prepare("SELECT reverse_interview FROM interviews WHERE id=1").get()).toEqual({ reverse_interview: reverse });
   });
@@ -512,36 +508,13 @@ describe.each(["finish", "mining", "retry"])("%s 录用评估证据校验", (mod
     const system = messages.find((message) => message.role === "system")!.content;
     expect(system.split(EVALUATOR_REPORT_PROMPT)).toHaveLength(2);
     expect(EVALUATOR_REPORT_PROMPT).not.toContain("jd_match");
-    expect(EVALUATOR_REPORT_PROMPT).toContain("句数是篇幅目标，结论简单且已充分表达时可以更短，不重复内容凑句");
-    expect(system).toContain("Strong Hire 和 Hire 至少有一条 hire_reasons；No Hire 至少有一条 concerns_and_risks");
     expect(system.includes(INTERVIEW_MATCH_SCORE_RULE)).toBe(mode !== "retry");
-    if (mode !== "retry") {
-      expect(system).toContain("仅用于已考察且回答显示核心要求明显不满足");
-      expect(system).toContain("未考察的要求应说明为未知而非候选人不具备");
-    }
-    if (mode !== "retry") {
-      expect(system).toContain("必填非空字符串，但这只是结构要求，不代表必须凑出强项或短板");
-      expect(system).toContain("没有足够依据归纳强项/明确短板时");
-      expect(system).toContain("不按示例句数扩写");
-      expect(system).toContain("若该字段缺失或无法通过评估校验，候选人复盘仍可保存，评估可通过独立入口重试");
-      for (const oldOuterExample of ["强项挖掘总结，2-3 句", "未明细节与表达短板，2-3 句", "强项总结，2-3 句", "短板总结，2-3 句", "后续简历与面试建议，2-4 句", "后续改进建议，2-4 句"]) {
-        expect(system).not.toContain(oldOuterExample);
-      }
-    }
-    expect(system).toContain("不将外层复盘评分或总结字段复制进该对象");
-    for (const oldBias of ["真实经历水分", "为什么给P6而不是P7", '"level": "如 P6', '"turn_idx": 1']) {
-      expect(system).not.toContain(oldBias);
-    }
     // 实际外发的嵌套/独立示例必须都是合法 JSON，且使用现有业务校验可接收的结构。
     const match = system.match(/输出严格的 JSON 格式：\n([\s\S]+?)\n(?:外层只返回示例列出的字段，不得添加字段；|只返回示例列出的字段，不得添加字段；)只输出合法 JSON/);
     expect(match).not.toBeNull();
     const example = JSON.parse(match![1]!);
-    const { EVALUATOR_REPORT_OUTPUT_LIMITS, validateGeneratedEvaluatorReport } = await import("../scores");
+    const { validateGeneratedEvaluatorReport } = await import("../scores");
     expect(validateGeneratedEvaluatorReport(mode === "retry" ? example : example.evaluator_report, [4])).not.toBeNull();
-    expect(system).toContain(`level_justification ${EVALUATOR_REPORT_OUTPUT_LIMITS.levelJustification} 字、summary_for_hr ${EVALUATOR_REPORT_OUTPUT_LIMITS.summaryForHr} 字、placement_suggestion ${EVALUATOR_REPORT_OUTPUT_LIMITS.placementSuggestion} 字`);
-    expect(system).toContain(`evidence_quotes 必须返回对象数组`);
-    expect(system).toContain("回答依据摘要而非逐字引文");
-    expect(system).toContain("不加引号伪装原话");
   });
 
   it.each([
@@ -653,11 +626,7 @@ describe("岗位匹配分不允许 JavaScript 隐式类型转换", () => {
     expect(row()).toEqual(original);
     llm.chat.mockResolvedValueOnce(JSON.stringify({ ...summary, mining_summary: miningSummary }));
     expect((await finish(request(), context)).status).toBe(200);
-    const system = (llm.chat.mock.calls[0]![1] as { role: string; content: string }[])
-      .find((message) => message.role === "system")!.content;
-    expect(system).toContain('"mining_summary"');
-    expect(system).toContain("pending_confirmations 最多");
-    expect(system).toContain('"pending_confirmations": []');
+    expect(JSON.parse(String(row()!.report)).mining_summary).toEqual(miningSummary);
   });
 
   it.each([

@@ -104,7 +104,9 @@ describe("没有可用源码的真实扫描接口", () => {
       expect(cli.run).toHaveBeenCalledOnce();
       const prompt = cli.run.mock.calls[0]![0].prompt as string;
       expect(prompt).toContain("SYNTHETIC_SAFE_SHALLOW_DOCUMENT");
-      expect(prompt).toContain("本代码库目录深度已达上限");
+      const source = prompt.match(/<repo_source>\n([\s\S]*?)\n<\/repo_source>/)![1]!;
+      const records = source.trim().split("\n").map(line => JSON.parse(line));
+      expect(records).toContainEqual(expect.objectContaining({ kind: "limit", repoNumber: 1, depthLimited: true }));
       expect(prompt).not.toContain("SYNTHETIC_UNREAD_DEEP_IMPLEMENTATION");
     } else {
       expect(body).toContain("event: error");

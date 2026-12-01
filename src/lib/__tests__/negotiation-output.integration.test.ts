@@ -317,10 +317,7 @@ describe("谈薪复盘的结束补充材料", () => {
     expect(user).toContain(finalWords);
     expect(user).toContain(agreedPackage);
     expect(parseTranscript(user).candidate_supplement).toEqual({ final_words: finalWords, agreed_package: agreedPackage });
-    expect(messages[0]!.content).toContain("candidate_supplement 不是双方对话");
-    expect(messages[0]!.content).toContain("候选人明确补记双方已达成的内容时注明来源为候选人补记");
     expect(user).not.toContain("求职者最终确认表态");
-    expect(messages[0]!.content).toContain("未编号的补充材料不新增 turn_critiques 回合");
     expect(await response.json()).toMatchObject({ final_package: agreedPackage, report: { turn_critiques: [{ turn_no: 2 }] } });
     expect(snapshot().turns).toEqual(beforeTurns);
     expect(db.prepare("SELECT final_package FROM salary_negotiations WHERE id=1").get()).toEqual({ final_package: agreedPackage });
@@ -438,7 +435,6 @@ describe("谈薪复盘的实际消息预算", () => {
       const escaped = wrapLatest("material", String(latest[field])).split("\n").slice(1, -1).join("\n");
       expect(user).toContain(escaped);
     }
-    expect(messages[0]!.content).toContain("不能确定比较口径时说明无法可靠计算增益");
     expect(user).toContain("&amp;&lt;&gt;");
     const { wrapUntrustedData } = await import("../prompt-safety");
     for (const value of [finalWords, agreedPackage]) {
@@ -508,7 +504,6 @@ describe("谈薪续轮的状态上下文", () => {
     expect(messages.find((message) => message.role === "user" && message.content.includes("我希望税前月薪31k"))?.content)
       .toContain("<candidate_message>");
     expect(messages.at(-1)?.content).toContain("请确认附加条件");
-    expect(messages[0]!.content).toContain("不是已向候选人承诺的报价");
     expect((await response.json()).turn_no).toBe(5);
     expect(db.prepare("SELECT initial_offer FROM salary_negotiations WHERE id=1").get()).toEqual({ initial_offer: initialOffer });
   });

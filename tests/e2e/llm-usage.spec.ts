@@ -100,3 +100,32 @@ test("设置页入口卡片显示本月调用次数并可跳转到用量统计",
   await entry.click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
 });
+
+test.describe("用量统计时区", () => {
+  test.use({ timezoneId: "Asia/Shanghai" });
+
+  test("浏览器时区随用量请求发送，单日和七天趋势日期正确", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-10-18T02:00:00.000Z") });
+    await page.goto("/settings/usage");
+    const weekResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/settings/llm-usage" && url.searchParams.get("from") === "2026-10-11T16:00:00.000Z";
+    });
+    await page.getByRole("button", { name: "近 7 天", exact: true }).click();
+    const response = await weekResponse;
+    expect(response.status()).toBe(200);
+    expect(new URL(response.url()).searchParams.get("timeZone")).toBe("Asia/Shanghai");
+    const week = await response.json();
+    expect(week.daily.map((row: { date: string }) => row.date)).toEqual([
+      "2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17", "2026-10-18",
+    ]);
+    await page.getByRole("button", { name: "自定义", exact: true }).click();
+    await page.getByLabel("起始日期").fill("2026-10-18");
+    const dayResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/settings/llm-usage"
+      && new URL(res.url()).searchParams.get("from") === "2026-10-17T16:00:00.000Z");
+    await page.getByLabel("结束日期").fill("2026-10-18");
+    const day = await (await dayResponse).json();
+    expect(day.daily).toHaveLength(1);
+    expect(day.daily[0].date).toBe("2026-10-18");
+  });
+});

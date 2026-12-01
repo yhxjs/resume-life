@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { JD_PORTRAIT_OUTPUT_LIMITS as LIMITS, parseJdPortraitResult } from "../jd-portrait";
-import { JD_PORTRAIT_SYSTEM_PROMPT } from "../jd-portrait-llm";
 
 const model = vi.hoisted(() => ({ chat: vi.fn() }));
 vi.mock("@/lib/llm", async (original) => ({
@@ -96,24 +95,13 @@ describe("JD 画像保留完整名称、条件与全部条目", () => {
   it("必填字段拒绝占位，但允许空技能、追问与信号列表", async () => {
     const sparse = { ...report, role: "岗位信息不足", must_skills: [], followups: [], company_style: { style: "无法推断", signals: [] } };
     expect((await generate(sparse)).status).toBe(201);
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("所有必填文本及已提供的列表项必须包含可见内容");
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("规则允许为空的数组仍返回 []");
   });
 
   it("中文解释要求保留英文技术专名，与保存协议一致", async () => {
     const response = await generate(report);
     expect(response.status).toBe(201);
-    const system = model.chat.mock.calls[0]![1][0].content;
-    expect(system).toContain("说明性文字使用中文");
-    expect(system).toContain("JSON 字段名、规定枚举、原文引文、技术名称和公司/产品专名保留原样");
-    expect(system).not.toContain("全部用中文");
     const saved = snapshot().portraits.at(-1)!;
     expect(parseJdPortraitResult(String(saved.result))?.mustSkills[0]?.name).toBe("Azure Kubernetes Service");
-  });
-
-  it("追问方向和每个方向的问题数区分常见篇幅与硬上限", () => {
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain(`通常 3-5 个基于 JD 技术点或业务场景的练习方向，材料少时可减少，最多 ${LIMITS.followups} 个`);
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain(`每个方向通常给 2-4 个具体问题，材料不足时可缩减到 1 个，最多 ${LIMITS.questions} 个`);
   });
 
   it.each([

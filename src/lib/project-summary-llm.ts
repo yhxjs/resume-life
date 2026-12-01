@@ -80,7 +80,7 @@ const PROJECT_SUMMARY_DIMENSION_RULES = `五维字段只填该维度已有的具
 稀疏材料的结构示意（不是本项目事实，不复制其中经历）：若材料只有“本人补充设备操作手册，产品未发布”，五维可为 overview=""、architecture=""、highlights=""、responsibilities="补充设备操作手册，产品未发布"、challenges=""。这项文档工作不同时变成技术亮点或困难；brief 若采用它则交代本人动作和产品未发布状态，achievement 保留本人动作，项目整体状态在 brief 统一说明。若材料实际提供模块、数据流或难点处理，则分别填对应维度，不能照示意留空。`;
 const PROJECT_SUMMARY_ARCHIVE_RULES = `未澄清的档案与原始材料冲突，只在直接相关的一个五维字段说明待核实，不散布到多个维度；无法确定归属时留空。简历字段省略或弱化有争议的说法，不选择更强结论，也不自动把旧成果作为本次可靠成果保留。已明确更正时采用更正后的事实，不要求复述撤回历史。`;
 const PROJECT_RESUME_ARCHIVE_RULES = `未澄清的档案与原始材料冲突，在 techStack、brief 和 achievements 中省略或弱化有争议的说法，不选择更强结论，也不自动把旧成果作为本次可靠成果保留。已明确更正时采用更正后的事实，不要求复述撤回历史。`;
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_V7_RULE = `${PROJECT_SUMMARY_ARCHIVE_RULES}未澄清职责冲突时，responsibilities并列档案与材料说法并标待核；brief/achievements只写材料独立支持的无争议个人工作，不选任一方为确定事实。‘未说明／需核对’仅为信息缺口，不是实际问题；没有实际问题和处理依据时challenges留空，不能把缺口改述后写入简历。功能实现和文档工作分别描述，仅当原文明确用途或配套关系时才关联；文档名称不添加材料未写的模块名或功能名。CSV、JSON等文件格式本身不是techStack；未说明实际使用的语言、框架、库或工具时techStack留空。`;
+export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_RULE = `${PROJECT_SUMMARY_ARCHIVE_RULES}未澄清职责冲突时，responsibilities并列档案与材料说法并标待核；brief/achievements只写材料独立支持的无争议个人工作，不选任一方为确定事实。‘未说明／需核对’仅为信息缺口，不是实际问题；没有实际问题和处理依据时challenges留空，不能把缺口改述后写入简历。功能实现和文档工作分别描述，仅当原文明确用途或配套关系时才关联；文档名称不添加材料未写的模块名或功能名。CSV、JSON等文件格式本身不是techStack；未说明实际使用的语言、框架、库或工具时techStack留空。`;
 
 const PROJECT_INDEPENDENT_USE_RULES = `独立采用检查：
 - brief 与 achievements 展示在同一项目标题下，共享项目名称和项目整体背景。明确有依据的项目整体发布状态只在 brief 说明一次，不在每条 achievement 末尾反复追加“项目尚未发布／尚未上线”。
@@ -102,7 +102,7 @@ ${PROJECT_INDEPENDENT_USE_RULES}`;
 
 export const PROJECT_SUMMARY_SYSTEM_PROMPT = `你是技术项目总结编辑。依据本次提供的材料整理项目档案，供简历与面试准备使用。
 ${PROJECT_SUMMARY_OUTPUT_RULES}
-${PROJECT_SUMMARY_ARCHIVE_CONFLICT_V7_RULE}
+${PROJECT_SUMMARY_ARCHIVE_CONFLICT_RULE}
 ${PROJECT_SOURCE_RULES}
 ${PROJECT_SCOPE_RULES}
 ${PROJECT_SUMMARY_DIMENSION_RULES}

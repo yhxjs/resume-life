@@ -84,3 +84,42 @@ test("真实动态简历：简历内容、同源生成器、动效预览与 ZIP 
     if (projectId !== null) await request.delete(`/api/projects/${projectId}`);
   }
 });
+
+test("项目删除后导出明确失败，移除失效选择后保留其余链接恢复导出", async ({ request }) => {
+  const marker = `失效项目导出${Date.now()}`;
+  const resumeResponse = await request.post("/api/resumes", { data: { title: marker } });
+  expect(resumeResponse.status()).toBe(201);
+  const resume = await resumeResponse.json() as { id: number };
+  const projectIds: number[] = [];
+  try {
+    for (const suffix of ["删除", "保留"]) {
+      const response = await request.post("/api/projects", { data: { name: `${marker}${suffix}` } });
+      expect(response.status()).toBe(201);
+      projectIds.push((await response.json()).id);
+    }
+    const duplicate = await request.post("/api/portfolio/export", { data: {
+      resumeId: resume.id, selectedProjects: [{ projectId: projectIds[0] }, { projectId: projectIds[0] }],
+    } });
+    expect(duplicate.status()).toBe(400);
+    const selectedProjects = projectIds.map((projectId) => ({ projectId, customLinks: { demoUrl: "https://example.invalid/keep" } }));
+    expect((await request.delete(`/api/projects/${projectIds[0]}`)).ok()).toBe(true);
+    const stale = await request.post("/api/portfolio/export", { data: { resumeId: resume.id, selectedProjects } });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).error).toContain("已不存在");
+
+    const sources = await (await request.get("/api/portfolio/sources")).json() as { projects: Array<{ id: number }> };
+    const remaining = selectedProjects.filter((selection) => sources.projects.some((project) => project.id === selection.projectId));
+    expect(remaining).toHaveLength(1);
+    const exported = await request.post("/api/portfolio/export", { data: { resumeId: resume.id, selectedProjects: remaining } });
+    expect(exported.status()).toBe(200);
+    expect(exported.headers()["content-type"]).toContain("application/zip");
+    const zip = await JSZip.loadAsync(await exported.body());
+    const html = await zip.file("index.html")!.async("string");
+    expect(html).toContain(`${marker}保留`);
+    expect(html).toContain("https://example.invalid/keep");
+    expect(html).not.toContain(`${marker}删除`);
+  } finally {
+    for (const id of projectIds) await request.delete(`/api/projects/${id}`);
+    await request.delete(`/api/resumes/${resume.id}`);
+  }
+});

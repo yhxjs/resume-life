@@ -21,7 +21,7 @@ test("模板选择弹窗可打开、过滤并回写选中模板", async ({ page 
 
   const classicCard = dialog.getByRole("button").filter({ hasText: "经典单栏" }).first();
   await expect(classicCard).toBeVisible();
-  // 缩略图骨架随卡片一起渲染（拆分后仍由 TemplateThumbnail 提供）
+  // 缩略图骨架随卡片一起渲染。
   await expect(classicCard.locator("div.aspect-\\[1\\/1\\.25\\]")).toBeVisible();
 
   // 关键词过滤

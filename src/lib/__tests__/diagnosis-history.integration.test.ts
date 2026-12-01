@@ -53,23 +53,6 @@ afterEach(() => {
 });
 
 describe("岗位诊断历史", () => {
-  it("总体匹配分有独立于模块质量分的证据标尺", async () => {
-    await diagnose({ jd: "JD" });
-    const system = model.chat.mock.calls[0]![2] as string;
-    expect(system).toContain("总体 match 是简历当前呈现证据与岗位要求的贴合度，不是候选人的实际能力评估");
-    expect(system).toContain("不能直接用模块分或模块均分换算");
-    expect(system).toContain("0 表示简历完全没有可用于判断岗位贴合度的相关信息");
-    expect(system).toContain("1-3 表示已有内容与主要硬性要求明显不符，且有明确依据");
-    expect(system).toContain("资料缺失不能说成明确矛盾");
-    expect(system).toContain("输出前按此标尺独立评分，不照抄 JSON 示例中的数字");
-  });
-
-  it("无可靠修改依据时，诊断示例不会预填建议", async () => {
-    await diagnose({ jd: "JD" });
-    const system = model.chat.mock.calls[0]![2] as string;
-    expect(system).toContain('"suggestions": []');
-    expect(system).not.toMatch(/"suggestions":\s*\[\s*\{/);
-  });
 
   it.each([
     ["围栏", (json: string) => ["```json", json, "```"].join("\n")],

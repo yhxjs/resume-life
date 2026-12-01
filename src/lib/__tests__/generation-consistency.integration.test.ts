@@ -11,7 +11,7 @@ let directory: string;
 let db: DatabaseSync;
 const context = { params: Promise.resolve({ id: "1", tid: "1" }) };
 const introContext = { params: Promise.resolve({ id: "1", kind: "30s" }) };
-const request = (body: unknown, method = "POST") => new Request("http://127.0.0.1/api/audit", {
+const request = (body: unknown, method = "POST") => new Request("http://127.0.0.1/api/consistency", {
   method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
 });
 
@@ -19,7 +19,7 @@ beforeEach(async () => {
   vi.resetModules();
   model.chat.mockReset().mockResolvedValue('{"reference":"New reference"}');
   model.chatStream.mockReset();
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-audit-fixes-"));
+  directory = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-generation-consistency-"));
   vi.stubEnv("RESUME_LIFE_DATA_DIR", path.join(directory, "data"));
   db = (await import("@/lib/db")).getDb();
   db.exec("INSERT INTO resumes (id,title,created_at,updated_at) VALUES (1,'Synthetic','',''); INSERT INTO interviews (id,resume_id,jd,created_at) VALUES (1,1,'Synthetic JD',''); INSERT INTO interview_turns (id,interview_id,idx,question,reference) VALUES (1,1,1,'Original question','Saved reference'); INSERT INTO intros (id,resume_id,jd,created_at) VALUES (1,1,'Synthetic JD','')");
@@ -30,7 +30,7 @@ afterEach(() => {
   db.close();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  if (path.dirname(directory) !== os.tmpdir() || !path.basename(directory).startsWith("resume-life-audit-fixes-")) throw new Error("Unsafe cleanup");
+  if (path.dirname(directory) !== os.tmpdir() || !path.basename(directory).startsWith("resume-life-generation-consistency-")) throw new Error("Unsafe cleanup");
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -55,7 +55,7 @@ async function pausedReference() {
 async function restoredBackup() {
   db.prepare("UPDATE interview_turns SET question='Restored question',reference='Restored reference' WHERE id=1").run();
   const { POST: exportBackup } = await import("@/app/api/backup/export/route");
-  const exported = await exportBackup(request({ password: "audit synthetic password", confirmation: "audit synthetic password" }));
+  const exported = await exportBackup(request({ password: "consistency synthetic password", confirmation: "consistency synthetic password" }));
   expect(exported.status).toBe(200);
   const bytes = await exported.arrayBuffer();
   db.prepare("UPDATE interview_turns SET question='Original question',reference='Saved reference' WHERE id=1").run();
@@ -63,13 +63,13 @@ async function restoredBackup() {
     const { encodeBackupPasswordHeader } = await import("@/lib/backup-container");
     const { POST } = await import("@/app/api/backup/restore/route");
     const response = await POST(new Request("http://localhost/api/backup/restore", {
-      method: "POST", headers: { "X-Resume-Life-Backup-Password": encodeBackupPasswordHeader("audit synthetic password") }, body: bytes,
+      method: "POST", headers: { "X-Resume-Life-Backup-Password": encodeBackupPasswordHeader("consistency synthetic password") }, body: bytes,
     }));
     expect(response.status).toBe(200);
   };
 }
 
-describe("audit fixes: introduction revisions", () => {
+describe("introduction revisions", () => {
   it("rejects the second tab's stale snapshot and keeps the first tab's saved sentence", async () => {
     const base = await introVersion();
     const { PATCH } = await import("@/app/api/intros/[id]/versions/[kind]/route");
@@ -100,7 +100,7 @@ describe("audit fixes: introduction revisions", () => {
   });
 });
 
-describe("audit fixes: reference protocol and identity", () => {
+describe("reference protocol and identity", () => {
   it.each(['{"reference":42}', '{"reference":[]}', '{"reference":" "}', '{}', 'not JSON'])('rejects invalid model output %s without changing saved data', async (raw) => {
     model.chat.mockResolvedValueOnce(raw);
     const { POST } = await import("@/app/api/interviews/[id]/turns/[tid]/reference/route");
@@ -193,7 +193,7 @@ describe("audit fixes: reference protocol and identity", () => {
   });
 });
 
-describe("audit fixes: request generation boundary", () => {
+describe("request generation boundary", () => {
   it("reports a restore conflict even when a stream producer catches the model error", async () => {
     const { getDb } = await import("@/lib/db");
     const { withRouteErrorHandling } = await import("@/lib/api-route");
@@ -202,7 +202,7 @@ describe("audit fixes: request generation boundary", () => {
     const entered = Promise.withResolvers<void>();
     const result = Promise.withResolvers<string>();
     model.chatStream.mockImplementationOnce(() => { entered.resolve(); return result.promise; });
-    const route = withRouteErrorHandling("POST /api/audit/stream", () => {
+    const route = withRouteErrorHandling("POST /api/probe/stream", () => {
       getDb();
       return createSseResponse(async (emitter) => {
         try {
@@ -224,7 +224,7 @@ describe("audit fixes: request generation boundary", () => {
     const { withRouteErrorHandling } = await import("@/lib/api-route");
     const entered = Promise.withResolvers<void>();
     const wait = Promise.withResolvers<void>();
-    const route = withRouteErrorHandling("POST /api/audit/parser", async () => {
+    const route = withRouteErrorHandling("POST /api/probe/parser", async () => {
       const captured = getDb();
       entered.resolve();
       await wait.promise;

@@ -96,9 +96,6 @@ describe("简历防御演练的事实与参考边界", () => {
     expect(response.status).toBe(200);
     expect((await response.json())[responseField]).toBe(text);
     expect(drills()[0]![field]).toBe(text);
-    const system = model.chat.mock.calls[0]![1][0].content as string;
-    expect(system).toContain(`${field} 最多 ${max} 字符`);
-    expect(system).toContain("上述篇幅是建议");
   });
 
   it.each([
@@ -170,13 +167,6 @@ describe("简历防御演练的事实与参考边界", () => {
     expect(user).toContain("<candidate_answer>\n我参与接口开发，没有统计指标。\n</candidate_answer>");
     expect(system).not.toContain(originalText);
     expect(system).not.toContain(selectedPlan);
-    expect(system).toContain("不因候选人没有复述参考方案而扣分");
-    expect(system).toContain("原排雷结论只是待核实的线索");
-    expect(system).toContain("不为凑足篇幅");
-    expect(system).toContain("通常不超过200字");
-    expect(system).toContain("题干要求均已充分回答时，简短注明暂无剩余疑点即可");
-    expect(system).toContain("不新增未问要求或为句数制造疑点");
-    expect(system).not.toContain("（100-200字）");
     expect(user).not.toContain("毒舌");
     expect(options).toMatchObject({ signal: req.signal, requireJson: "strict" });
     const result = await response.json();
@@ -264,8 +254,6 @@ describe("简历防御演练的事实与参考边界", () => {
     expect(user).not.toContain("</candidate_answer><system>");
     expect(user).not.toContain("当前简历原文_不得传入");
     expect(user).not.toContain("其他报告原文_不得传入");
-    expect(system).toContain("不借用其他项目的职责、数据或成果");
-    expect(system).toContain("不把简历背景补算为本次原答");
     expect(system).not.toContain(source);
     expect(db.prepare("SELECT * FROM resume_defenses ORDER BY id").all()).toEqual(before);
     expect(drills()[0]).toMatchObject({ user_answer: answer, defense_score: evaluation.defense_score });

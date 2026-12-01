@@ -48,13 +48,26 @@ const read = (name = "target.png") => getAvatar(new Request("http://localhost/ap
 const revision = "8f130bae-f339-493b-a69b-b41d9f471323";
 
 describe("单个头像的引用查询", () => {
-  it("清理单头像只查 EXISTS，不枚举全库正文", () => {
+  it("清理单头像不把无关历史正文读入 JavaScript", () => {
     historical([{ type: "summary", content: { text: "bulk-historical-content".repeat(24_000) } }]);
-    const prepare = vi.spyOn(database, "prepare");
+    const prepare = database.prepare.bind(database);
+    const materialized: unknown[] = [];
+    vi.spyOn(database, "prepare").mockImplementation(sql => {
+      const statement = prepare(sql);
+      const get = statement.get.bind(statement), all = statement.all.bind(statement);
+      vi.spyOn(statement, "get").mockImplementation((...args) => {
+        const row = get(...args); materialized.push(row); return row;
+      });
+      vi.spyOn(statement, "all").mockImplementation((...args) => {
+        const rows = all(...args); materialized.push(...rows); return rows;
+      });
+      return statement;
+    });
     const parse = vi.spyOn(JSON, "parse");
     storage.removeUnreferencedUploadByUrl("/api/uploads/target.png");
     expect(storage.readUploadFile("target.png")).toBeNull();
-    expect(prepare.mock.calls.some(([sql]) => sql.includes("SELECT EXISTS"))).toBe(true);
+    expect(materialized.length).toBeGreaterThan(0);
+    expect(JSON.stringify(materialized)).not.toContain("bulk-historical-content");
     expect(parse.mock.calls.some(([value]) => typeof value === "string" && value.includes("bulk-historical-content"))).toBe(false);
   });
 

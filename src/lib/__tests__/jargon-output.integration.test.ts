@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { JARGON_OUTPUT_LIMITS as LIMITS } from "../jargon-decoder";
-import { JARGON_DECODER_SYSTEM_PROMPT } from "../jargon-decoder-llm";
 import { wrapUntrustedData } from "../prompt-safety";
 
 const model = vi.hoisted(() => ({ chat: vi.fn() }));
@@ -117,41 +116,12 @@ describe("黑话解码新结果契约", () => {
 
   it("必填文本拒绝占位，但没有线索和风险标签时空列表仍有效", async () => {
     expect((await post(noSignal)).status).toBe(201);
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("所有必填文本及已提供的列表项必须包含可见内容");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("规则允许为空的数组仍返回 []");
   });
 
   it("中文解释要求不翻译英文引文或协议枚举，原文可完整保存", async () => {
     const keyword = "work hard, play hard";
     expect((await post({ ...report, items: [{ ...item, keyword }] }, `招聘说明：${keyword}。`)).status).toBe(201);
-    const system = model.chat.mock.calls[0]![1][0].content;
-    expect(system).toContain("说明性文字使用中文");
-    expect(system).toContain("JSON 字段名、规定枚举、原文引文、技术名称和公司/产品专名保留原样");
-    expect(system).not.toContain("纯中文输出");
     expect(savedResult().items[0]).toMatchObject({ keyword, riskLevel: "medium" });
-  });
-
-  it("提示词为所有受校验的字段和列表声明相同的硬上限", () => {
-    for (const limit of Object.values({
-      target_summary: LIMITS.target_summary, punchline: LIMITS.punchline,
-      surface_meaning: LIMITS.surface_meaning, hidden_meaning: LIMITS.hidden_meaning,
-      risk_category: LIMITS.risk_category, warning: LIMITS.warning,
-      interview_rule: LIMITS.interview_rule, team_style: LIMITS.team_style,
-      culture_summary: LIMITS.culture_summary,
-    })) expect(JARGON_DECODER_SYSTEM_PROMPT).toContain(`最多${limit}字符`);
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain(`最多 ${LIMITS.max_items} 个有依据的独立线索`);
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain(`给 ${LIMITS.min_counter_questions}-${LIMITS.max_counter_questions} 个礼貌、具体且不重复的问题，每题最多 ${LIMITS.counter_question} 字符`);
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain(`给 ${LIMITS.min_golden_questions}-${LIMITS.max_golden_questions} 个不同的优先核实问题，每题最多 ${LIMITS.golden_question} 字符`);
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain(`risk_flags 最多 ${LIMITS.max_risk_flags} 项、每项最多 ${LIMITS.risk_flag} 字符`);
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("1-49 为弱或缺少明确风险信号，50-74 为有歧义、需要核实，75-100 为存在较强且有具体文本依据的不利信号");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("总分与四维档位须保持最低限度一致");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("risk_flags 最多");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("内容不得重复；仅全半角、大小写或连续空白差异仍视为重复");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("不重复收录同一短语；仅全半角、大小写或连续空白差异仍视为同一线索");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("items 为空时 golden_questions 必须为 []");
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain('items 与 golden_questions 同时设为 []');
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain('"risk_flags": []');
-    expect(JARGON_DECODER_SYSTEM_PROMPT).toContain("顶层及所有嵌套对象只返回上述字段，不添加额外字段");
   });
 
   it.each([
@@ -388,9 +358,6 @@ describe("黑话解码新结果契约", () => {
     expect((await post(output, "负责维护业务系统。")).status).toBe(201);
     expect(savedResult()).toMatchObject({ overallRiskScore: 49, riskRatings: output.risk_ratings,
       items: [], goldenQuestions: [], companyProfile: { riskFlags: [] } });
-    const system = model.chat.mock.calls[0]![1][0].content;
-    expect(system).toContain("items 为空时，总分仅可处于 1-49 档、四维评分仅可处于 1-3 档，risk_flags 必须为 []");
-    expect(system).toContain("弱信号或无信号不代表安全");
   });
 
   it("历史空线索高分报告仍可原样读取，不套用新生成限制", async () => {

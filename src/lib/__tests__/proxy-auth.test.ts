@@ -1,28 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { NextRequest } from "next/server";
 
-let tempDir: string;
-let db: DatabaseSync;
+vi.mock("@/lib/db", () => {
+  throw new Error("网络代理不应加载数据库模块");
+});
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.resetModules();
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-proxy-auth-"));
-  vi.stubEnv("RESUME_LIFE_DATA_DIR", path.join(tempDir, "data"));
-  db = (await import("@/lib/db")).getDb();
+  vi.stubEnv("RESUME_LIFE_ALLOWED_HOSTS", "");
 });
 
 afterEach(() => {
-  db?.close();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  if (path.dirname(tempDir) !== os.tmpdir() || !path.basename(tempDir).startsWith("resume-life-proxy-auth-")) {
-    throw new Error("Unsafe cleanup path");
-  }
-  fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
 const COOKIE_NAME = "resume_life_session";
@@ -74,8 +64,4 @@ describe("proxy 网络层职责", () => {
     expect(proxy(requestFor("http://evil.com:3000/resumes")).status).toBe(403);
   });
 
-  it("middleware 产物不引入数据库模块：proxy 只依赖网络层与纯常量", async () => {
-    const proxySource = fs.readFileSync("src/proxy.ts", "utf8");
-    expect(proxySource).not.toMatch(/from "\.\/db"|from "@\/lib\/db"|from "\.\/auth"|from "@\/lib\/auth"/);
-  });
 });

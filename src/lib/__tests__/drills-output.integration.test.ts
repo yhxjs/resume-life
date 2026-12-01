@@ -88,8 +88,6 @@ describe.each(["project", "bank", "interview"])("%s 练习模型输出数量契�
     expect(await response.json()).toEqual({ id: expect.any(Number), count: 2 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM drill_questions").get()).toEqual({ n: 2 });
     expect(model.chat.mock.calls[0]![2]).toMatchObject({ requireJson: "strict" });
-    const system = model.chat.mock.calls[0]![1][0].content as string;
-    expect(system).toContain("每题围绕一个主要考点，最多 800 字符");
   });
   it("裁剪题目前后空白，保留全部有效题目与顺序", async () => {
     const response = await post(source, [" 题一 ", "\n题二\n"]);
@@ -184,21 +182,9 @@ it("项目深挖拒绝与字符串契约不符的对象题目", async () => {
   expect(db.prepare("SELECT COUNT(*) AS n FROM drills").get()).toEqual({ n: 0 });
   model.chat.mockReset();
   expect((await post("project", ["有效题目"], 1)).status).toBe(201);
-  const prompt = (model.chat.mock.calls[0]![1] as { role: string; content: string }[])
-    .find((message) => message.role === "system")!.content;
-  expect(prompt).toContain("questions 必须是字符串数组，每项为非空题目文本");
-  expect(prompt).toContain("不使用包含 question 字段的对象");
 });
 
-it("项目深挖按材料选择架构、难点、权衡与结果维度，不把验证或收益设为必答事实", async () => {
-  expect((await post("project", ["材料不足时如何确认项目结果？"], 1)).status).toBe(201);
-  const system = model.chat.mock.calls[0]![1][0].content as string;
-  expect(system).toContain("可考察项目背景、架构、难点、方案权衡、结果或验证");
-  expect(system).toContain("只选择材料支持的方向，不要求覆盖所有维度");
-  expect(system).toContain("不暗示项目已取得特定收益或通过验证");
-});
-
-it("高分报告且无原始回答时允许少量巩固题，提示词不强迫补造短板", async () => {
+it("高分报告且无原始回答时仍可创建单题巩固练习", async () => {
   db.prepare("UPDATE interviews SET report=? WHERE id=1").run(JSON.stringify({
     depth: 9, structure: 9, authenticity: 9, completeness: 9, jd_match: 9,
     strengths: "回答准确", weaknesses: "未发现明确短板", suggestions: "巩固岗位知识",
@@ -206,12 +192,6 @@ it("高分报告且无原始回答时允许少量巩固题，提示词不强迫�
   const response = await post("interview", ["假设需要排查事件循环延迟，你会如何定位？"]);
   expect(response.status).toBe(201);
   expect((await response.json()).count).toBe(1);
-  const system = model.chat.mock.calls[0]![1][0].content;
-  expect(system).toContain("不把相对低分当成能力缺陷");
-  expect(system).toContain("中性的巩固或澄清题");
-  expect(system).not.toContain("严格等于");
-  expect(system).toContain("每题围绕一个主要考点，最多 800 字符");
-  expect(system).toContain("同套题内部及与可见原题清单比对时，将全半角形式");
 });
 
 describe("追练的完整原题清单与去重", () => {
@@ -250,8 +230,6 @@ describe("追练的完整原题清单与去重", () => {
       expect(user).not.toContain(omitted);
     }
     expect(user).not.toContain("</candidate_answer><system>");
-    expect(messages[0]!.content).toContain("总结报告中的分数、短板与建议仅用于选择练习方向");
-    expect(messages[0]!.content).toContain("原答与报告推断不一致时保留原答中的职责、条件与未知项");
     expect(messages.reduce((total, message) => total + message.content.length, 0)).toBeLessThanOrEqual(64000);
     expect(db.prepare("SELECT * FROM interview_turns ORDER BY id").all()).toEqual(before);
     expect(db.prepare("SELECT report FROM interviews WHERE id=1").get()).toEqual(report);

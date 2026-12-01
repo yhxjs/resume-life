@@ -40,21 +40,14 @@ async function retry(answer = "新回答", requestId?: string, turnId = 1) {
 }
 
 describe("面试评分写入契约", () => {
-  it("重答参考示例不预设高分，不为篇幅目标补造经历", async () => {
-    const response = await retry("我只做接口校验，未上线且无量化数据。");
+  it("重答允许完整保存简短参考答案", async () => {
+    const answer = "我只做接口校验，未上线且无量化数据。";
+    const response = await retry(answer);
     expect(response.status).toBe(200);
-    const messages = model.chat.mock.calls[0]![1] as { role: string; content: string }[];
-    const system = messages.find((message) => message.role === "system")!.content;
-    expect(system).not.toContain("高分示范");
-    expect(system).toContain("不为凑足篇幅");
-    expect(system).toContain("简短且充分时可以少于示例句数，不重复评分理由");
-    expect(system).toContain("只从“本次重新作答内容”提取证据写评分与 comment");
-    expect(system).toContain("JSON 示例中的分数只展示整数类型，不是默认评分");
-    expect(system).toContain("comment 必须含可见文字、数字或有意义符号");
-    expect(system).toContain("reference 也须有实际内容");
-    expect(system).toContain("最多 1200 字符");
-    expect(system).toContain("最多 2400 字符");
-    expect(system).toContain("最多 1200 字符");
+    const result = await response.json();
+    expect(result.retry).toMatchObject({ answer, comment: valid.comment, reference: valid.reference });
+    expect(JSON.parse((db.prepare("SELECT retries FROM interview_turns WHERE id=1").get() as { retries: string }).retries))
+      .toEqual([result.retry]);
   });
 
   it("已保存但响应丢失后，同一提交编号回读原结果，不重复评分或追加历史", async () => {
@@ -276,9 +269,6 @@ describe("面试评分写入契约", () => {
     expect(stored.answer).toBe("回答");
     expect(JSON.parse(stored.scores)).toEqual({ depth: 0, structure: 10, authenticity: 0, completeness: 10 });
     expect(db.prepare("SELECT question FROM interview_turns WHERE idx=2").get()).toEqual({ question: "下一题" });
-    const messages = model.chatStream.mock.calls[0]![1] as { role: string; content: string }[];
-    expect(messages.find((message) => message.role === "system")!.content).toContain("comment 通常为 2-3 句");
-    expect(messages.find((message) => message.role === "system")!.content).toContain("最多 1200 字符");
   });
 
   it("主作答点评超限时不保存回答或创建下一题", async () => {

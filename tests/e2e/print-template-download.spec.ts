@@ -113,6 +113,12 @@ test("模板保存完成后才请求 PDF，并使用已保存的模板", async (
     await page.getByRole("button", { name: /直接下载 PDF/ }).click();
     await page.getByRole("dialog", { name: "导出前检查" }).getByRole("button", { name: "继续导出" }).click();
     await expect(page.getByRole("button", { name: /正在生成 PDF/ })).toBeVisible();
+    const overlay = page.getByRole("status").filter({ hasText: "正在编译渲染高保真 PDF" });
+    await expect(overlay).toHaveCSS("position", "fixed");
+    expect(await overlay.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.x === 0 && rect.y === 0 && rect.width === innerWidth && rect.height === innerHeight;
+    })).toBe(true);
     expect(exports).toBe(0);
     pending.release();
     await expect.poll(() => exports).toBe(1);

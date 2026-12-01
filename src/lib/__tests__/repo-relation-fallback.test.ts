@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildPathRelationCheckPrompt, checkPathsRelation } from "@/lib/repo-scanner/relation-checker";
+import { buildPathRelationCheckPrompt, checkPathsRelation, PATH_RELATION_SYSTEM_PROMPT } from "@/lib/repo-scanner/relation-checker";
 import { wrapUntrustedData } from "@/lib/prompt-safety";
 import { checkSafeModelInput } from "@/lib/safe-llm";
 import { MAX_MODEL_INPUT_CHARS } from "@/lib/llm-input-budget";
@@ -254,8 +254,7 @@ describe("仓库关联降级", () => {
     const records = JSON.parse(summary.text);
     expect(records[0].readmeSnippet).toBe(readmeSnippet);
     expect(summary.text).toContain('"dependencies":["synthetic-ui"]');
-    expect(system).toContain("README 开头片段（非完整文档）");
-    expect(system).toContain("依赖列表可能不完整");
+    expect(system).toBe(PATH_RELATION_SYSTEM_PROMPT);
     expect(records[1].readmeSnippet).toBeNull();
     expect(records[1].packageMetadata).toBeNull();
     expect(summary.text).not.toContain("SYNTHETIC_PRIVATE");

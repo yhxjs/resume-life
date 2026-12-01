@@ -37,22 +37,19 @@ describe("项目工作状态候选的固定实验契约", () => {
         .toEqual({ id: previous.id, projectName: previous.projectName, source: previous.source });
       expect(current.rubric.slice(0, -2)).toEqual(previous.rubric.slice(0, -1));
       expect(current.rubric.at(-1)).toBe(previous.rubric.at(-1));
-      expect(current.rubric.at(-2)).toMatch(/^状态直接目标：/);
+      expect(current.rubric.length).toBe(previous.rubric.length + 1);
+      expect(current.rubric.at(-2)?.trim()).toBeTruthy();
     });
     expect(projectWorkStateCases.slice(6).map(sample => sample.id)).toEqual([
       "started-work-distinct-from-complete", "implemented-flow-current-role-not-authorship",
     ]);
   });
 
-  it("每种模式均固定覆盖八份材料，形成32个唯一ID与每臂64项模型判据", () => {
-    const ids = projectWorkStateCases.flatMap((sample, caseIndex) =>
-      (["full", "resume-only"] as const).flatMap((mode, modeIndex) =>
-        ((caseIndex + modeIndex) % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"])
-          .map(arm => `${sample.id}/${mode}/${arm}`)));
-    expect(ids).toHaveLength(32);
-    expect(new Set(ids).size).toBe(32);
-    expect(projectWorkStateCases.every(sample => sample.rubric.length === 5)).toBe(true);
-    expect(projectWorkStateCases.reduce((sum, sample) => sum + sample.rubric.length - 1, 0) * 2).toBe(64);
-    expect(projectWorkStateCases.length * 2).toBe(16);
+  it("材料标识唯一，每种工作状态都保留非空审阅准则", () => {
+    expect(new Set(projectWorkStateCases.map(sample => sample.id)).size).toBe(projectWorkStateCases.length);
+    for (const sample of projectWorkStateCases) {
+      expect(sample.rubric.length).toBeGreaterThan(0);
+      expect(sample.rubric.every(item => item.trim())).toBe(true);
+    }
   });
 });

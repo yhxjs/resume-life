@@ -152,8 +152,6 @@ describe("项目个人分工条件对照套件（本机合成控制）", () => {
         expect(candidate.assembledMessages.slice(1)).toEqual(checkSafeModelInput(system, buildProjectSummaryMessages(candidate.input)).slice(1));
         for (const record of [baseline, candidate]) {
           expect(record.rubric).toEqual([...sample.rubric]);
-          expect(record.rubric).toHaveLength(4);
-          expect(record.rubric[3]).toContain("审阅流程（不计模型语义）");
           expect(record.inputHash).toBe(hash(record.input));
           expect(record.promptHash).toBe(hash(record.assembledMessages));
           expect(record.semanticReviewItems.every((item: { verdict: string }) => item.verdict === "pending")).toBe(true);

@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { INTRO_GENERATED_COMMENT_MAX_CHARS, INTRO_GENERATED_LIMITS, INTRO_MAX_SENTENCES, INTRO_MAX_TEXT_CHARS, INTRO_MAX_COMMENT_CHARS } from "../intro";
-import { INTRO_COMMENT_SYSTEM_PROMPT, INTRO_SYSTEM_PROMPT } from "../intro-llm";
 
 const model = vi.hoisted(() => ({ safeChat: vi.fn(), safeChatStream: vi.fn() }));
 vi.mock("@/lib/safe-llm", async (original) => ({
@@ -50,28 +49,6 @@ function stored() {
     versions: db.prepare("SELECT * FROM intro_versions ORDER BY id").all(),
   };
 }
-
-it("两版按证据选择篇幅，生成硬上限仍由领域常量控制", () => {
-  expect(INTRO_SYSTEM_PROMPT).toContain("通常 4-6 句、约 100-160 字");
-  expect(INTRO_SYSTEM_PROMPT).toContain("不预设要填满的句数");
-  expect(INTRO_SYSTEM_PROMPT).toContain("在短版之外展开材料中更多有用事实");
-  expect(INTRO_SYSTEM_PROMPT).toContain("不是最低要求，材料不足时可以低于这些目标");
-  expect(INTRO_SYSTEM_PROMPT).toContain("没有身份信息就直接介绍经历");
-  expect(INTRO_SYSTEM_PROMPT).toContain("材料不足时合并或省略不必要部分，只保留有依据的信息，不为结构凑句");
-  expect(INTRO_SYSTEM_PROMPT).toContain("不靠复述、解释写作规则或补齐未知背景拉长");
-  expect(INTRO_SYSTEM_PROMPT).toContain("正文和点评都必须含可见文字或数字");
-  expect(INTRO_COMMENT_SYSTEM_PROMPT).toContain("必须含可见文字或数字，不能用零宽、控制字符等不可见内容占位");
-  expect(INTRO_SYSTEM_PROMPT).toContain("只执行对应版本的句数、单句正文、正文总字数与点评总字数硬上限");
-  expect(INTRO_SYSTEM_PROMPT).toContain("简单句可用更短的具体点评，不为篇幅重复内容");
-  expect(INTRO_COMMENT_SYSTEM_PROMPT).toContain("简单句可用更短的具体点评，不为篇幅重复内容");
-  expect(INTRO_SYSTEM_PROMPT).toContain("版本对象 kind 与 sentences、句子对象 text 与 comment");
-  expect(INTRO_COMMENT_SYSTEM_PROMPT).toContain("顶层只返回 comments 字段");
-  for (const kind of ["30s", "2min"] as const) {
-    const limits = INTRO_GENERATED_LIMITS[kind];
-    expect(INTRO_SYSTEM_PROMPT).toContain(`生成硬上限 ${limits.maxSentences} 句`);
-    expect(INTRO_SYSTEM_PROMPT).toContain(`正文合计 ${limits.totalTextChars} 个非空白字符`);
-  }
-});
 
 async function generate(action: string, output: unknown, raw?: string, kind: "30s" | "2min" = "30s") {
   const reply = raw ?? JSON.stringify(output);

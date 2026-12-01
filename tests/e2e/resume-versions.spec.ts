@@ -82,7 +82,7 @@ test("手动发布、左右差异、历史分叉与投递固定版本", async ({
     expect(Math.abs(left.width - right.width)).toBeLessThan(1);
     await page.setViewportSize({ width: 2200, height: 1200 });
     await page.getByRole("button", { name: "全屏展示", exact: true }).click();
-    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.classList.contains("version-compare-viewport"))).toBe(true);
+    await expect.poll(() => papers.first().evaluate(paper => document.fullscreenElement?.contains(paper))).toBe(true);
     await expect(papers).toHaveCount(2);
     await expect.poll(() => papers.evaluateAll((elements) => Math.min(...elements.map((paper) => {
       const column = paper.parentElement!;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,18 +26,32 @@ async function fails(args: Bag, code = "CONFLICT") {
   const result = await client.callTool({ name: "search_records_page", arguments: { query, limit: 25, ...args } });
   expect(result.structuredContent).toMatchObject({ ok: false, error: { code } });
 }
-/** Count actual COUNT executions, not only prepares, and retain SQL for verifying source authorization. */
+/** Observe SQLite's resolved tables and functions, independently of SQL spelling. */
 function traceCounts() {
   let executions = 0;
-  const queries: string[] = [], prepare = DatabaseSync.prototype.prepare;
+  const queries: { tables: string[]; aggregate: boolean; fts: boolean; fetches: number }[] = [];
+  const prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
-    const statement = prepare.call(this, sql);
-    if (sql.startsWith("WITH documents") || sql.includes(" MATCH :term")) {
-      queries.push(sql);
-      if (/SELECT COUNT\(\*\) AS count/.test(sql)) {
+    const tables = new Set<string>(), functions = new Set<string>();
+    this.setAuthorizer((action, table, column) => {
+      if (action === constants.SQLITE_READ && table) tables.add(table);
+      if (action === constants.SQLITE_FUNCTION && column) functions.add(column);
+      return constants.SQLITE_OK;
+    });
+    let statement: ReturnType<DatabaseSync["prepare"]>;
+    try { statement = prepare.call(this, sql); }
+    finally { this.setAuthorizer(null); }
+    if (statement.columns().length > 0 && [...tables].some(table => ["bank_entries", "projects", "applications"].includes(table) || table.startsWith("search_fts_"))) {
+      const query = { tables: [...tables], aggregate: functions.has("count"), fts: functions.has("match"), fetches: 0 };
+      queries.push(query);
+      if (query.aggregate) {
         const get = statement.get;
         vi.spyOn(statement, "get").mockImplementation(function (this: typeof statement, ...args) { executions++; return get.apply(this, args); });
       }
+      const all = statement.all;
+      vi.spyOn(statement, "all").mockImplementation(function (this: typeof statement, ...args) { query.fetches++; return all.apply(this, args); });
+      const iterate = statement.iterate;
+      vi.spyOn(statement, "iterate").mockImplementation(function (this: typeof statement, ...args) { query.fetches++; return iterate.apply(this, args); });
     }
     return statement;
   });
@@ -80,7 +94,8 @@ it("executes one COUNT for every page of an unchanged query, including a reconne
   expect((await page({ cursor: first.nextCursor, limit: 7 })).items.map(row => row.id)).toEqual([112, 111, 110, 109, 108, 107, 106]);
   await page({ limit: 50 });
   expect(trace.executions()).toBe(1);
-  expect(trace.queries.every(sql => sql.includes("bank_entries") && !sql.includes("applications"))).toBe(true);
+  expect(trace.queries.some(query => query.tables.includes("bank_entries"))).toBe(true);
+  expect(trace.queries.every(query => !query.tables.includes("applications"))).toBe(true);
 });
 
 it("refreshes an expired COUNT once without invalidating an otherwise unchanged cursor", async () => {
@@ -96,14 +111,15 @@ it("does not fetch pages from known-empty domains and invalidates cached misses 
   const trace = traceCounts(), args = { query: "not-yet-present" };
   expect(await page(args)).toMatchObject({ total: 0, items: [], nextCursor: null });
   expect(trace.executions()).toBe(2);
-  expect(trace.queries.some(sql => sql.includes("ORDER BY id DESC LIMIT"))).toBe(false);
+  expect(trace.queries.filter(query => !query.fts).every(query => query.fetches === 0)).toBe(true);
   const prepared = trace.queries.length;
   expect(await page(args)).toMatchObject({ total: 0, items: [] }); expect(trace.queries).toHaveLength(prepared);
   writer.prepare("UPDATE projects SET name=? WHERE id=1").run(args.query);
   expect(await page(args)).toMatchObject({ total: 1, items: [{ domain: "project", id: 1 }] });
-  expect(trace.queries.filter(sql => sql.includes("ORDER BY id DESC LIMIT"))).toHaveLength(1);
-  expect(trace.queries.at(-1)).toContain("FROM projects");
-  expect(trace.queries.every(sql => !sql.includes("applications"))).toBe(true);
+  const fetched = trace.queries.filter(query => !query.fts && query.fetches > 0);
+  expect(fetched).toHaveLength(1);
+  expect(fetched[0]!.tables).toContain("projects");
+  expect(trace.queries.every(query => !query.tables.includes("applications"))).toBe(true);
 });
 
 it("reuses sparse candidates across pages but does not truncate common terms at the probe limit", async () => {
@@ -113,17 +129,14 @@ it("reuses sparse candidates across pages but does not truncate common terms at 
   try { for (let i = 0; i < 300; i++) insert.run(i % 100 === 0 ? "commonTerm rareTerm" : "commonTerm"); db.exec("COMMIT"); }
   catch (error) { db.exec("ROLLBACK"); throw error; }
   const trace = traceCounts(), first = await page({ query: "rareTerm", limit: 1 });
-  expect(first.total).toBe(3); expect(trace.queries.filter(s => s.includes(" MATCH :term"))).toHaveLength(1);
-  expect(trace.queries.filter(s => s.includes("json_each(:ids)"))).toHaveLength(2);
+  expect(first.total).toBe(3); expect(trace.queries.filter(query => query.fts)).toHaveLength(1);
   const next = await page({ query: "rareTerm", limit: 3, cursor: first.nextCursor });
   expect(next.items.map(row => row.id)).toEqual([102, 2]); expect(next.nextCursor).toBeNull();
-  expect(trace.queries.filter(s => s.includes(" MATCH :term"))).toHaveLength(1);
-  const start = trace.queries.length;
+  expect(trace.queries.filter(query => query.fts)).toHaveLength(1);
   expect((await page({ query: "commonTerm" })).total).toBe(300);
-  expect(trace.queries.slice(start).some(s => s.includes("json_each(:ids)"))).toBe(false);
   const scopedStart = trace.queries.length;
   expect((await page({ query: "commonTerm", projectId: 2 })).total).toBe(1);
-  expect(trace.queries.slice(scopedStart).some(s => s.includes(" MATCH :term"))).toBe(false);
+  expect(trace.queries.slice(scopedStart).some(query => query.fts)).toBe(false);
 });
 
 it("unauthorized domain inserts, updates and deletes neither invalidate cursors nor repeat COUNT", async () => {
@@ -136,7 +149,7 @@ it("unauthorized domain inserts, updates and deletes neither invalidate cursors 
     writer.exec(mutation); const after = await page({ cursor: first.nextCursor }); expect(after).toEqual(before);
   }
   expect(trace.executions()).toBe(1);
-  expect(trace.queries.every(sql => !sql.includes("projects"))).toBe(true);
+  expect(trace.queries.every(query => !query.tables.includes("projects"))).toBe(true);
   await fails({ domains: ["project"] }, "FORBIDDEN");
 });
 

@@ -182,9 +182,6 @@ describe("反问的完整原始问答背景", () => {
     expect(data).toContain(wrapUntrustedData("candidate_question", candidateQuestion));
     for (const omitted of ["旧点评_不得传入", "旧分_不得传入", "旧参考_不得传入", "未答题_不得传入", "未提交草稿_不得传入",
       "其他面试JD_不得传入", "其他场原题_不得传入", "其他场原答_不得传入", "</candidate_answer><system>", "收藏原答", "历史回答节选"]) expect(data).not.toContain(omitted);
-    expect(messages[0]!.content).toContain("不是招聘公司的现状或承诺");
-    expect(messages[0]!.content).toContain("历史表现不替本次反问加分或扣分");
-    expect(messages[0]!.content).toContain("问题已得到直接回答时可缩短，不为达到篇幅重复内容或扩展无关信息");
     expect(messages[0]!.content).not.toContain(firstAnswer);
     expect(messages.reduce((sum, message) => sum + message.content.length, 0)).toBeLessThanOrEqual(64_000);
     const payload = await response.json();

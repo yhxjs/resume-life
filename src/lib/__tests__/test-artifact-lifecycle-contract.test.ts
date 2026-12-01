@@ -1,49 +1,26 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
+import { cleanupPreviousPlaywrightResults } from "../../../tests/support/test-artifacts";
 
-const helperPath = path.join(process.cwd(), "tests/support/test-artifacts.ts");
-const playwrightConfig = fs.readFileSync(path.join(process.cwd(), "playwright.config.ts"), "utf8");
-const uploadRouteTest = fs.readFileSync(
-  path.join(process.cwd(), "src/app/api/upload/__tests__/route.test.ts"),
-  "utf8"
-);
-const tempRoots: string[] = [];
-
-afterEach(() => {
-  for (const root of tempRoots.splice(0)) {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-describe("测试产物生命周期", () => {
-  it("Vitest 上传用例使用独立数据目录并在用例后回收", () => {
-    expect(uploadRouteTest).toContain('vi.stubEnv("RESUME_LIFE_DATA_DIR", dataDirectory)');
-    expect(uploadRouteTest).toContain("fs.rmSync(resolved, { recursive: true, force: true })");
-  });
-
-  it("Playwright 下一轮启动前清理旧 test-results，但不配置结束后删除", () => {
-    expect(playwrightConfig).toContain('globalSetup: "./tests/e2e/global-setup.ts"');
-    expect(playwrightConfig).not.toContain("globalTeardown");
-  });
-
-  it("清理器只删除目标根目录中的 test-results", async () => {
-    expect(fs.existsSync(helperPath)).toBe(true);
-    const root = fs.mkdtempSync(path.join(process.cwd(), "test-artifact-contract-"));
-    tempRoots.push(root);
+it("清理旧 Playwright 结果不影响相邻文件，重复清理也安全", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-artifact-test-"));
+  try {
     const results = path.join(root, "test-results");
     const sibling = path.join(root, "keep.txt");
     fs.mkdirSync(results);
     fs.writeFileSync(path.join(results, "stale-trace.zip"), "stale");
     fs.writeFileSync(sibling, "keep");
 
-    const cleanupModule = await import(pathToFileURL(helperPath).href) as {
-      cleanupPreviousPlaywrightResults(rootDirectory: string): void;
-    };
-    cleanupModule.cleanupPreviousPlaywrightResults(root);
-
+    cleanupPreviousPlaywrightResults(root);
     expect(fs.existsSync(results)).toBe(false);
     expect(fs.readFileSync(sibling, "utf8")).toBe("keep");
-  });
+    expect(() => cleanupPreviousPlaywrightResults(root)).not.toThrow();
+  } finally {
+    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith("resume-life-artifact-test-")) {
+      throw new Error("Unsafe test cleanup path");
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

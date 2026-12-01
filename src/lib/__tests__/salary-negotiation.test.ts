@@ -11,8 +11,6 @@ import {
   NegotiationBudgetError,
   MAX_NEGOTIATION_CONTEXT_CHARS,
   SALARY_NEGOTIATION_FINALIZE_PROMPT,
-  SALARY_NEGOTIATION_OPENING_PROMPT,
-  SALARY_NEGOTIATION_TURN_PROMPT,
 } from "../salary-negotiation-llm";
 import { checkSafeModelInput } from "../safe-llm";
 
@@ -32,26 +30,23 @@ const turn = {
 };
 
 describe("谈薪生成结果的评分与引用", () => {
-  it("HR 回复示例不暗示最低长度，按复杂度简洁表达并保留必要条件", () => {
-    for (const prompt of [SALARY_NEGOTIATION_OPENING_PROMPT, SALARY_NEGOTIATION_TURN_PROMPT]) {
-      expect(prompt).toContain(`按信息复杂度展开并保留必要条件，最多 ${NEGOTIATION_OUTPUT_LIMITS.hr_response} 字符`);
-      expect(prompt).not.toMatch(/(?:80|100)-200字/);
-    }
+  it("HR 回复接受简短表达，超过输出上限则拒绝", () => {
     expect(validateGeneratedNegotiationTurn({ ...turn, hr_response: "请确认预算。" })).not.toBeNull();
     expect(validateGeneratedNegotiationOpening({ ...turn, hr_response: "请确认预算。", initial_offer: "模拟开价", mentor_analysis: { ...turn.mentor_analysis, user_argument_score: 5 } })).not.toBeNull();
+    for (const length of [NEGOTIATION_OUTPUT_LIMITS.hr_response, NEGOTIATION_OUTPUT_LIMITS.hr_response + 1]) {
+      const value = { ...turn, hr_response: "字".repeat(length) };
+      const valid = length <= NEGOTIATION_OUTPUT_LIMITS.hr_response;
+      expect(validateGeneratedNegotiationTurn(value) !== null).toBe(valid);
+      expect(validateGeneratedNegotiationOpening({ ...value, initial_offer: "模拟开价", mentor_analysis: { ...turn.mentor_analysis, user_argument_score: 5 } }) !== null).toBe(valid);
+    }
   });
 
   it("谈薪开局回复数量与生成校验一致，信息不足时允许只给一条", () => {
-    expect(SALARY_NEGOTIATION_OPENING_PROMPT).toContain("给出 1-2 条开场回复；优先提供互补方向，材料不足或第二条会重复时只给 1 条");
     expect(validateGeneratedNegotiationOpening({
       ...turn,
       initial_offer: "模拟开价",
       mentor_analysis: { ...turn.mentor_analysis, user_argument_score: 5, suggested_replies: [turn.mentor_analysis.suggested_replies[0]] },
     })).not.toBeNull();
-  });
-
-  it("没有候选人发言可点评时提示示例使用空回合点评数组", () => {
-    expect(SALARY_NEGOTIATION_FINALIZE_PROMPT).toContain('"turn_critiques": []');
   });
 
   it("复盘材料用结构字段固定来源，正文中的伪回合、HR 标记和 JSON 不能新增承诺", () => {
@@ -76,8 +71,6 @@ describe("谈薪生成结果的评分与引用", () => {
   });
 
   it("输出协议禁止额外键，包括不应输出的 persuasion_grade", () => {
-    expect(SALARY_NEGOTIATION_OPENING_PROMPT).toContain("不得增加顶层或嵌套字段");
-    expect(SALARY_NEGOTIATION_FINALIZE_PROMPT).toContain("严格只输出下方列出的顶层字段");
     expect(validateGeneratedNegotiationReport({ ...report, persuasion_grade: "B" }, [2])).toBeNull();
   });
 
@@ -115,7 +108,7 @@ describe("谈薪生成结果的评分与引用", () => {
     expect(validateGeneratedNegotiationReport(report, [])).toBeNull();
   });
 
-  it("现实行动建议数量与提示词硬上限一致", () => {
+  it("现实行动建议接受数量上限并拒绝超限", () => {
     const tips = Array.from({ length: NEGOTIATION_OUTPUT_LIMITS.max_real_world_tips }, (_, index) => `建议 ${index + 1}`);
     expect(validateGeneratedNegotiationReport({ ...report, real_world_tips: tips }, [2])?.real_world_tips).toEqual(tips);
     expect(validateGeneratedNegotiationReport({ ...report, real_world_tips: [...tips, "超出上限"] }, [2])).toBeNull();

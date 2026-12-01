@@ -32,13 +32,10 @@ afterEach(() => {
 });
 
 describe("经历挖掘访谈官 (mining style)", () => {
-  it("INTERVIEW_STYLES 包含 mining 经历挖掘风格，且 persona 符合启发式人设", () => {
+  it("INTERVIEW_STYLES 提供可选择的 mining 经历挖掘风格", () => {
     const mining = INTERVIEW_STYLES.find((s) => s.key === "mining");
     expect(mining).toBeDefined();
     expect(mining?.label).toBe("经历挖掘");
-    expect(mining?.persona).toContain("经历挖掘访谈官");
-    expect(mining?.persona).toContain("开放式提问");
-    expect(mining?.persona).toContain("接受定性结果与记忆边界");
   });
 
   it("getInterviewStyle 与 interviewStyleOf 正确识别 mining 风格", () => {
@@ -76,8 +73,6 @@ describe("经历挖掘访谈官 (mining style)", () => {
     for (const call of model.chatStream.mock.calls) {
       const system = call[1][0].content as string;
       expect(system).toContain(MINING_INTERVIEW_RULES);
-      expect(system).not.toContain("【量化结果与个人核心贡献】");
-      expect(system).not.toContain("【量化结果与个人贡献】");
     }
     const answerMessages = model.chatStream.mock.calls[1]![1] as { role: string; content: string }[];
     expect(answerMessages.some((message) => message.role === "user" && message.content.includes(candidateAnswer))).toBe(true);

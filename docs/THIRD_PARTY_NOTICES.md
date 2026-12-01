@@ -26,7 +26,7 @@
 
 两个字体包的许可文件包含 Geist Project Authors 的版权声明及 SIL Open Font License 1.1 完整文本。字体许可不因主项目采用 MIT 而改变。
 
-Windows 的 Sharp 预编译包包含 libvips 及其他组件，当前 `package.json` 声明 `Apache-2.0 AND LGPL-3.0-or-later`，包级 `LICENSE` 提供 Apache-2.0 文本；仍须保留并核对原生组件各自的许可与通知，不能用 `sharp` 主包的 Apache-2.0 标签替代它们。Linux 和其他平台会解析不同的原生包，应检查对应包的 `package.json` 和 `LICENSE`，不能将本次 Windows 核对当作其他平台已验证。
+Windows 的 Sharp 预编译包包含 libvips 及其他组件，当前 `package.json` 声明 `Apache-2.0 AND LGPL-3.0-or-later`，包级 `LICENSE` 提供 Apache-2.0 文本；仍须保留并核对原生组件各自的许可与通知，不能用 `sharp` 主包的 Apache-2.0 标签替代它们。Linux 和其他平台会解析不同的原生包，应检查对应包的 `package.json` 和 `LICENSE`，Windows 包的许可核对不能替代其他平台的核对。
 
 Next.js、React、TypeScript、Vitest、Playwright 及其余依赖的最终版本以 `package.json` 和 `package-lock.json` 为准。其他传递依赖可能包含 MIT、ISC、Apache-2.0、BSD 或其他许可，不能仅凭包名推断。
 

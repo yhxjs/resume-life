@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { BUILTIN_STYLES } from "../../src/lib/templates";
-import { gate } from "./synthetic-api";
+import { gate, mockApi } from "./synthetic-api";
 
-test("样式工厂拆分后仍可载入、保存、更新和删除模板", async ({ page }) => {
+test("样式工厂可以载入、保存、更新和删除模板", async ({ page }) => {
   await page.goto("/styles");
   await expect(page.getByRole("heading", { name: "简历样式工厂" })).toBeVisible();
 
@@ -52,6 +52,12 @@ test("AI 请求期间切换模板后，旧回包不会覆盖新选择", async ({
     await page.getByPlaceholder(/稳重的金融行业风格/).fill("合成样式请求");
     await page.getByRole("button", { name: "AI 生成" }).click();
     await expect(page.getByRole("button", { name: "另存为新模板" })).toBeDisabled();
+    const overlay = page.getByRole("status").filter({ hasText: "AI 正在设计专属排版风格" });
+    await expect(overlay).toHaveCSS("position", "absolute");
+    expect(await overlay.evaluate(element => {
+      const rect = element.getBoundingClientRect(), parent = element.parentElement!.getBoundingClientRect();
+      return Math.abs(rect.width - parent.width) <= 2 && Math.abs(rect.height - parent.height) <= 2;
+    })).toBe(true);
     await page.getByRole("button", { name: "经典单栏", exact: true }).click();
     hold.release();
     await expect(page.getByRole("button", { name: "AI 生成" })).toBeEnabled();
@@ -95,4 +101,31 @@ test("另存模板期间锁定保存，回包后不把新选择绑定到旧模�
       await request.delete(`/api/templates/${item.id}`);
     }
   }
+});
+
+test("坏模板确认修复前不写库，保存后解除损坏状态", async ({ page }) => {
+  await mockApi(page);
+  let corrupted = true;
+  let saves = 0;
+  const template = () => ({ id: 1, name: "历史坏模板", style: BUILTIN_STYLES.classic,
+    ...(corrupted ? { corrupted: true } : {}), created_at: "", updated_at: "" });
+  await page.route("**/api/templates", (route) => route.fulfill({ json: { items: [template()] } }));
+  await page.route("**/api/templates/1", async (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    expect(route.request().postDataJSON().style).toEqual(BUILTIN_STYLES.classic);
+    saves++;
+    corrupted = false;
+    await route.fulfill({ json: template() });
+  });
+  await page.goto("/styles");
+  await page.getByRole("button", { name: /历史坏模板.*已损坏/ }).click();
+  const confirm = page.getByRole("dialog", { name: "修复损坏模板" });
+  await expect(confirm).toBeVisible();
+  expect(saves).toBe(0);
+  await confirm.getByRole("button", { name: "确定", exact: true }).click();
+  await expect(page.getByText(/正在修复损坏模板/)).toBeVisible();
+  expect(saves).toBe(0);
+  await page.getByRole("button", { name: "保存修改", exact: true }).click();
+  await expect.poll(() => saves).toBe(1);
+  await expect(page.getByRole("button", { name: /历史坏模板.*已损坏/ })).toHaveCount(0);
 });

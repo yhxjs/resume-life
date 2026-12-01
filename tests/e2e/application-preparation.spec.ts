@@ -47,7 +47,7 @@ test("投递准备聚合资料、复用 JD、持久保存待办和模拟面试�
     const resumeId = (await resume.json()).id;
     const version = await publishResume(request, resumeId);
     const diagnosisReply = {
-      match: 7, summary: "突出岗位相关成果",
+      match: 7, summary: "突出岗位相关成果\n保留 Map<K, V> 与 <template> 字面量",
       modules: version.snapshot.modules.filter((module) => module.type !== "basic").map((module) => ({
         module_key: module.key,
         scores: { depth: 7, structure: 7, authenticity: 8, completeness: 7 },
@@ -104,9 +104,18 @@ test("投递准备聚合资料、复用 JD、持久保存待办和模拟面试�
     await page.getByRole("link", { name: "返回投递准备" }).click();
 
     await page.getByRole("button", { name: "查看简历诊断", exact: true }).click();
+    const reportDialog = page.getByRole("dialog", { name: "简历诊断报告", exact: true });
+    for (const text of [diagnosisReply.summary, "补充业务结果", "明确已有前端经验"]) {
+      const paragraph = reportDialog.getByText(text, { exact: true });
+      await expect(paragraph).toHaveCSS("white-space", "pre-wrap");
+      expect(await paragraph.textContent()).toBe(text);
+    }
     await page.getByRole("link", { name: "到简历中采纳建议" }).click();
     const diagnostic = page.getByRole("dialog", { name: "对 JD 体检诊断简历" });
-    await expect(diagnostic.getByText("突出岗位相关成果", { exact: true })).toBeVisible();
+    const summary = diagnostic.getByText(diagnosisReply.summary, { exact: true });
+    await expect(summary).toBeVisible();
+    await expect(summary).toHaveCSS("white-space", "pre-wrap");
+    expect(await summary.textContent()).toBe(diagnosisReply.summary);
     replies.push({ data: diagnosisReply });
     await diagnostic.getByRole("button", { name: "按所选发布版本再次诊断", exact: true }).click();
     await expect(diagnostic.getByText("岗位匹配度：7 → 7（持平）", { exact: true })).toBeVisible();

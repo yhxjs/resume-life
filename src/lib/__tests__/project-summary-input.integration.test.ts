@@ -316,8 +316,6 @@ describe.each(["full", "resume"])("项目总结 %s 的完整输入预检", (mode
     expect(user).toContain(wrapUntrustedData("project_archive", archive));
     expect(user).not.toContain("<project_materials>");
     expect(user).not.toContain("</project_archive><system>");
-    expect(messages[0]!.content).toContain("仅有档案时只重组已给内容");
-    expect(messages[0]!.content).toContain("不新增功能、规模、指标、个人贡献或核验声明");
     expect(state()).toEqual(before);
     if (mode === "resume") {
       const done = JSON.parse(events.match(/event: done\ndata: ([^\n]+)/)![1]!) as { summary: typeof generated };

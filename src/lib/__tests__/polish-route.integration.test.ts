@@ -3,13 +3,11 @@ import type { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildPolishMessages } from "../polish";
 
 let tempDir: string;
 let db: DatabaseSync;
 
-// 必须用 vi.hoisted：mock 工厂只在首次求值时执行一次，若在工厂内联 vi.fn()，
-// 本文件的每条用例都会拿到同一个函数实例、调用记录跨用例累积，
-// 末条「未触达模型」的 not.toHaveBeenCalled() 会被前几条的调用污染而假失败。
 const safeLlm = vi.hoisted(() => ({ safeChat: vi.fn() }));
 vi.mock("@/lib/safe-llm", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/safe-llm")>(),
@@ -103,7 +101,6 @@ describe("polish 路由", () => {
       expect(response.status).toBe(200);
       expect((await response.json()).result.draftItems).toEqual([text]);
     }
-    expect(safeLlm.safeChat.mock.calls[0]![2]).toContain("TBD 和括号不翻译");
     expect(snapshot()).toEqual(before);
   });
 
@@ -324,17 +321,14 @@ describe("polish 路由", () => {
     const tables = ["resumes", "resume_modules", "resume_versions"];
     const before = tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
     safeLlm.safeChat.mockResolvedValue(JSON.stringify({ draft: `• ${text}`, draftItems: [{ text, sourceIndices: [1, 2] }] }));
-    const response = await callPolish({ moduleType, mode: "condense", text, sourceParagraphs: paragraphs, targetRole: "测试工程师" });
+    const input = { moduleType, mode: "condense" as const, text, sourceParagraphs: paragraphs, targetRole: "测试工程师" };
+    const response = await callPolish(input);
     expect(response.status).toBe(200);
     expect((await response.json()).result.draftItemDetails).toEqual([{ text, sourceIndices: [1, 2] }]);
     const parts = safeLlm.safeChat.mock.calls[0]![3][0].parts;
     const trusted = parts.filter((part: { trust: string }) => part.trust === "trusted").map((part: { text: string }) => part.text).join("");
-    expect(trusted).toContain("【润色模式】：condense");
-    expect(trusted).not.toContain("【润色模式】：summary");
-    if (moduleType === "summary") {
-      expect(trusted).toContain("【模块类型】：自我评价");
-      expect(trusted).toContain("star 设为 null，quantifiedTips 设为 []");
-    }
+    const expected = buildPolishMessages(input);
+    expect(safeLlm.safeChat.mock.calls[0]!.slice(2, 4)).toEqual([expected.system, expected.messages]);
     paragraphs.forEach((paragraph, index) => {
       expect(parts).toContainEqual({ trust: "untrusted", tag: `resume_source_paragraph_${index + 1}`, text: paragraph });
       expect(trusted).not.toContain(paragraph);
@@ -398,9 +392,8 @@ describe("polish 路由", () => {
     }));
     const response = await callPolish(input);
     expect(response.status).toBe(200);
-    const messages = safeLlm.safeChat.mock.calls[0]![3];
-    expect(messages[0].parts.map((part: { text: string }) => part.text).join("")).toContain("暂无原文");
-    expect(messages[0].parts.map((part: { text: string }) => part.text).join("")).toContain("【润色模式】：star");
+    const expected = buildPolishMessages({ text: "", moduleType: "projects", mode: "star" });
+    expect(safeLlm.safeChat.mock.calls[0]!.slice(2, 4)).toEqual([expected.system, expected.messages]);
   });
 
   it("合法上下文与段落完整进入不可信数据块，默认自我评价模式不变", async () => {
@@ -421,7 +414,9 @@ describe("polish 路由", () => {
       expect(parts).toContainEqual({ trust: "untrusted", tag, text });
     }
     const trusted = parts.filter((part: { trust: string }) => part.trust === "trusted").map((part: { text: string }) => part.text).join("");
-    expect(trusted).toContain("【润色模式】：summary");
+    const expected = buildPolishMessages({ text: "", moduleType: "summary", mode: "summary",
+      sourceParagraphs: [source, "第二段原文"], context: fields, targetRole: "测试岗位" });
+    expect(safeLlm.safeChat.mock.calls[0]!.slice(2, 4)).toEqual([expected.system, expected.messages]);
     expect(trusted).not.toContain(source);
     expect(trusted).not.toContain(fields.company);
     const { checkSafeModelInput } = await import("../safe-llm");

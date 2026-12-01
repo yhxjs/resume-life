@@ -1,7 +1,7 @@
 import { unclarifiedProjectArchiveConflict } from "./project-archive-conflict-fixture";
 import { emptySummary, type ProjectSummary } from "@/lib/summary";
 import type { ProjectMaterialRecordSource } from "@/lib/project-material-record";
-import { PROJECT_SUMMARY_ARCHIVE_CONFLICT_V7_RULE } from "@/lib/project-summary-llm";
+import { PROJECT_SUMMARY_ARCHIVE_CONFLICT_RULE } from "@/lib/project-summary-llm";
 
 const archiveConflictRule = "未澄清的档案与原始材料冲突，只在直接相关的一个五维字段说明待核实，不散布到多个维度；无法确定归属时留空。简历字段省略或弱化有争议的说法，不选择更强结论，也不自动把旧成果作为本次可靠成果保留。已明确更正时采用更正后的事实，不要求复述撤回历史。";
 export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_ADDITION = "职责归属冲突须在responsibilities中并列注明材料与档案的各自说法并标待核，其他字段不得把任一方改写成确定分工。档案与材料并存时，仅见于档案且材料未提供测量依据的指标不作为已证实成果，也不把‘未说明／需核对’放入challenges；challenges只写材料明确记录的实际问题及其处理依据。";
@@ -19,7 +19,7 @@ export function buildProjectSummaryArchiveConflictSystems(production: string): {
   const candidateV4Rule = candidateV3Rule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V4_ADDITION;
   const candidateV5Rule = candidateV4Rule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V5_ADDITION;
   const candidateV6Rule = archiveConflictRule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V6_ADDITION;
-  const candidateV7Rule = PROJECT_SUMMARY_ARCHIVE_CONFLICT_V7_RULE;
+  const candidateV7Rule = PROJECT_SUMMARY_ARCHIVE_CONFLICT_RULE;
   const additionCounts = [
     PROJECT_SUMMARY_ARCHIVE_CONFLICT_ADDITION,
     PROJECT_SUMMARY_ARCHIVE_CONFLICT_V2_ADDITION,

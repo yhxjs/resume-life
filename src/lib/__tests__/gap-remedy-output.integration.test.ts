@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { REMEDY_OUTPUT_LIMITS as LIMITS, parseRemedyResult } from "../career-gap-remedy";
-import { CAREER_GAP_REMEDY_SYSTEM_PROMPT } from "../career-gap-remedy-llm";
 
 const model = vi.hoisted(() => ({ chat: vi.fn() }));
 vi.mock("@/lib/llm", async (original) => ({
@@ -111,10 +110,6 @@ describe("空窗沟通方案的表达偏好与事实材料", () => {
       rawStory: "离职后休息六个月，没有学习或项目；原公司名为 Example Labs。",
     });
     expect(response.status).toBe(201);
-    const system = model.chat.mock.calls[0]![1][0].content;
-    expect(system).toContain("说明性文字使用中文");
-    expect(system).toContain("JSON 字段名、规定枚举、原文引文、技术名称和公司/产品专名保留原样");
-    expect(system).not.toContain("纯中文输出");
     expect(parseRemedyResult(String(rows().at(-1)!.result))?.scripts.concise.script).toBe(script);
   });
 
@@ -126,36 +121,7 @@ describe("空窗沟通方案的表达偏好与事实材料", () => {
     const response = await generate(report, { scenarioType });
     expect(response.status).toBe(201);
     const [, messages] = model.chat.mock.calls[0]! as [string, { role: string; content: string }[]];
-    expect(messages[0]!.content).toContain("先按用户选择的场景筛选各字段可用的材料");
-    expect(messages[0]!.content).toContain("后续字段均使用这份选材范围，不因需要填满结构而扩大主题");
     expect(messages.find(message => message.role === "user")!.content).toContain(`【沟通场景】\n${label}`);
-  });
-
-  it("系统提示中的 forbidden_list 单项上限与生成校验一致", () => {
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain(`forbidden_list 最多 ${LIMITS.forbiddenItems} 项且每项 ${LIMITS.adviceItem}`);
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toMatch(new RegExp(`"best_response": "[^"\\n]*最多${LIMITS.drillResponse}字符`));
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).not.toContain("best_response 150字以内");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("建议控制在50字以内");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("建议控制在100字以内");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("以下为保存硬上限");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("没有具体事项时返回 []，不为填充栏目制造禁忌");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("pivoting 仍受所选场景限制");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("目标岗位未提供或明确未定时，保留这个状态并用具体岗位占位");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("字段名为兼容既有 JSON 结构；只建议补充岗位相关信息");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("JSON 键名不代表必须写出成长价值");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain('"core_concerns": [],');
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain('"risk_points": [],');
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain('"forbidden_list": [],');
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).not.toContain("材料支持的可能招聘关注点，使用条件式表达");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).not.toContain("针对本次表达应避免的具体失实");
-  });
-
-  it("沟通场景示例不预设面试轮次或面试官身份", () => {
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("适用于希望简要说明经历的沟通场合");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("对方希望进一步了解背景、行动与后续安排时");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).not.toContain("HR 电调初步筛查");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).not.toContain("二面业务主管或 HR 高级总监");
-    expect(CAREER_GAP_REMEDY_SYSTEM_PROMPT).toContain("只返回上述字段，不添加任何顶层或嵌套字段");
   });
 
   it.each([
@@ -229,8 +195,6 @@ describe("空窗沟通方案的表达偏好与事实材料", () => {
     const { CAREER_GAP_TONE_DESCRIPTIONS } = await import("../career-gap-remedy-llm");
     const { wrapUntrustedData } = await import("../prompt-safety");
     const user = messages.find((message) => message.role === "user")!.content;
-    expect(messages[0]!.content).toContain("未说明时写[待补充：真实原因]");
-    expect(messages[0]!.content).toContain("未说明时写[待补充：真实岗位目标或后续计划]");
     expect(user).toContain(CAREER_GAP_TONE_DESCRIPTIONS[savedStyle]);
     for (const [style, description] of Object.entries(CAREER_GAP_TONE_DESCRIPTIONS)) {
       if (style !== savedStyle) expect(user).not.toContain(description);

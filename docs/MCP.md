@@ -4,7 +4,7 @@ resume-life 提供本机 **stdio MCP Server**，使同一台机器上的 MCP Age
 
 Host 兼容性与协议扩展评估见 [Host 兼容说明](MCP-COMPATIBILITY.md)。官方 Tasks 扩展已评估，当前未实现或声明支持；长操作继续使用本文的持久 job 工具。
 
-## 1.7：管理本机任务与工作流
+## 管理本机任务与工作流
 
 - **任务与缓存**：在设置页打开「本地 Agent 任务与缓存」。可以按状态分页，查看实际阶段、资源等待、错误和最终回执；只有仍可验证的导出产物可以下载。任务完成不代表缓存永久可读。导出关联其来源，文件提取本身不等于导入，只有正式保存后才关联新记录。清理须先预览、再确认；业务资料和幂等回执保留。备份恢复后旧任务无法指向新库同 ID 的记录。
 - **冲突**：`material-conflict-resolution` 使用 `preview_project_material_rebase` 比较标题、正文和文件名，不能伪造表格来源；`intro-conflict-resolution` 使用 `preview_intro_rebase` 比较所选版本的句子和顺序。先 capture 再编辑，有冲突时携带 `currentRevision` 明确逐项选择，之后仍须调用正式预览和保存。无法可靠匹配的句子列表必须整体选择。自我介绍须将 `prepared.arguments` 的 `texts` 和 `sourceIndexes` 一同提交预览与保存，以保留原句点评归属。
@@ -230,7 +230,7 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 | 作品集 | `get_portfolio_sources` → `get_portfolio_context({options})` → `export_portfolio({options,expectedRevision,idempotencyKey})`。options 选择 `resumeId,versionId?,selectedProjects` 和可选模板、主题、自定义链接、匿名化配置；上下文提供实际输出，默认匿名化与网页一致。生成离线 ZIP，不发布到网络。 |
 | 工作流指引 | `get_workflow_catalog({workflowId?})` 返回 30 种流程的来源要求、调用顺序、参数绑定示例、依赖工具、`missingTools` 与可用预设。`available=false` 时先调整 Host 配置；具体请求以 `tools/list` 的输入契约为准。 |
 
-导出返回 `{artifactId,filename,mimeType,byteLength,sha256,sourceRevision,createdAt,read}`。用 `read_export_artifact({artifactId,offset?,length?})` 按字节读取，每段最多 8000 字节，逐段 base64 解码后拼接，直到 `nextOffset=null`，核对长度和 SHA-256 后在 Agent 端写文件。服务不接受输出路径。单产物上限 20 MiB、同一数据目录跨进程最多两个渲染任务；超限或排队繁忙给出明确错误。同键同参数重试返回同一产物，不随后来草稿变化。文件位于数据目录的 `mcp-artifacts/`，只读工具同时检查领域读取权限、已提交回执、数据世代和完整性；无回执、缺失或被改动的文件不可读取。产物是本机缓存，不进入业务备份；1.5 起纳入统一期限、容量限制与缓存维护。恢复后须重新读取来源并以新键导出。
+导出返回 `{artifactId,filename,mimeType,byteLength,sha256,sourceRevision,createdAt,read}`。用 `read_export_artifact({artifactId,offset?,length?})` 按字节读取，每段最多 8000 字节，逐段 base64 解码后拼接，直到 `nextOffset=null`，核对长度和 SHA-256 后在 Agent 端写文件。服务不接受输出路径。单产物上限 20 MiB、同一数据目录跨进程最多两个渲染任务；超限或排队繁忙给出明确错误。同键同参数重试返回同一产物，不随后来草稿变化。文件位于数据目录的 `mcp-artifacts/`，只读工具同时检查领域读取权限、已提交回执、数据世代和完整性；无回执、缺失或被改动的文件不可读取。产物是本机缓存，不进入业务备份，受统一期限、容量限制与缓存维护约束。恢复后须重新读取来源并以新键导出。
 
 简历导出预览和生成共用 4 MiB 来源及脱敏展开预算，标题与正文累计最多替换 100000 次；替换链在展开前检查，超限返回 `INVALID_ARGUMENT`。已验证的产物内容在每个进程中最多缓存 40 MiB、16 个文件，每次分段读取仍重新验证权限、回执及文件身份、大小和时间戳；文件变化后重新完整校验，避免每一段重复读取整个文件。
 
@@ -270,7 +270,7 @@ node scripts/mcp.mjs config codex training
 
 精简权限时，生成保存必须同时授权对应上下文读取。介绍创建需 `get_resume`，重生成另需 `get_intro`；点评需 `get_intro`。项目总结需 `get_project,list_project_materials,preview_project_summary`；简历复制和修改需 `get_resume,get_resume_draft_context`，保存修改还需预览工具。面试训练需 `get_interview,get_resume`，系列推进另需 `get_interview_series`；逐轮提交还需系列状态工具。排雷使用发布简历时需 `get_resume`；演练和谈薪推进需 `get_career_record`。预设已包含这些依赖。
 
-## 接入、恢复与并发协作（1.6）
+## 接入、恢复与并发协作
 
 设置页的 **MCP 接入向导** 检查 Node/SQLite、入口与依赖、数据目录权限、Chromium 和本地 OCR 文件，复用 CLI 的五种权限预设生成 JSON 或 Codex TOML。配置不含模型密钥，不会自动修改 Host。诊断中的 Chromium/OCR 文件存在不等于实际导出或识别成功。按页面步骤连接后，调用 `get_mcp_status` 并比对 `workspaceBinding`；该值绑定本机数据库实例和恢复世代，仅用于核对，不能作为认证凭证。Windows 与 WSL 使用各自的原生 Node、路径与依赖。
 
@@ -342,9 +342,9 @@ try {
 
 分页检索使用 WAL 只读快照，首屏即返回精确总数，续页通过键集游标只返回有界记录。同查询的分领域计数和少量候选 ID 在进程内缓存 60 秒，最多 128 项，不缓存正文。已知为空的领域不会再取页；只有索引覆盖全部可搜索字段时才用它筛选候选，短词、未覆盖字段及高命中查询仍可扫描。相关授权领域的任何写入都会使旧游标失效，即使修改的记录不匹配关键词。未授权领域不参与查询或令牌，独立数据库及恢复世代也不能复用游标。实测首屏延迟与适用范围见 [检索基准](MCP-SEARCH-BENCHMARK.md)。
 
-## 长任务、文件导入与维护（1.5 起）
+## 长任务、文件导入与维护
 
-1.5 新增 29 个工具，工作流目录扩展到 26 项。完整工具、输入输出指纹、工作流依赖及预设清单从实际 stdio 服务生成，见 [能力契约](MCP-TOOLS.md)。每项工作流都给出完整参数绑定和缺少的权限。
+完整工具、输入输出指纹、工作流依赖及预设清单从实际 stdio 服务生成，见 [能力契约](MCP-TOOLS.md)。每项工作流都给出完整参数绑定和缺少的权限。
 
 ### 持久任务和重连
 
@@ -523,7 +523,9 @@ AI 工作流：
 
 `list_mcp_operations` 可组合 `requestId`（响应 `meta.requestId`）、`tool`、`targetId`、`status`（`success`/`error`）与 `errorCode` 筛选，继续使用 `limit`/`cursor` 分页。生成的 `idempotencyKey` 是工作流恢复编号；`meta.requestId` 是每次工具调用的排障编号，两者用途不同。
 
-数据库结构已升至 v18，为已取消和恢复后失效的任务提供分页索引。v17 新增大比较基线的分块缓存、独立任务心跳时间和材料来源变动计数。v16 新增本机缓存保留期限。新缓存按创建进程配置的 TTL 到期，旧缓存沿用原创建时间，保留期由首次打开升级后数据库的进程持久化，默认 168 小时。曾自定义 TTL 的部署应先让带原配置的进程完成升级，再启动其他 Web 或 MCP 进程。v15 新增本机任务与正式记录的关联（只保存 ID，不回填旧任务）。v14：在 v13 的任务、租约、上传及正式证据历史基础上，新增本机实例标识、检索领域变动计数和实际任务进度。完整旧库 v1–v17 校验后原子迁移，保留业务、旧草稿和请求墓碑。所有 `mcp_*` 表均为本机运行状态，不导出；证据版本原文、材料修改前后快照和私有头像随业务备份恢复。备份兼容 v1–v18；旧备份缺少的证据历史保持为空。恢复事务清空临时正文、批次结果及其分块、任务载荷和上传块，移除租约、旧任务进度及记录关联；任务与回执保留元数据并由数据世代变化标记失效。失败时数据库变更一并回滚。升级后重启网页和 MCP 进程。
+数据库结构为 v18，完整旧库 v1–v17 校验后原子迁移，保留业务、旧草稿和请求墓碑。新缓存按创建进程配置的 TTL 到期；旧缓存沿用原创建时间，保留期由首次打开升级后数据库的进程持久化，默认 168 小时。曾自定义 TTL 的部署应先让带原配置的进程完成升级，再启动其他 Web 或 MCP 进程。升级不补造旧任务的正式记录关联或历史请求的生成阶段。
+
+所有 `mcp_*` 表均为本机运行状态，不导出；证据版本原文、材料修改前后快照和私有头像随业务备份恢复。备份兼容 v1–v18，旧备份缺少的证据历史保持为空。恢复事务清空临时正文、批次结果及其分块、任务载荷和上传块，移除租约、旧任务进度及记录关联；任务与回执保留元数据并由数据世代变化标记失效。失败时数据库变更一并回滚。升级后重启网页和 MCP 进程。
 
 ```sh
 npm run test:mcp
@@ -539,7 +541,7 @@ MCP 集成测试使用临时数据库和真实 stdio 子进程，覆盖不同工
 
 `check:mcp:codex` 使用已安装的 Codex CLI，通过隔离配置和数据目录启动实际 app-server；从项目外验证 104 个默认只读工具、168 个协作工具、互斥输出契约及准备、资料创作、训练和求职工具流程。重连后重放原题作答、复习、内容保存及面试回合，核对并完成原场次；通过生产流式备份/恢复，确认旧创建键、草稿请求、新增保存请求和修订令牌失效，正式复盘、三轮面试报告、谈薪、诊断采纳、发布版本、题库及代码证据仍可读。新增流程覆盖排版、历史分支、Markdown/DOCX、分类、黑话、作品集 ZIP、文件导入、模板头像、持久任务、仓库增量更新及分页检索；重连重放同一批回执，恢复后旧批次结果和文件产物失效。Windows 可用 `RESUME_LIFE_CODEX_BIN` 指定 `codex.exe`。不修改用户客户端设置，不发起模型对话。
 
-`benchmark:mcp` 在临时数据库中读取 608000 UTF-16 单位材料，同时执行 100 次带有效会话的网页 route 写入，再查询 5000 条操作记录中的目标请求；检查完整拼接和最终网页状态，报告写入 `.test-artifacts/mcp-benchmark.json`。2026-11-25（香港时间）Windows / Node 24.21.0 本机测量：分段读取 P95 约 32 ms，日志查询 P95 约 4 ms；这是开发机测量，不作为 CI 耗时门槛。
+`benchmark:mcp` 在临时数据库中读取 608000 UTF-16 单位材料，同时执行 100 次带有效会话的网页 route 写入，再查询 5000 条操作记录中的目标请求；检查完整拼接和最终网页状态，报告写入 `.test-artifacts/mcp-benchmark.json`。检索的独立测量命令、口径及保留结果见 [MCP 检索基准](MCP-SEARCH-BENCHMARK.md)，开发机耗时不作为 CI 门槛。
 
 ## Resources 与 Prompts
 

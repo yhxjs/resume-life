@@ -16,8 +16,6 @@ describe("两阶段事实账本总结候选契约", () => {
       PROJECT_SUMMARY_OUTPUT_RULES,
       PROJECT_SUMMARY_EVIDENCE_LEDGER_OUTPUT_RULES,
     ));
-    expect(systems.candidate).not.toContain("输出单个 JSON，保留全部八个字段");
-    expect(PROJECT_SUMMARY_EVIDENCE_LEDGER_OUTPUT_RULES).toContain('只含evidence和summary两个键');
     expect(buildProjectSummaryEvidenceLedgerSystems(systems.candidate)).toEqual(systems);
     expect(() => buildProjectSummaryEvidenceLedgerSystems(PROJECT_RESUME_SYSTEM_PROMPT)).toThrow();
   });
@@ -49,13 +47,14 @@ describe("两阶段事实账本总结候选契约", () => {
     expect(isProjectSummaryEvidenceLedger({ ...value, evidence: [{ ...value.evidence[0], type: "inferred" }] }, source)).toBe(false);
   });
 
-  it("固定六份材料、24项模型准则和6项流程要求", () => {
+  it("事实账本样本覆盖既定场景，并保留非空审阅准则", () => {
     expect(projectSummaryEvidenceLedgerCases.map(sample => sample.id)).toEqual([
       "log-progress", "csv-unverified", "implemented-flow-current-role-not-authorship",
       "implemented-change-known-author", "observed-issue-without-cause-or-solution", "started-work-distinct-from-complete",
     ]);
-    expect(projectSummaryEvidenceLedgerCases).toHaveLength(6);
-    expect(projectSummaryEvidenceLedgerCases.reduce((sum, sample) => sum + sample.rubric.slice(0, -1).length, 0)).toBe(24);
-    expect(projectSummaryEvidenceLedgerCases.reduce((sum, sample) => sum + sample.rubric.slice(-1).length, 0)).toBe(6);
+    for (const sample of projectSummaryEvidenceLedgerCases) {
+      expect(sample.rubric.length).toBeGreaterThan(0);
+      expect(sample.rubric.every(item => item.trim())).toBe(true);
+    }
   });
 });

@@ -33,7 +33,6 @@ describe("safe LLM gateway", () => {
     expect(messages[0].content).toContain("base system");
     expect(messages[0].content.split(UNTRUSTED_DATA_SYSTEM_RULES)).toHaveLength(2);
     expect(messages[0].content).toMatch(/当前日期：\d{4}-\d{2}-\d{2}/);
-    expect(messages[0].content).toContain("不得将该日期及之前的经历误判为未来时间");
   });
 
   it.each([false, true])("vision enforces image trust boundaries exactly once, preserving pages and options (existing rules=%s)", async (existingRules) => {

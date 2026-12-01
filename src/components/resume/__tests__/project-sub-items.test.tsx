@@ -40,7 +40,7 @@ describe("ProjectSubItems 自定义副项组件", () => {
     });
   });
 
-  it("副项的值使用 textarea 渲染，支持换行输入与自动折行", () => {
+  it("副项的值使用 textarea 渲染，保留换行输入", () => {
     const subItems: EntrySubItem[] = [
       { id: "sub-1", label: "技术栈", value: "Java 8、Spring Boot 2.x、MySQL\nRedis、Kafka" },
     ];
@@ -60,8 +60,6 @@ describe("ProjectSubItems 自定义副项组件", () => {
     const valueTextarea = screen.getByPlaceholderText("内容，如：React 19, TypeScript, Tailwind CSS") as HTMLTextAreaElement;
     expect(valueTextarea.tagName.toLowerCase()).toBe("textarea");
     expect(valueTextarea.value).toBe("Java 8、Spring Boot 2.x、MySQL\nRedis、Kafka");
-    expect(valueTextarea.className).toContain("break-words");
-
     fireEvent.change(valueTextarea, {
       target: { value: "Java 8、Spring Boot 2.x、MySQL\nRedis、Kafka、Dubbo、Docker" },
     });

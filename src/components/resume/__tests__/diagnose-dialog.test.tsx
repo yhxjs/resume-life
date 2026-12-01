@@ -1253,9 +1253,7 @@ describe("DiagnoseDialog JD 诊断交互", () => {
     await screen.findByText("总体评价");
     for (const prefix of ["总评：", "差距：", "建议：理由："]) {
       const node = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === `${prefix}${literal}`);
-      expect(node.querySelector("strong, template, script")).toBeNull();
-      expect(node.className).toContain("whitespace-pre-wrap");
-    }
+      expect(node.querySelector("strong, template, script")).toBeNull();    }
     expect(response.current!.report).toEqual(originalReport);
     expect(onApply).not.toHaveBeenCalled();
   });

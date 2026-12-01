@@ -2,7 +2,7 @@ import { listenForFetch } from "../support/http-server";
 import { expect, test } from "@playwright/test";
 import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
-import { gate } from "./synthetic-api";
+import { gate, mockApi } from "./synthetic-api";
 import { PRESET_REMEDIES } from "../../src/lib/career-gap-remedy";
 
 const endpoint = "/api/tools/career-gap-remedies";
@@ -172,3 +172,52 @@ for (const width of [390, 1280]) {
     }
   });
 }
+
+test("gap remedies preserve input across preset inspection and generation failure", async ({ page }) => {
+  await mockApi(page);
+  let deleted = false;
+  let generationAttempts = 0;
+  const record = {
+    id: 1,
+    scenario_type: "gap",
+    raw_story: "历史空窗经历",
+    target_role: "前端工程师",
+    persona_style: "pragmatic",
+    result: JSON.stringify({ title: "历史报告", punchline: "保持稳定", scripts: { concise: { script: "简短" }, detailed: { script: "详细" } } }),
+    created_at: "2026-09-16T00:00:00Z",
+  };
+  await page.route("**/api/tools/career-gap-remedies*", async (route) => {
+    if (route.request().method() === "POST") {
+      generationAttempts += 1;
+      await route.fulfill({ status: 502, json: { error: "合成生成失败" } });
+      return;
+    }
+    await route.fulfill({ json: { items: deleted ? [] : [record], nextCursor: null } });
+  });
+  await page.route("**/api/tools/career-gap-remedies/1", async (route) => {
+    deleted = true;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+  await page.goto("/tools/gap");
+  const storyInput = page.getByRole("textbox", { name: "真实经历与希望说明的问题" });
+  await storyInput.fill("我自己的真实经历");
+  await page.getByRole("button", { name: /裸辞休息/ }).click();
+  await expect(storyInput).toHaveValue("我自己的真实经历");
+
+  await page.getByRole("button", { name: "复制示例", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "已复制 ✓", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "生成沟通方案 →", exact: true }).click();
+  await expect(page.getByRole("alert", { name: "空窗方案生成状态", exact: true })).toHaveText(
+    "合成生成失败。原始材料已保留，结果仍可能已经保存，请先核对历史记录再决定是否重试；不会自动再次生成。",
+  );
+  await expect(storyInput).toHaveValue("我自己的真实经历");
+
+  await expect(page.getByText("历史空窗经历", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "删除", exact: true }).click();
+  await expect(page.getByText("历史空窗经历", { exact: true })).toHaveCount(0);
+  expect(generationAttempts).toBe(1);
+});

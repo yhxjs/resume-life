@@ -203,3 +203,14 @@ describe("ProjectSummary 数据模型与工具方法", () => {
     })).toBeNull();
   });
 });
+
+it("新生成校验允许空字段但拒绝不可见占位", () => {
+  const complete = {
+    overview: "", architecture: "", highlights: "", responsibilities: "", challenges: "",
+    techStack: "TypeScript", brief: "项目介绍", achievements: [],
+  };
+  expect(isGeneratedProjectSummary(complete)).toBe(true);
+  expect(isGeneratedProjectSummary({ ...complete, overview: "\u200b" })).toBe(false);
+  expect(validateGeneratedProjectResume({ techStack: "\u2060", brief: "", achievements: [] })).toBeNull();
+  expect(validateGeneratedProjectResume({ techStack: "", brief: "", achievements: [] })).toEqual({ techStack: "", brief: "", achievements: [] });
+});

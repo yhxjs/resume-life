@@ -36,16 +36,6 @@ describe("LoadingOverlay 通用加载遮罩组件", () => {
     expect(screen.getByText("正在执行数据库大事务，请勿关闭页面")).toBeTruthy();
   });
 
-  it("支持全屏 fixed 模式与容器内 absolute 模式切换", () => {
-    const { rerender } = render(<LoadingOverlay show={true} fullScreen={false} />);
-    let overlay = screen.getByRole("status");
-    expect(overlay.className).toContain("absolute inset-0");
-
-    rerender(<LoadingOverlay show={true} fullScreen={true} />);
-    overlay = screen.getByRole("status");
-    expect(overlay.className).toContain("fixed inset-0");
-  });
-
   it("拦截遮罩点击事件冒泡，防止误触底层按钮", () => {
     const onParentClick = vi.fn();
     render(

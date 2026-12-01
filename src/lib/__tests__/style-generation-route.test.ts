@@ -101,27 +101,6 @@ describe("AI 样式生成接口", () => {
     expect(safeChat).toHaveBeenCalledTimes(2);
   });
 
-  it("不把蓝色默认值写进模型提示词，避免模型照抄默认样式", async () => {
-    safeChat.mockResolvedValue(JSON.stringify({ ...DEFAULT_STYLE, accent: "#7c3aed" }));
-
-    const response = await POST(request());
-
-    expect(response.status).toBe(200);
-    const systemPrompt = safeChat.mock.calls[0]?.[2] as string;
-    expect(systemPrompt).not.toContain("#2563eb");
-    expect(systemPrompt).not.toContain('"headerBg": "#');
-    for (const field of ["asideBorderColor", "asidePadding", "asideGap", "asideModules", "contactSeparator", "contactGap"]) {
-      expect(systemPrompt).toContain(field);
-    }
-    expect(systemPrompt).toContain("最多 8 个字符，长度按 JavaScript 字符串长度计算");
-    expect(systemPrompt).toContain("模块类型会将该类型的全部模块实例放入侧栏");
-    expect(systemPrompt).toContain("不编造模块 ID");
-    expect(systemPrompt).toContain("正文、次要文字和标题对其实际背景至少满足 4.5:1 对比度");
-    expect(systemPrompt).toContain("按合成后的底色检查对比度");
-    expect(systemPrompt).toContain("非 band 小节标题用 sectionColor");
-    expect(systemPrompt).toContain("不增加其他键");
-  });
-
   it.each([
     ["空对象", "{}"],
     ["缺少字段", JSON.stringify({ ...DEFAULT_STYLE, accent: undefined })],

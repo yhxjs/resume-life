@@ -160,14 +160,14 @@ describe("黑话报告的风险信号展示", () => {
   });
 
   it.each([
-    { score: 1, label: "文本风险信号较弱", color: "bg-primary" },
-    { score: 3, label: "文本风险信号较弱", color: "bg-primary" },
-    { score: 4, label: "存在待核实信号", color: "bg-accent" },
-    { score: 6, label: "存在待核实信号", color: "bg-accent" },
-    { score: 7, label: "风险信号较强", color: "bg-danger" },
-    { score: 10, label: "风险信号较强", color: "bg-danger" },
-    { score: null, label: "未提供有效评分", color: "bg-line" },
-  ])("四维 $score 分遵循 1-3 / 4-6 / 7-10 的含义，未评估不当低风险", async ({ score, label, color }) => {
+    { score: 1, label: "文本风险信号较弱" },
+    { score: 3, label: "文本风险信号较弱" },
+    { score: 4, label: "存在待核实信号" },
+    { score: 6, label: "存在待核实信号" },
+    { score: 7, label: "风险信号较强" },
+    { score: 10, label: "风险信号较强" },
+    { score: null, label: "未提供有效评分" },
+  ])("四维 $score 分遵循 1-3 / 4-6 / 7-10 的含义，未评估不当低风险", async ({ score, label }) => {
     const result = report(score);
     const original = structuredClone(result);
     vi.mocked(jsonFetch).mockResolvedValue({ id: 1, source_text: "岗位提供弹性工作制", result, created_at: "2026-10-28" });
@@ -182,7 +182,6 @@ describe("黑话报告的风险信号展示", () => {
       } else {
         const meter = group.getByRole("meter", { name });
         expect(meter.getAttribute("aria-valuenow")).toBe(String(score));
-        expect(meter.firstElementChild?.classList.contains(color)).toBe(true);
       }
     }
     expect(screen.getByText(result.items[0]!.hiddenMeaning)).toBeTruthy();

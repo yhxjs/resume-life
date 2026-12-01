@@ -1,38 +1,25 @@
-import fs from "node:fs";
-import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { expect, it } from "vitest";
 
-const gitignoreSource = fs.readFileSync(path.join(process.cwd(), ".gitignore"), "utf8");
+it("Git 忽略本地私有数据和检查产物，保留公开源码与配置示例", () => {
+  const privatePaths = [
+    "public/uploads/example.png",
+    "data/resume-life.db",
+    ".env.local",
+    ".impeccable/screenshot.png",
+    ".claude/draft.md",
+    "server.log",
+    "chi_sim.traineddata",
+    ".test-artifacts/report.json",
+    "test-results/trace.zip",
+  ];
+  const publicPaths = ["README.md", ".env.example", "src/lib/__tests__/fixtures/single-paragraph.docx"];
+  const ignored = execFileSync("git", ["check-ignore", "--no-index", "--stdin"], {
+    cwd: process.cwd(),
+    input: [...privatePaths, ...publicPaths].join("\n") + "\n",
+    encoding: "utf8",
+    windowsHide: true,
+  }).trim().split(/\r?\n/u);
 
-/** 逐行读取规则，去掉注释与空行，便于精确匹配整条规则而非子串 */
-function rules(source: string): string[] {
-  return source
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
-}
-
-describe("版本库卫生契约", () => {
-  it("上传目录被忽略：用户真实照片不得进入版本库", () => {
-    // 头像文件落在 public/uploads/，库里只存指针；一次 git add -A 就会把
-    // 证件照写进提交历史，而 git 历史中的文件极难彻底清除。
-    expect(rules(gitignoreSource)).toContain("public/uploads/");
-  });
-
-  it("本地工具目录被忽略：截图含真实简历内容", () => {
-    const ignored = rules(gitignoreSource);
-    expect(ignored).toContain(".impeccable/");
-    expect(ignored).toContain(".claude/");
-  });
-
-  it("数据目录与运行时日志被忽略", () => {
-    const ignored = rules(gitignoreSource);
-    expect(ignored).toContain("/data/");
-    expect(ignored).toContain("*.log");
-  });
-
-  it("离线 OCR 字典不会进入版本库", () => {
-    const ignored = rules(gitignoreSource);
-    expect(ignored).toContain("*.traineddata");
-  });
+  expect(ignored.sort()).toEqual(privatePaths.sort());
 });

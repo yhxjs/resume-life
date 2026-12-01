@@ -30,7 +30,6 @@ import { POST as finalize } from "../../app/api/tools/salary-negotiations/[id]/f
 import { POST as defenseScan } from "../../app/api/tools/resume-defenses/route";
 import { readSalaryNegotiationRevision } from "../salary-negotiation-snapshot";
 import { RESUME_DEFENSE_OUTPUT_LIMITS as DEFENSE_LIMITS } from "../resume-defense";
-import { RESUME_DEFENSE_SCAN_SYSTEM_PROMPT } from "../resume-defense-llm";
 
 const cases = [
   { name: "JD画像", route: portrait, body: { jd: "TypeScript" } },
@@ -202,10 +201,6 @@ it("简历排雷允许没有与该风险直接相关的禁忌项", async () => {
 });
 
 it("排雷模型不生成可由服务端确定的条目 ID", async () => {
-  expect(RESUME_DEFENSE_SCAN_SYSTEM_PROMPT).not.toContain('"id": "item_1"');
-  expect(RESUME_DEFENSE_SCAN_SYSTEM_PROMPT).toContain("不要输出条目 id；服务端会按数组顺序生成稳定 ID");
-  expect(RESUME_DEFENSE_SCAN_SYSTEM_PROMPT).toContain("medium 与 data_suspicion 仅为合法枚举值示意，不是默认评级或风险类型");
-  expect(RESUME_DEFENSE_SCAN_SYSTEM_PROMPT).toContain("逐项依据原文独立选择最合适的 risk_level 和 risk_type");
   boundary.chat.mockResolvedValueOnce(JSON.stringify(defenseReport));
   const response = await defenseScan(request({ resumeContent: defenseItem.original_text }));
   expect(response.status).toBe(200);

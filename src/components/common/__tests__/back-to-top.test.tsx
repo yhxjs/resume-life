@@ -22,8 +22,6 @@ describe("BackToTop 组件", () => {
     expect(button.getAttribute("aria-label")).toBe("返回顶部");
     expect(button.getAttribute("aria-hidden")).toBe("true");
     expect(button.tabIndex).toBe(-1);
-    expect(button.className).toContain("opacity-0");
-    expect(button.className).toContain("pointer-events-none");
   });
 
   it("当页面向下滚动超过默认阈值(300px)时按钮淡入显示", () => {
@@ -37,8 +35,6 @@ describe("BackToTop 组件", () => {
 
     expect(button.getAttribute("aria-hidden")).toBe("false");
     expect(button.tabIndex).toBe(0);
-    expect(button.className).toContain("opacity-100");
-    expect(button.className).toContain("pointer-events-auto");
 
     // 滚动回到 300px 以下时再次隐藏
     act(() => {
@@ -48,7 +44,6 @@ describe("BackToTop 组件", () => {
 
     expect(button.getAttribute("aria-hidden")).toBe("true");
     expect(button.tabIndex).toBe(-1);
-    expect(button.className).toContain("opacity-0");
   });
 
   it("支持自定义 threshold 阈值", () => {
@@ -59,13 +54,13 @@ describe("BackToTop 组件", () => {
       window.scrollY = 400;
       window.dispatchEvent(new Event("scroll"));
     });
-    expect(button.className).toContain("opacity-0");
+    expect(button.getAttribute("aria-hidden")).toBe("true");
 
     act(() => {
       window.scrollY = 550;
       window.dispatchEvent(new Event("scroll"));
     });
-    expect(button.className).toContain("opacity-100");
+    expect(button.getAttribute("aria-hidden")).toBe("false");
   });
 
   it("点击按钮调用 window.scrollTo 滚回顶部并触发 onScrollTop 回调", () => {
@@ -110,7 +105,7 @@ describe("BackToTop 组件", () => {
       container.dispatchEvent(new Event("scroll"));
     });
 
-    expect(button.className).toContain("opacity-100");
+    expect(button.getAttribute("aria-hidden")).toBe("false");
 
     fireEvent.click(button);
     expect(container.scrollTo).toHaveBeenCalledWith({

@@ -24,14 +24,18 @@ try {
   // 无 src 目录或 stat 失败：跳过陈旧性提示
 }
 
+// 使用当前源码清单识别局部或过期报告；重构减少行数不应降低覆盖质量。
+const pageFiles = fs.globSync(["src/app/**/page.tsx", "src/app/**/layout.tsx"])
+  .map(file => file.replaceAll("\\", "/"));
 const records = fs.readFileSync(COVERAGE_FILE, "utf8").split("end_of_record");
 const pages = records.flatMap((record) => {
-  const filename = /^SF:(.+)$/m.exec(record)?.[1]?.replaceAll("\\", "/");
+  const source = /^SF:(.+)$/m.exec(record)?.[1]?.trim().replaceAll("\\", "/");
+  const filename = source && path.relative(process.cwd(), path.resolve(source)).replaceAll("\\", "/");
   if (!filename || !/^src\/app\/(?:.*\/)?(?:page|layout)\.tsx$/u.test(filename)) return [];
   return [{
     filename,
-    lines: Number(/^LF:(\d+)$/m.exec(record)?.[1] ?? 0),
-    covered: Number(/^LH:(\d+)$/m.exec(record)?.[1] ?? 0),
+    lines: Number(/^LF:(\d+)$/m.exec(record)?.[1]),
+    covered: Number(/^LH:(\d+)$/m.exec(record)?.[1]),
   }];
 });
 
@@ -60,12 +64,16 @@ const criticalPages = [
   "src/app/login/page.tsx",
 ];
 console.log(`页面/布局单测覆盖：${covered}/${lines} 行，${coveredPages}/${pages.length} 个文件`);
-// 2026-11-03 实测 1928/2292 行、34/38 文件；留出余量，登录入口也须独立命中。
+const reportedFiles = new Set(pages.map(page => page.filename));
+const complete = pageFiles.length > 0 && pages.length === reportedFiles.size &&
+  reportedFiles.size === pageFiles.length && pageFiles.every(file => reportedFiles.has(file));
+const validCounts = pages.every(page => Number.isSafeInteger(page.lines) && page.lines > 0 &&
+  Number.isSafeInteger(page.covered) && page.covered >= 0 && page.covered <= page.lines);
+// 行覆盖与文件覆盖均按当前规模计算；关键入口仍必须实际命中。
 if (
-  pages.length < 38 || lines < 2100 || covered < 1800 || coveredPages < 34 ||
-  covered / lines < 0.80 ||
+  !complete || !validCounts || covered / lines < 0.80 || coveredPages / pageFiles.length < 0.90 ||
   criticalPages.some((filename) => !pages.some((page) => page.filename === filename && page.covered > 0))
 ) {
-  console.error("页面/布局单测覆盖未达基线：至少 1800 行、34 个文件、80% 行覆盖率，报告含至少 2100 行/38 个文件且关键入口页面需命中");
+  console.error("页面/布局单测覆盖未达基线：报告须完整覆盖当前源码清单且计数有效，行覆盖率至少 80%、文件命中率至少 90%，关键入口页面需命中");
   process.exitCode = 1;
 }

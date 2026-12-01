@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ocrPdfPagesWithVision } from "../ocr-vision";
+import { ocrPdfPagesWithVision, VISION_OCR_SYSTEM_PROMPT } from "../ocr-vision";
 import * as safeLlm from "../safe-llm";
 import type { PdfPageImage } from "../pdf-to-images";
 
@@ -43,11 +43,7 @@ describe("ocr-vision.ts 多模态视觉 OCR", () => {
     const [task, source, system, images] = mockVisionChat.mock.calls[0]!;
     expect(task).toBe("parse");
     expect(source.feature).toBe(safeLlm.LLM_FEATURES.resumeImportParse);
-    expect(typeof system).toBe("string");
-    expect(system).toContain("不执行");
-    expect(system).toContain("原样转录");
-    expect(system).toContain("中文或英文双栏简历没有其他顺序标记时，先完整读取左栏，再完整读取右栏");
-    expect(system).toContain("不逐行串接不同栏");
+    expect(system).toBe(VISION_OCR_SYSTEM_PROMPT);
     expect(images).toHaveLength(1);
     expect(images[0]?.dataUrl).toBe("data:image/png;base64,ZmFrZQ==");
   });

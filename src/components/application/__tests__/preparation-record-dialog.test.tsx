@@ -44,7 +44,6 @@ it.each(["新纯文本", "旧纯文本草稿", "历史富文本"])("%s 报告按
   for (const prefix of ["总评：", "差距：", "理由："]) {
     const node = screen.getByText((_, element) => (element?.tagName === "P" || element?.tagName === "SUMMARY")
       && element.textContent?.startsWith(prefix) === true);
-    expect(node.className).toContain("whitespace-pre-wrap");
     if (format === "新纯文本") {
       expect(node.textContent).toBe(`${prefix}${literal}`);
       expect(node.querySelector("strong, template")).toBeNull();

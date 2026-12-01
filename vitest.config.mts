@@ -28,7 +28,7 @@ export default defineConfig({
         "src/**/*.spec.{ts,tsx}",
       ],
       thresholds: {
-        // 2026-11-03 全量实测 87.84 / 81.57 / 80.30，留出平台与工具波动余量。
+        // 全量覆盖率门槛；可随实际覆盖提升，避免绑定某次本机测量的上限。
         lines: 85,
         functions: 78,
         branches: 77,

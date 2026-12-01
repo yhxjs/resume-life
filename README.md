@@ -125,7 +125,7 @@ npm start
 
 ### 备份与恢复
 
-数据库结构版本为 **18**。设置页导出 `.rlbackup` 加密备份，密码为 12–256 个 Unicode code point；备份密码不会持久化，遗失后无法恢复。
+设置页导出 `.rlbackup` 加密备份，密码为 12–256 个 Unicode code point；备份密码不会持久化，遗失后无法恢复。数据库版本与升级范围见 [数据库与备份兼容](docs/API.md#数据库与备份兼容)。
 
 备份包含业务数据与引用的私有头像，API Key、代理密码和应用加密密钥不随备份携带。恢复默认保留当前设备的 AI 配置，恢复前创建数据库与头像快照。格式兼容、快照轮转和恢复故障处理见 [备份与恢复排障](docs/TROUBLESHOOTING.md#4-备份与恢复)。
 
@@ -141,11 +141,11 @@ npm run test:coverage
 npm run check:page-coverage
 ```
 
-`check:release` 依次运行依赖审计、公开资产检查、单元测试、lint、类型检查、生产构建、构建追踪和 E2E。覆盖率门槛为行 85%、函数 78%、分支 77%；另有页面与布局覆盖门槛。测试使用独立临时数据库，完整开发准备及单项命令见 [贡献指南](CONTRIBUTING.md)。
+`check:release` 依次运行依赖审计、公开资产检查、单元测试、lint、类型检查、生产构建、构建追踪和 E2E。覆盖率门槛为行 85%、函数 78%、分支 77%；页面与布局报告须覆盖当前完整清单，行覆盖率至少 80%、文件命中率至少 90%，关键入口须命中。测试使用独立临时数据库，完整开发准备及单项命令见 [贡献指南](CONTRIBUTING.md)。
 
 `npm ci` 会执行固定哈希的 picomatch 安装期补丁，保留上游身份和许可证。`npm run audit:dependencies` 保存原始审计报告并核对补丁与精确政策。2026-11-18 的原始完整报告有 **14 个 high 开发依赖传播节点**，生产依赖为零；限时例外于 **2026-12-18 08:00（香港时间）**到期。新增公告、依赖图变化、哈希漂移或到期均会阻断，详情见 [安全政策](SECURITY.md)。
 
-2026-11-26 的本地验收使用 Windows 与 WSL Ubuntu / Node.js 24.21.0，包含 Linux 全量覆盖率、生产构建与完整网页回归。[GitHub Actions](https://github.com/yhxjs/resume-life/actions/workflows/check.yml) 配置 Linux 完整发布检查及 Windows 检查，本地实跑不代表远端 CI 已执行。
+[GitHub Actions](https://github.com/yhxjs/resume-life/actions/workflows/check.yml) 在 Git tag 推送时运行 Linux 完整发布检查及 Windows 检查。验证状态以对应提交的实际运行结果为准。
 
 ## 文档
 

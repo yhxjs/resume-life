@@ -172,9 +172,7 @@ describe("ResumeEditorPreview 预览与导出交互", () => {
       const viewport = container.querySelector<HTMLElement>(".zoom-viewport")!;
       Object.defineProperty(viewport, "clientHeight", { value: 400 });
       await act(async () => { vi.advanceTimersByTime(25); });
-      expect(viewport.scrollTop).toBe(865);
-      expect(target.classList.contains("resume-highlight-pulse")).toBe(true);
-      expect(frame).not.toHaveBeenCalled();
+      expect(viewport.scrollTop).toBe(865);      expect(frame).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

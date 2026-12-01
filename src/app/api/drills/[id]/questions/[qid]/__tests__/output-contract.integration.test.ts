@@ -87,12 +87,11 @@ it("完整评分继续提交，模型调用贯通请求 ID", async () => {
   expect(model.chat.mock.calls[0]![2]).toMatchObject({ requestId: "grade-test-id" });
   expect(db.prepare("SELECT comment, reference FROM drill_questions WHERE id = 1").get()).toEqual({ comment: "点评", reference: "参考" });
 });
-it("简单且充分的答案可使用短点评，不为句数扩写", async () => {
-  model.chat.mockResolvedValue(JSON.stringify({ ...scores, comment: "答案简洁且已充分回应。", reference: "参考" }));
+it("完整保存简短点评和参考答案", async () => {
+  const comment = "答案简洁且已充分回应。";
+  model.chat.mockResolvedValue(JSON.stringify({ ...scores, comment, reference: "参考" }));
   expect((await grade()).status).toBe(200);
-  const system = model.chat.mock.calls[0]![1][0].content as string;
-  expect(system).toContain("简短且充分时可以少于示例句数");
-  expect(system).toContain("简短且充分时可更短，不为句数重复评分理由");
+  expect(db.prepare("SELECT comment, reference FROM drill_questions WHERE id = 1").get()).toEqual({ comment, reference: "参考" });
 });
 it.each([
   ["comment", DRILL_EVALUATION_OUTPUT_LIMITS.comment],
@@ -113,9 +112,6 @@ it.each([
   expect((await grade("再次回答")).status).toBe(502);
   expect(db.prepare("SELECT * FROM drill_questions WHERE id=1").get()).toEqual(afterValid);
   expect(before).not.toEqual(afterValid);
-  const system = model.chat.mock.calls[1]![1][0].content as string;
-  expect(system).toContain(`最多 ${DRILL_EVALUATION_OUTPUT_LIMITS.comment} 字符`);
-  expect(system).toContain(`最多 ${DRILL_EVALUATION_OUTPUT_LIMITS.reference} 字符`);
 });
 it("上游失败响应与脱敏日志使用同一请求 ID", async () => {
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});

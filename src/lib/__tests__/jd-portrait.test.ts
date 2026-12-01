@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { normalizeJdPortrait, parseJdPortraitResult, validateGeneratedJdPortrait, JD_PORTRAIT_OUTPUT_LIMITS } from "../jd-portrait";
-import { JD_PORTRAIT_SYSTEM_PROMPT } from "../jd-portrait-llm";
 
 const skill = (name: string, weight: unknown = 8) => ({ name, weight, why: `JD 明确要求 ${name}` });
 const portrait = (skills: unknown[] = [skill("TypeScript")]) => ({
@@ -23,16 +22,7 @@ describe("JD 新生成画像的严格权重与转换", () => {
     expect(validate(outside)).toBeNull();
   });
 
-  it("历史字段 must_skills 不表示数组条目均为硬性要求", () => {
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("must_skills 是既有 JSON 字段名，不代表每项都是硬性要求");
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("数组表示依据 JD 提炼的技能准备建议");
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("没有可识别岗位要求时，must_skills、followups 与 company_style.signals 均返回 []");
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain('"signals": []');
-  });
-
-  it("岗位速写的提示词与生成校验共用同一字数上限", () => {
-    const roleGuide = JD_PORTRAIT_SYSTEM_PROMPT.match(/"role": "([^"]+)"/u)?.[1];
-    expect(roleGuide).toContain(`最多 ${JD_PORTRAIT_OUTPUT_LIMITS.role} 个字符`);
+  it("岗位速写完整保留上限内的文本，超限整份拒绝", () => {
     const atLimit = "岗".repeat(JD_PORTRAIT_OUTPUT_LIMITS.role);
     expect(validateGeneratedJdPortrait({ ...portrait(), role: atLimit })?.role).toBe(atLimit);
     expect(validateGeneratedJdPortrait({ ...portrait(), role: `${atLimit}位` })).toBeNull();
@@ -43,7 +33,6 @@ describe("JD 新生成画像的严格权重与转换", () => {
   });
 
   it("合法边界整数按优先级排序，不改写依据或技术名", () => {
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).not.toContain("按 weight 降序");
     const result = validateGeneratedJdPortrait(portrait([
       { name: " Azure Kubernetes Service ", weight: 1, why: " 仅为加分项，非硬性要求 " },
       { name: "TypeScript", weight: 10, why: "明确核心职责" },

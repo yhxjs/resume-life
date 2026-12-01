@@ -159,7 +159,13 @@ test("数字核查展示前后小句，并明显高亮当前数字", async ({ pa
   await expect(rows).toHaveCount(2);
   await expect(rows.first().locator("mark")).toHaveText("99.9%+");
   await expect(rows.last().locator("mark")).toHaveText("80%");
-  await expect(rows.first().locator("mark")).toHaveClass(/(?:^|\s)bg-primary(?:\s|$)/);
+  const highlight = rows.first().locator("mark");
+  const colors = await highlight.evaluate(element => ({
+    mark: getComputedStyle(element).backgroundColor,
+    surrounding: getComputedStyle(element.parentElement!).backgroundColor,
+  }));
+  expect(colors.mark).not.toBe("rgba(0, 0, 0, 0)");
+  expect(colors.mark).not.toBe(colors.surrounding);
   await expect(rows.first()).toContainText("测试上线与故障排查");
   await expect(rows.first()).toContainText("推动线上故障次数下降 80%");
   await expect(rows.last()).toContainText("保障系统可用率 99.9%+");
@@ -318,4 +324,26 @@ test("分页检查使用脱敏替换后的实际排版", async ({ page }) => {
   await page.getByRole("button", { name: /隐私脱敏导出/ }).click();
   await page.getByRole("button", { name: /导出脱敏 PDF/ }).click();
   await expect(page.getByRole("dialog", { name: "导出前检查" }).getByRole("region", { name: "分页问题" })).toContainText("条目超过一页");
+});
+
+test("损坏模块不可跳过检查打印，修复后打印恢复", async ({ page }) => {
+  await page.addInitScript(() => { window.print = () => { document.documentElement.dataset.resumePrinted = "yes"; }; });
+  const api = await mockApi(page);
+  Object.assign(api.resume(), { corruptedKeys: ["work"], warnings: ["工作经历无法解析"] });
+  await page.goto("/resumes/9001/print");
+  await expect(page.getByRole("alert").filter({ hasText: "部分模块数据损坏" })).toBeVisible();
+  await page.getByRole("button", { name: "浏览器打印", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "导出前检查" })).toHaveCount(0);
+  expect(await page.locator("html").getAttribute("data-resume-printed")).toBeNull();
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".paper")).toBeHidden();
+  await expect(page.locator(".export-print-blocked")).toBeVisible();
+  Object.assign(api.resume(), { corruptedKeys: [], warnings: [] });
+  await page.emulateMedia({ media: "screen" });
+  await page.reload();
+  await page.getByRole("button", { name: "浏览器打印", exact: true }).click();
+  await page.getByRole("dialog", { name: "导出前检查" }).getByRole("button", { name: "我已确认，无需核对" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-resume-printed", "yes");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".paper")).toBeVisible();
 });

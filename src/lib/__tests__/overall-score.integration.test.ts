@@ -60,13 +60,26 @@ describe("getOverallScore 跨表聚合", () => {
     for (let index = 2; index <= 300; index += 1) {
       insert.run(index, JSON.stringify({ depth: 8, structure: 7, authenticity: 9, completeness: 6 }));
     }
-    const prepare = vi.spyOn(db!, "prepare");
+    const materialized: unknown[] = [];
+    const prepare = db!.prepare.bind(db);
+    const spy = vi.spyOn(db!, "prepare").mockImplementation(sql => {
+      const statement = prepare(sql);
+      const get = statement.get.bind(statement), all = statement.all.bind(statement);
+      vi.spyOn(statement, "get").mockImplementation((...args) => {
+        const row = get(...args); materialized.push(row); return row;
+      });
+      vi.spyOn(statement, "all").mockImplementation((...args) => {
+        const rows = all(...args); materialized.push(...rows); return rows;
+      });
+      return statement;
+    });
     try {
       const { getOverallScore } = await import("../overall-score");
       expect(getOverallScore()).toBe(7.5);
-      expect(prepare.mock.calls.some(([sql]) => /^SELECT scores FROM drill_questions/iu.test(sql.trim()))).toBe(false);
+      expect(materialized).toHaveLength(1);
+      expect(JSON.stringify(materialized)).not.toContain("depth");
     } finally {
-      prepare.mockRestore();
+      spy.mockRestore();
     }
   });
   it("没有已评分作答时返回 null，而不是 0", async () => {

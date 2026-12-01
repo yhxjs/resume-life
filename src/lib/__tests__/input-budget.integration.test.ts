@@ -65,7 +65,7 @@ function insertRows(
 
 function traceSelects(table: string) {
   const prepared: string[] = [];
-  const executed: { sql: string; params: SQLInputValue[] }[] = [];
+  const executed: { sql: string; params: SQLInputValue[]; rows: ReturnType<ReturnType<DatabaseSync["prepare"]>["all"]> }[] = [];
   const iterated: { sql: string; params: SQLInputValue[]; rows: number; closed: boolean }[] = [];
   const originalPrepare = db.prepare.bind(db);
   const prepareSpy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
@@ -76,8 +76,9 @@ function traceSelects(table: string) {
       get(target, property) {
         if (property === "all") {
           return (...params: SQLInputValue[]) => {
-            executed.push({ sql, params });
-            return target.all(...params);
+            const rows = target.all(...params);
+            executed.push({ sql, params, rows });
+            return rows;
           };
         }
         if (property === "iterate") {
@@ -100,9 +101,6 @@ function traceSelects(table: string) {
   return { prepared, executed, iterated, restore: () => prepareSpy.mockRestore() };
 }
 
-function compactSql(sql: string) {
-  return sql.replace(/\s+/g, " ").trim();
-}
 
 beforeEach(async () => {
   vi.resetModules();
@@ -596,10 +594,6 @@ describe("budgeted SQL context loading", () => {
       expect(trace.prepared).toHaveLength(1);
       expect(trace.executed).toHaveLength(0);
       expect(trace.iterated).toHaveLength(1);
-      expect(compactSql(trace.iterated[0]!.sql)).toMatch(
-        /FROM project_materials m LEFT JOIN project_material_table_provenance p ON p\.material_id = m\.id WHERE m\.project_id = \? ORDER BY m\.id/i,
-      );
-      expect(trace.iterated[0]!.params).toEqual([1]);
       expect(trace.iterated[0]!.rows).toBeGreaterThan(0);
       expect(trace.iterated[0]!.rows).toBeLessThan(50);
       expect(trace.iterated[0]!.closed).toBe(true);
@@ -664,20 +658,19 @@ describe("budgeted SQL context loading", () => {
       expect(userMessage).not.toContain("BANK_AFTER_BUDGET");
       expect(trace.prepared).toHaveLength(1);
       expect(trace.executed).toHaveLength(1);
-      expect(compactSql(trace.executed[0]!.sql)).toMatch(
-        /FROM bank_entries WHERE direction = \? AND id > \? ORDER BY id LIMIT \?/i,
-      );
-      expect(trace.executed[0]!.params).toEqual(["后端", 0, 50]);
+      expect(bankRows.every(row => row.id % 2 === 1)).toBe(true);
+      expect(trace.executed[0]!.rows.length).toBeLessThan(500);
+      expect(trace.executed[0]!.rows.every(row => Number(row.id) % 2 === 1)).toBe(true);
     } finally {
       trace.restore();
     }
   });
 
-  it("loads an undirected bank reference with only the id cursor filter", async () => {
+  it("loads an undirected bank reference across directions in bounded pages", async () => {
     insertRows(
-      "INSERT INTO bank_entries (direction,kind,question,created_at) VALUES ('后端','tech',?, '')",
+      "INSERT INTO bank_entries (direction,kind,question,created_at) VALUES (?,'tech',?, '')",
       500,
-      (index) => [index === 500 ? "UNDIRECTED_BANK_AFTER_BUDGET" : `UNDIRECTED_BANK_${index}_${"u".repeat(2_000)}`],
+      (index) => [index % 2 ? "后端" : "前端", index === 500 ? "UNDIRECTED_BANK_AFTER_BUDGET" : `UNDIRECTED_BANK_${index}_${"u".repeat(2_000)}`],
     );
     boundary.chat.mockResolvedValue('{"questions":[{"question":"生成题","kind":"tech"}]}');
     const trace = traceSelects("bank_entries");
@@ -691,11 +684,9 @@ describe("budgeted SQL context loading", () => {
       expect(userMessage).not.toContain("UNDIRECTED_BANK_AFTER_BUDGET");
       expect(trace.prepared).toHaveLength(1);
       expect(trace.executed).toHaveLength(1);
-      expect(compactSql(trace.executed[0]!.sql)).toMatch(
-        /FROM bank_entries WHERE id > \? ORDER BY id LIMIT \?/i,
-      );
-      expect(compactSql(trace.executed[0]!.sql)).not.toContain("direction = ?");
-      expect(trace.executed[0]!.params).toEqual([0, 50]);
+      const bankRows = userMessage.match(/<question_bank>\n([\s\S]*)\n<\/question_bank>/)![1]!.split("\n").map(line => JSON.parse(line));
+      expect(bankRows.slice(0, 2).map(row => row.id)).toEqual([1, 2]);
+      expect(trace.executed[0]!.rows.length).toBeLessThan(500);
     } finally {
       trace.restore();
     }
@@ -809,17 +800,13 @@ describe("budgeted SQL context loading", () => {
       expect(userMessage).toContain("INTERVIEW_TURN_AFTER_BUDGET");
       expect(userMessage).not.toContain(turnAnswer(500));
       expect(userMessage).toContain("后续问答未提供");
-      const answerReads = trace.executed.filter((item) => item.sql.includes("answered_at"));
-      const questionReads = trace.executed.filter((item) => !item.sql.includes("answered_at"));
-      // 出题前读取一次，提交事务中按相同预算复核一次；每次都保持原有游标批次上限。
-      expect(questionReads).toHaveLength(22);
-      expect(questionReads.slice(11)).toEqual(questionReads.slice(0, 11));
-      expect(answerReads).toHaveLength(2);
-      expect(answerReads[1]).toEqual(answerReads[0]);
-      expect(compactSql(answerReads[0]!.sql)).toMatch(
-        /FROM interview_turns WHERE interview_id = \? AND answered_at != '' AND id > \? ORDER BY id LIMIT \?/i,
-      );
-      expect(answerReads[0]!.params).toEqual([1, 0, 50]);
+      const rows = trace.executed.flatMap(read => read.rows);
+      const answerRows = rows.filter(row => Object.hasOwn(row, "answer"));
+      const questionRows = rows.filter(row => Object.hasOwn(row, "question"));
+      expect(trace.executed.every(read => read.rows.length < 500)).toBe(true);
+      expect(new Set(questionRows.map(row => Number(row.id))).size).toBe(500);
+      expect(answerRows.length).toBeGreaterThan(0);
+      expect(JSON.stringify(answerRows)).not.toContain(turnAnswer(500));
       expect(db.prepare("SELECT source, interview_id, focus FROM drills").get()).toEqual({
         source: "interview",
         interview_id: 1,
@@ -890,7 +877,7 @@ describe("budgeted SQL context loading", () => {
       expect(text).not.toContain("COMPLETE_ANSWER_50_END");
       expect(text).not.toContain("X");
       expect(text).toContain("后续问答未提供");
-      expect(trace.executed.map((item) => item.params)).toEqual([[1, 0, 50], [1, 50, 50]]);
+      expect(trace.executed.flatMap(read => read.rows).map(row => Number(row.id))).toEqual(Array.from({ length: 51 }, (_, index) => index + 1));
     } finally {
       trace.restore();
     }

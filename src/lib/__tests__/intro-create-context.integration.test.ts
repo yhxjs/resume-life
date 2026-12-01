@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { wrapUntrustedData } from "../prompt-safety";
+import { buildGenerateUserMessage } from "../intro-llm";
+import { checkSafeModelInput } from "../safe-llm";
 
 const model = vi.hoisted(() => ({ stream: vi.fn() }));
 vi.mock("@/lib/llm", async original => ({ ...await original<typeof import("@/lib/llm")>(), chatStream: model.stream }));
@@ -105,8 +107,15 @@ describe("自我介绍输出上限恢复", () => {
     expect(text).not.toMatch(/event: (error|delta)/);
     expect(model.stream).toHaveBeenCalledTimes(3);
     const calls = model.stream.mock.calls;
-    expect(calls[1]![1][1].content).toContain("请只生成「30 秒版」");
-    expect(calls[2]![1][1].content).toContain("请只生成「2 分钟版」");
+    const { formatResumeContext } = await import("../resumes");
+    const selected = JSON.parse(db.prepare("SELECT snapshot FROM resume_versions WHERE id=?").get(firstVersion)!.snapshot as string);
+    const resumeContext = formatResumeContext(selected.modules);
+    for (const [index, kinds] of ([["30s", "2min"], ["30s"], ["2min"]] as const).entries()) {
+      const expected = checkSafeModelInput("", [{ role: "user", parts: buildGenerateUserMessage({
+        jd: "接口校验岗位", resumeContext, kinds: [...kinds],
+      }) }]);
+      expect(calls[index]![1].slice(1)).toEqual(expected.slice(1));
+    }
     for (const [, messages, , options] of calls) {
       expect(messages[1].content).toContain(wrapUntrustedData("job_description", "接口校验岗位"));
       expect(messages[1].content).toContain("原发布经历");

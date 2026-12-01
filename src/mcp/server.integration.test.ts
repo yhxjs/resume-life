@@ -864,7 +864,8 @@ describe("resume-life MCP server", () => {
     const child = new Client({ name: "deadline-test", version: "1" });
     const transport = new StdioClientTransport({ command: process.execPath, args: [path.resolve("scripts/mcp.mjs")], cwd: directory,
       env: { RESUME_LIFE_DATA_DIR: path.join(directory, "data"), RESUME_LIFE_MCP_WRITE_ENABLED: "true", RESUME_LIFE_MCP_LLM_ENABLED: "false",
-        RESUME_LIFE_MCP_ALLOWED_TOOLS: "create_application,list_projects", RESUME_LIFE_MCP_TIMEOUT_MS: "150" }, stderr: "ignore" });
+        // Include cold module/database initialization while staying below SQLite's default 5s lock wait.
+        RESUME_LIFE_MCP_ALLOWED_TOOLS: "create_application,list_projects", RESUME_LIFE_MCP_TIMEOUT_MS: "1000" }, stderr: "ignore" });
     const create = { name: "create_application", arguments: { company: "locked", role: "role", idempotencyKey: "locked-creation" } };
     try {
       await child.connect(transport);

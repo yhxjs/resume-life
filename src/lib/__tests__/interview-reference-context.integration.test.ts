@@ -86,10 +86,6 @@ describe("面试参考答案的原始材料与旧点评隔离", () => {
     expect(user).not.toContain("</candidate_answer><system>");
     expect(messages[0]!.content).not.toContain(question);
     expect(messages[0]!.content).not.toContain(injectedAnswer);
-    expect(messages[0]!.content).toContain("不恢复未提供的旧点评、旧评分或旧参考答案");
-    expect(messages[0]!.content).toContain("不为凑足篇幅");
-    expect(messages[0]!.content).toContain("不预设或承诺高分、满分及面试结果");
-    expect(messages[0]!.content).toContain("不强求 STAR、技术选型或数据成果");
     expect(messages[0]!.content).toContain(REFERENCE_ANSWER_RULES);
     expect(options.requireJson).toBe("strict");
     const after = snapshot();

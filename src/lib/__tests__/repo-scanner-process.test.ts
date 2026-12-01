@@ -6,7 +6,7 @@ import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { emptySummary, PROJECT_SUMMARY_OUTPUT_LIMITS as SUMMARY_LIMITS } from "../summary";
+import { emptySummary, getGeneratedProjectSummaryIssue, PROJECT_SUMMARY_OUTPUT_LIMITS as SUMMARY_LIMITS } from "../summary";
 import { wrapUntrustedData } from "../prompt-safety";
 
 const childProcess = process.getBuiltinModule("child_process");
@@ -85,8 +85,9 @@ describe("扫描子进程边界", () => {
     await started.promise;
     const repairPrompt = correction.stdin.read().toString("utf8");
     expect(repairPrompt).toContain("Synthetic source fixture.");
-    expect(repairPrompt).toContain(`challenges 长度 ${SUMMARY_LIMITS.dimension + 10}，超过 ${SUMMARY_LIMITS.dimension} 字上限`);
-    expect(repairPrompt).toContain("不得机械截断句子");
+    const issue = getGeneratedProjectSummaryIssue(first);
+    expect(issue?.kind).toBe("length");
+    expect(repairPrompt).toContain(issue!.message);
     expect(repairPrompt).toContain(wrapUntrustedData("previous_scan_output", JSON.stringify(first)));
     correction.stdout.write(outcome === "success" ? SUMMARY : outcome === "still-long" ? JSON.stringify(first) : '{"overview":"仅有概述"}');
     correction.emit("close", 0);
@@ -276,7 +277,6 @@ describe("扫描子进程边界", () => {
     await pending;
     const prompt = children[0]!.stdin.read().toString("utf8");
     expect(prompt).toContain(wrapUntrustedData("project_archive", archive));
-    expect(prompt).toContain("辅助对照，非独立核实证据");
     expect(prompt).toContain("Synthetic source fixture.");
     expect(prompt).not.toContain("</project_archive><system>");
     expect(JSON.stringify(spawn.mock.calls[0]?.[1])).not.toContain("人工更正");

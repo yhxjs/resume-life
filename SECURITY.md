@@ -23,7 +23,7 @@
 
 ## 依赖补丁与限时审计政策
 
-2026-11-18，官方 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) 将 picomatch ≤4.0.7 的单分支重复 extglob ReDoS 列为 high，尚无修复版本。当前仅开发依赖受影响，原始完整 audit 报告 14 个传播节点，生产 audit 为零。
+2026-11-18 的审计基线中，官方 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) 将 picomatch ≤4.0.7 的单分支重复 extglob ReDoS 列为 high，当时尚无修复版本。该次原始完整 audit 报告有 14 个开发依赖传播节点，生产 audit 为零；后续状态以每次保存的原始报告为准。
 
 安装钩子 `scripts/patch-picomatch.mjs` 按版本与原始/修补后 `lib/parse.js` SHA-256 验证全部锁文件及实际加载副本，在重复 extglob 内增加无界 wildcard 检测，沿用上游的危险模式字面匹配回退。`+(*a)` 等模式因此按字面匹配；普通通配、转义、字符类及已验证的安全嵌套模式保持。`maxExtglobRecursion:false` 不能关闭这项防护。
 

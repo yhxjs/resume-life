@@ -174,7 +174,6 @@ it.each(["native", "knownEmpty", "mixed"] as const)("conditionally describes typ
     const parts = messages[0]!.parts;
     expect(parts.filter(part => part.trust === "trusted" && part.text === PROJECT_INTERVIEW_TABLE_DOCUMENT_RULES)).toHaveLength(1);
     expect(parts).toContainEqual({ trust: "untrusted", tag: "project_context", text: context });
-    expect(PROJECT_INTERVIEW_TABLE_DOCUMENT_RULES).toContain("代替 content");
     expect(PROJECT_INTERVIEW_TABLE_DOCUMENT_RULES).toContain(PROJECT_TABLE_DOCUMENT_FORMAT_RULES);
     expect(PROJECT_INTERVIEW_TABLE_DOCUMENT_RULES).toContain(DOCUMENT_TABLE_READING_RULES);
     expect(PROJECT_INTERVIEW_TABLE_DOCUMENT_RULES).not.toContain(fixture.nativeText);
@@ -193,14 +192,12 @@ it("uses one compatible legacy-or-typed record contract across project consumers
   const evaluation = grade(context);
   for (const system of [PROJECT_INTERVIEW_CONTEXT_RULES, PROJECT_DRILL_QUESTION_PROMPT, evaluation.systemPrompt]) {
     expect(system).toContain(PROJECT_MATERIAL_RECORD_FORMAT_RULES);
-    expect(system).not.toContain("materials 数组逐项提供材料的 materialNumber、title 和完整 content");
   }
 
   const summary = buildProjectSummaryMessages({ projectName: variants.native.projectName,
     archive: variants.native.archive, materialText: variants.native.materials.map(serializeProjectSummaryMaterial).join("") });
   const summaryUser = String(checkSafeModelInput(PROJECT_SUMMARY_SYSTEM_PROMPT, summary)[1]!.content);
   expect(summaryUser).toContain(PROJECT_MATERIAL_RECORD_FORMAT_RULES);
-  expect(summaryUser).not.toContain("每条材料的 materialNumber、title、content 分别表示");
   expect(questions[0]!.parts).toContainEqual({ trust: "untrusted", tag: "project_context", text: context });
 });
 

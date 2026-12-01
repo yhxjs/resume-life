@@ -18,6 +18,7 @@ import {
   parseIsoRange,
   summarizeLlmUsage,
 } from "../llm-call-log";
+import { LLM_FEATURES } from "../llm-source";
 
 const DDL = `
   CREATE TABLE llm_call_logs (
@@ -230,9 +231,10 @@ describe("parseFeature", () => {
     expect(parseFeature("")).toBeNull();
   });
 
-  it("合法 feature 原样返回", () => {
-    expect(parseFeature("简历润色")).toBe("简历润色");
-    expect(parseFeature("黑话解码")).toBe("黑话解码");
+  it("每项已注册功能均可筛选，名称不重复", () => {
+    const features = Object.values(LLM_FEATURES);
+    expect(new Set(features).size).toBe(features.length);
+    for (const feature of features) expect(parseFeature(feature)).toBe(feature);
   });
 
   it("非法 feature 抛 InvalidUsageRangeError", () => {

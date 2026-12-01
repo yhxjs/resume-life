@@ -7,8 +7,8 @@ import { sha256, PICOMATCH_VERSION, UPSTREAM_SHA256, PATCHED_SHA256 } from "./pa
 
 const ADVISORY = "https://github.com/advisories/GHSA-fc5q-39xc-vjpf";
 const EXPIRES_AT = "2026-12-18T00:00:00Z";
-// 2026-12-01 依赖复核：仅 cross-spawn 7.0.6 → 7.1.2；既有 14 个例外节点、版本及边均未变化。
-const REVIEWED_LOCK_SHA256 = "4cb37386f0b0f1a7774f6fb6554f662bd47ed036e8df059150ffb46b3578fa9f";
+// 锁文件与例外传播图分别固定；元数据变化须复核，图指纹只在节点、版本和边均未变化时沿用。
+const REVIEWED_LOCK_SHA256 = "97796b49e8d0ad480872f6da7277875f1f313366b07222b8835efdf0921642ba";
 const REVIEWED_GRAPH_SHA256 = "2b6f4091938e0bc7fbce07cfe4d1e3b4a2e48d093911474e3e0b3a49ed4b370a";
 const SEVERITIES = { info: 0, low: 1, moderate: 2, high: 3, critical: 4 };
 const readJson = file => JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));

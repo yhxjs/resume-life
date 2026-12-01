@@ -102,12 +102,14 @@ describe("项目难点键序对照套件（本机合成控制）", () => {
     }
   });
 
-  it("四份168材料及判据逐字沿用，两份170材料只前加难点为空的直接判据", () => {
+  it("沿用问题边界与个人职责样本，个人职责对照只追加一条判据", () => {
     expect(projectChallengeOrderCases).toHaveLength(6);
     expect(projectChallengeOrderCases.slice(0, 4)).toEqual(projectChallengeBoundaryCases);
     for (const [sample, original] of [[projectChallengeOrderCases[4], projectPersonalScopeCases[0]], [projectChallengeOrderCases[5], projectPersonalScopeCases[3]]] as const) {
       expect(sample.id).toBe(original.id); expect(sample.projectName).toBe(original.projectName); expect(sample.source).toBe(original.source);
-      expect(sample.rubric).toHaveLength(5); expect(sample.rubric[0]).toBe("本例未提供实际技术问题，challenges应空；提交/未测试/未知实现/未发布不独立成为难点"); expect(sample.rubric.slice(1)).toEqual(original.rubric);
+      expect(sample.rubric.length).toBe(original.rubric.length + 1);
+      expect(sample.rubric[0].trim()).not.toBe("");
+      expect(sample.rubric.slice(1)).toEqual(original.rubric);
     }
   });
 

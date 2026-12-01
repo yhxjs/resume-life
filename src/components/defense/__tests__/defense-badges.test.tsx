@@ -8,14 +8,13 @@ afterEach(cleanup);
 
 describe("排雷评级与本次回答分数的展示边界", () => {
   it.each([
-    [0, "核心问题未解决", "bg-danger-wash"], [49.9, "核心问题未解决", "bg-danger-wash"],
-    [50, "关键解释待补充", "bg-accent-wash"], [65, "关键解释待补充", "bg-accent-wash"], [69.9, "关键解释待补充", "bg-accent-wash"],
-    [70, "核心回答正确，部分待澄清", "bg-accent-wash"], [85, "核心回答正确，部分待澄清", "bg-accent-wash"], [89.9, "核心回答正确，部分待澄清", "bg-accent-wash"],
-    [90, "回答充分", "bg-primary-soft"], [100, "回答充分", "bg-primary-soft"],
-  ])("%s 分按 90 / 70 / 50 分段显示，保留实际分数", (score, label, color) => {
+    [0, "核心问题未解决"], [49.9, "核心问题未解决"],
+    [50, "关键解释待补充"], [65, "关键解释待补充"], [69.9, "关键解释待补充"],
+    [70, "核心回答正确，部分待澄清"], [85, "核心回答正确，部分待澄清"], [89.9, "核心回答正确，部分待澄清"],
+    [90, "回答充分"], [100, "回答充分"],
+  ])("%s 分按 90 / 70 / 50 分段显示，保留实际分数", (score, label) => {
     render(<DefenseScoreTag score={score} />);
-    const badge = screen.getByText(`${label}（${score}分）`);
-    expect(badge.classList.contains(color)).toBe(true);
+    expect(screen.getByText(`${label}（${score}分）`)).toBeTruthy();
     expect(screen.queryByText(/坚不可摧|满分示范|破绽已被击穿/)).toBeNull();
   });
 

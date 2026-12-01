@@ -90,69 +90,39 @@ describe("polish 工具函数与清洗逻辑", () => {
     expect(result?.draft).toBe(`• ${text}`);
   });
 
-  it("buildPolishPrompt 包含禁止输出抬头标题的严格指令", () => {
-    const prompt = buildPolishPrompt({
-      text: "负责开发工作",
-      moduleType: "work",
-      mode: "star",
-      context: { company: "锐捷网络", title: "C软件工程师" },
+  it.each(["work", "projects", "summary"] as const)("%s 的可选模式选择独立规则，原文保持不可信", moduleType => {
+    const text = "参与接口校验，测试覆盖 12 个场景，尚未上线。";
+    const modes = moduleType === "summary" ? ["summary", "condense"] as const : ["star", "quantify", "summary", "condense"] as const;
+    const rules = modes.map(mode => {
+      const { system, messages } = buildPolishMessages({ text, moduleType, mode });
+      const parts = messages.flatMap(message => message.parts);
+      expect(parts).toContainEqual({ trust: "untrusted", tag: "resume_source", text });
+      const trusted = parts.filter(part => part.trust === "trusted").map(part => part.text).join("");
+      expect(system + trusted).not.toContain(text);
+      return system + trusted;
     });
-    expect(prompt.system).toContain("严禁输出抬头标题");
-    expect(prompt.system).toContain("draftItems 一律为对象数组，是正文条目的权威来源");
-    expect(prompt.system).toContain("若两者不一致，以 draftItems 为准并在输出前修正 draft");
-    expect(prompt.system).toContain("智能精简合并与动态合理条目数");
-    expect(prompt.system).toContain("聚合同类项");
-    expect(prompt.system).toContain('"quantifiedTips": []');
-    expect(prompt.system).toContain('"highlights": []');
-    expect(prompt.user).toContain("严禁在 draft 中输出公司/职位/项目标题抬头行");
-    expect(prompt.user).toContain("所属公司/组织：锐捷网络");
-  });
-
-  it("buildPolishPrompt 为 condense 选择精简模式", () => {
-    const prompt = buildPolishPrompt({
-      text: "1. 负责开发某接口\n2. 优化了缓存\n3. 参加日常需求评审",
-      moduleType: "projects",
-      mode: "condense",
-      context: { name: "电商交易中台" },
-    });
-    expect(prompt.user).toContain("【润色模式】：condense");
-    expect(prompt.user).not.toContain("【润色模式】：quantify");
-  });
-
-  it("自我评价二次精简保留 condense，不被模块默认 summary 模式覆盖", () => {
-    const source = "参与接口校验，2026 年测试覆盖 12 个场景，尚未上线。";
-    const prompt = buildPolishPrompt({ text: source, moduleType: "summary", mode: "condense" });
-    expect(prompt.user).toContain("【模块类型】：自我评价");
-    expect(prompt.user).toContain("【润色模式】：condense");
-    expect(prompt.user).not.toContain("【润色模式】：summary");
-    expect(prompt.user).toContain("删重、合并与缩短");
-    expect(prompt.user).toContain("star 设为 null，quantifiedTips 设为 []");
-    expect(prompt.user).toContain(source);
+    expect(new Set(rules).size).toBe(rules.length);
   });
 
   it("仅提供一个来源段落时仍传入原文而不是空白框架", () => {
-    const prompt = buildPolishPrompt({ text: "", sourceParagraphs: ["参与接口开发"], moduleType: "work", mode: "star" });
-    expect(prompt.user).toContain("[来源段落 1]：\n参与接口开发");
-    expect(prompt.user).not.toContain("暂无原文");
+    const { messages } = buildPolishMessages({ text: "", sourceParagraphs: ["参与接口开发"], moduleType: "work", mode: "star" });
+    expect(messages.flatMap(message => message.parts).filter(part => part.trust === "untrusted"))
+      .toEqual([{ trust: "untrusted", tag: "resume_source_paragraph_1", text: "参与接口开发" }]);
   });
 
-  it("buildPolishPrompt 为自我评价选择专属模式，不要求补齐 STAR 或量化建议", () => {
-    const prompt = buildPolishPrompt({
+  it("所属组织、职位与求职目标分别作为不可信资料传入", () => {
+    const { messages } = buildPolishMessages({
       text: "具备多年全栈经验，熟悉前端与服务端开发",
       moduleType: "summary",
       mode: "summary",
+      context: { company: "示例公司", title: "开发工程师" },
       targetRole: "资深全栈工程师",
     });
-
-    // 验证自我评价使用专属模式与空值契约；事实保留效果需模型评估。
-    expect(prompt.system).toContain("自我评价真实场景撰写逻辑");
-    expect(prompt.system).toContain("严禁输出 \"[请填入真实数据...]\" 这类量化占位符");
-    expect(prompt.system).toContain("拒绝假大空套话");
-
-    // 验证 user 提示词
-    expect(prompt.user).toContain("【模块类型】：自我评价");
-    expect(prompt.user).toContain("star 设为 null，quantifiedTips 设为 []");
-    expect(prompt.user).toContain("求职目标岗位/偏向：资深全栈工程师");
+    expect(messages.flatMap(message => message.parts)).toEqual(expect.arrayContaining([
+      { trust: "untrusted", tag: "company_name", text: "示例公司" },
+      { trust: "untrusted", tag: "job_title", text: "开发工程师" },
+      { trust: "untrusted", tag: "target_role", text: "资深全栈工程师" },
+    ]));
   });
 
   it("isHeaderLine 能准确识别各类抬头标题", () => {
@@ -411,22 +381,17 @@ describe("polish 工具函数与清洗逻辑", () => {
     expect(stripDraftHeaders(String.raw`维护 C:\new\resume`)).toBe(String.raw`维护 C:\new\resume`);
   });
 
-  it("buildPolishPrompt 支持多来源段落并为各段落生成编号标记", () => {
-    const prompt = buildPolishPrompt({
+  it("多来源段落分别保留原文和来源编号", () => {
+    const paragraphs = ["负责订单系统高并发重构，拆分微服务架构", "排查库存超卖问题，设计分布式锁与对账兜底机制"];
+    const { messages } = buildPolishMessages({
       text: "",
-      sourceParagraphs: [
-        "负责订单系统高并发重构，拆分微服务架构",
-        "排查库存超卖问题，设计分布式锁与对账兜底机制",
-      ],
+      sourceParagraphs: paragraphs,
       moduleType: "work",
       mode: "star",
     });
 
-    expect(prompt.user).toContain("[来源段落 1]：\n负责订单系统高并发重构");
-    expect(prompt.user).toContain("[来源段落 2]：\n排查库存超卖问题");
-    expect(prompt.user).toContain("在 draftItems 中输出各条目并标明对应的来源段落索引 sourceIndices");
-    expect(prompt.system).toContain("sourceIndices 是对应来源段落的 1-based 整数数组");
-    expect(prompt.system).toContain("以下 JSON 示例已按本次模块、模式与有无原文选择字段及空值");
+    expect(messages.flatMap(message => message.parts).filter(part => part.trust === "untrusted"))
+      .toEqual(paragraphs.map((text, index) => ({ trust: "untrusted", tag: `resume_source_paragraph_${index + 1}`, text })));
   });
 
   it("normalizePolishResult 正确解析 draftItems 中的对象格式与多来源段落映射 (sourceIndices)", () => {

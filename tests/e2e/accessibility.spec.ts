@@ -2,6 +2,53 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Application } from "../../src/lib/applications-types";
 import { gate, mockApi } from "./synthetic-api";
 
+const TEXT_ON_BACKGROUND = [
+  ...["ink", "muted", "faint", "primary", "accent", "danger"].flatMap(text =>
+    ["bg", "card", "surface", "surface-2"].map(background => [text, background])),
+  ["primary", "primary-soft"], ["accent", "accent-wash"], ["danger", "danger-wash"],
+  ["on-primary", "primary"], ["on-danger", "danger"],
+  ["chrome-ink", "chrome"], ["chrome-muted", "chrome"],
+];
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`${colorScheme} theme text colors meet WCAG AA in the browser`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await mockApi(page);
+    await page.goto("/tools");
+    const contrasts = await page.evaluate(pairs => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      const luminance = (token: string) => {
+        const value = getComputedStyle(document.documentElement).getPropertyValue(`--${token}`).trim();
+        if (!value || !CSS.supports("color", value)) throw new Error(`Invalid color token --${token}`);
+        probe.style.color = `var(--${token})`;
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = getComputedStyle(probe).color;
+        context.fillRect(0, 0, 1, 1);
+        const rgba = context.getImageData(0, 0, 1, 1).data;
+        if (rgba[3] !== 255) throw new Error(`Text/background token --${token} must be opaque`);
+        const [r, g, b] = Array.from(rgba.slice(0, 3), value => {
+          const channel = value / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      try {
+        return pairs.map(([text, background]) => {
+          const fg = luminance(text!), bg = luminance(background!);
+          return { text, background, ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) };
+        });
+      } finally { probe.remove(); }
+    }, TEXT_ON_BACKGROUND);
+    for (const { text, background, ratio } of contrasts) {
+      expect(ratio, `--${text} on --${background}: ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
+
 test("outline entries can be located with Enter and Space", async ({ page }) => {
   const api = await mockApi(page);
   api.resume().modules.push({
@@ -19,7 +66,7 @@ test("outline entries can be located with Enter and Space", async ({ page }) => 
     await expect(entry).toBeHidden();
     await expect(page.getByRole("tab", { name: "工作经历", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('[data-resume-module="work"] [data-resume-entry="0"]'))
-      .toHaveClass(/resume-highlight-pulse/);
+      .not.toHaveCSS("animation-name", "none");
   }
 });
 
@@ -39,7 +86,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
 
     await expect(page.getByRole("tab", { name: "工作经历", exact: true })).toBeVisible();
     const card = page.locator('[data-edit-card-index="0"]');
-    await expect(card).toHaveClass(/resume-highlight-pulse/);
+    await expect(card).not.toHaveCSS("animation-name", "none");
     await expect(card.locator("input").first()).toBeFocused();
   });
 }
@@ -666,4 +713,72 @@ test("知识库总结标签可聚焦字段，材料编辑框有名称", async ({
   await expect(page.getByRole("textbox", { name: "编辑「现有材料」材料正文" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "粘贴材料正文" })).toBeVisible();
   expect(await page.locator("textarea").count()).toBeGreaterThan(0);
+});
+
+test("润色弹窗首焦点在富文本中，键入、焦点围栏与关闭归还均可用", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/resumes/9001");
+  await page.getByRole("tab", { name: "个人简介", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "✨ AI 润色", exact: true });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "自我评价智能润色" });
+  const editor = dialog.getByRole("textbox", { name: "待润色自我评价第 1 行" });
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("keyboard-edit");
+  await expect(editor).toContainText("keyboard-edit");
+  const close = dialog.getByRole("button", { name: "关闭弹窗" });
+  const cancel = dialog.getByRole("button", { name: "取消", exact: true });
+  await cancel.focus();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test.describe("日期选择的本地时区", () => {
+  test.use({ timezoneId: "Asia/Shanghai" });
+
+  test("日期浮层支持键盘打开、内层 Escape 和提交回焦", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-10-18T02:00:00.000Z") });
+    await page.goto("/applications");
+    await page.getByRole("button", { name: /登记新投递/ }).click();
+    const trigger = page.getByRole("button", { name: "下次面试时间 (约面/待面)" });
+    for (const key of ["Enter", "Space"]) {
+      await trigger.focus();
+      await trigger.press(key);
+      const picker = page.getByRole("dialog", { name: "选择日期与时间", exact: true });
+      await expect(picker.getByRole("button", { name: "2026年10月18日", pressed: true })).toBeFocused();
+      const hour = picker.getByRole("button", { name: "14 点", exact: true });
+      await hour.focus();
+      await hour.press("Escape");
+      await expect(picker).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toBeVisible();
+    }
+    await trigger.press("Enter");
+    await page.getByRole("button", { name: "14 点", exact: true }).click();
+    await page.getByRole("button", { name: "30 分", exact: true }).click();
+    await expect(trigger).toContainText("2026-10-18 14:30");
+    await expect(trigger).toBeFocused();
+  });
+});
+
+
+test("back-to-top becomes visible after scrolling and returns the page to its start", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 600 });
+  await mockApi(page);
+  await page.goto("/styles");
+  const button = page.getByRole("button", { name: "返回顶部", includeHidden: true });
+  await expect(button).toHaveCSS("opacity", "0");
+  await expect(button).toHaveCSS("pointer-events", "none");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(button).toHaveCSS("opacity", "1");
+  await expect(button).toHaveCSS("pointer-events", "auto");
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(button).toHaveCSS("opacity", "0");
 });

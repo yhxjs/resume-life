@@ -304,32 +304,36 @@ describe("列表接口游标分页", () => {
     expect(third.nextCursor).toBeNull();
   });
 
-  it("投递列表深页查询使用 updated_at 与 id 的 SQLite 行值范围谓词", async () => {
-    const preparedSql: string[] = [];
-    const originalPrepare = DatabaseSync.prototype.prepare;
-    const prepareSpy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
-      this: DatabaseSync,
-      sql: string,
-    ) {
-      preparedSql.push(sql);
-      return originalPrepare.call(this, sql);
+  it.each(["all", "applied"])("投递深页 %s 查询通过索引定位游标范围", async stage => {
+    db.exec(`WITH RECURSIVE sequence(value) AS (
+      SELECT 1 UNION ALL SELECT value + 1 FROM sequence WHERE value < 500
+    ) INSERT INTO applications (id,company,role,stage,created_at,updated_at)
+      SELECT value,'CURSOR_COMPANY_' || value,'工程师',
+        CASE value % 2 WHEN 0 THEN 'applied' ELSE 'interested' END,'','2026-09-16'
+      FROM sequence`);
+    const plans: string[][] = [];
+    const prepare = db.prepare.bind(db);
+    vi.spyOn(db, "prepare").mockImplementation(sql => {
+      const statement = prepare(sql);
+      const all = statement.all.bind(statement);
+      vi.spyOn(statement, "all").mockImplementation((...args) => {
+        const rows = all(...args);
+        if (rows.some(row => typeof row.company === "string" && row.company.startsWith("CURSOR_COMPANY_"))) {
+          plans.push(prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map(row => String(row.detail)));
+        }
+        return rows;
+      });
+      return statement;
     });
-    const cursor = Buffer.from(
-      JSON.stringify({ updatedAt: "2026-09-16", id: 1 }),
-      "utf8",
-    ).toString("base64url");
-
-    try {
-      const { GET } = await import("@/app/api/applications/route");
-      const response = await GET(new Request(`http://localhost/api/applications?cursor=${cursor}`));
-
-      expect(response.status).toBe(200);
-      const listSql = preparedSql.find((sql) => sql.includes("FROM applications a"));
-      expect(listSql).toBeDefined();
-      expect(listSql?.replace(/\s+/g, " ")).toContain("AND (a.updated_at, a.id) < (?, ?)");
-      expect(listSql).not.toMatch(/a\.updated_at\s*<\s*\?\s+OR/i);
-    } finally {
-      prepareSpy.mockRestore();
+    const cursor = Buffer.from(JSON.stringify({ updatedAt: "2026-09-16", id: 250 })).toString("base64url");
+    const { GET } = await import("@/app/api/applications/route");
+    const response = await GET(new Request(`http://localhost/api/applications?stage=${stage}&limit=2&cursor=${cursor}`));
+    expect(response.status).toBe(200);
+    expect((await response.json()).items.map((item: { id: number }) => item.id)).toEqual(stage === "all" ? [249, 248] : [248, 246]);
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      expect(plan.some(detail => /\bSEARCH\b.*\bupdated_at\s*</i.test(detail)), plan.join("\n")).toBe(true);
+      expect(plan.join("\n")).not.toMatch(/USE TEMP B-TREE/i);
     }
   });
 
@@ -1825,8 +1829,8 @@ describe("谈判成本与收藏快照", () => {
     }));
     const prompt = finalize({ ...base, turns: twentyTurns, initialOffer: "报价" });
     for (let turn = 1; turn <= 20; turn += 1) expect(prompt).toContain(`"turn_no":${turn},`);
-    expect(prompt).not.toContain("军师即时分析");
-    expect(prompt).not.toContain("HR心理状态");
+    expect(prompt).not.toContain(twentyTurns[0]!.mentor_analysis_str);
+    expect(prompt).not.toContain(twentyTurns[0]!.hr_mindset_str);
     const longTurns = twentyTurns.map((turn) => ({ ...turn, user_message: "候选人开头" + "求".repeat(3990), hr_response: "HR开头" + "回".repeat(4000) }));
     const clipped = finalize({ ...base, initialOffer: "报价", turns: longTurns });
     expect(clipped.match(/\[中间省略\]/g)).toHaveLength((longTurns.length - 1) * 2);
