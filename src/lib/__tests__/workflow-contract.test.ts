@@ -20,9 +20,10 @@ function actionReferences(source: string): { reference: string; line: string }[]
 }
 
 describe("GitHub Actions workflow contract", () => {
-  it("分片配置继承完整用例、worker 和覆盖范围，完整配置仍执行原有门槛", () => {
+  it("分片继承完整用例和覆盖范围，Windows 片内串行，合并仍执行原有门槛", () => {
     expect(shardConfig.test).toEqual({
       ...baseConfig.test,
+      maxWorkers: process.platform === "win32" ? 1 : baseConfig.test?.maxWorkers,
       coverage: { ...baseConfig.test?.coverage, reporter: [], thresholds: undefined },
     });
     expect(baseConfig.test?.coverage?.thresholds).toMatchObject({ lines: 85, functions: 78, branches: 77 });
