@@ -202,12 +202,16 @@ export function parseApplicationLifecycleInput(body: {
   };
 }
 
+function lifecycleText(value: string | undefined, current = '') {
+  return value === undefined || value === current ? current : value.trim();
+}
+
 function saveLifecycle(id: number, input: Partial<CreateApplicationInput>, existing?: Application): void {
   const stage = input.stage ?? existing?.stage ?? 'interested';
   if (!APPLICATION_STAGES.includes(stage)) throw new ApplicationInputError('投递阶段无效');
   const fields = parseApplicationLifecycleInput(input);
-  const batch = (fields.batch_name ?? existing?.batch_name ?? '').trim();
-  if (batch.length > 100) throw new ApplicationInputError('投递批次不能超过 100 字');
+  const batch = lifecycleText(fields.batch_name, existing?.batch_name);
+  if (batch.trim().length > 100) throw new ApplicationInputError('投递批次不能超过 100 字');
   const status: ApplicationFlowStatus = stage === 'rejected' ? 'terminated' : stage === 'offer' ? 'passed' : 'active';
   let hiring = fields.hiring_stage !== undefined ? fields.hiring_stage : existing?.hiring_stage ?? null;
   if (fields.hiring_stage === undefined && stage !== existing?.stage) {
@@ -219,12 +223,12 @@ function saveLifecycle(id: number, input: Partial<CreateApplicationInput>, exist
     ? fields.terminal_stage !== undefined ? fields.terminal_stage : wasTerminated ? existing.terminal_stage : null
     : null;
   const reason = status === 'terminated'
-    ? (fields.terminal_reason ?? (wasTerminated ? existing.terminal_reason : '')).trim() : '';
+    ? lifecycleText(fields.terminal_reason, wasTerminated ? existing.terminal_reason : '') : '';
   if (status === 'terminated') {
     if (!terminalStage) throw new ApplicationInputError('请选择终止阶段');
-    if (!reason) throw new ApplicationInputError('请填写终止原因');
+    if (!reason.trim()) throw new ApplicationInputError('请填写终止原因');
   }
-  if (reason.length > 1000) throw new ApplicationInputError('终止原因不能超过 1000 字');
+  if (reason.trim().length > 1000) throw new ApplicationInputError('终止原因不能超过 1000 字');
   if (status === 'terminated') hiring = terminalStage;
   const changed = !existing || stage !== existing.stage || hiring !== existing.hiring_stage;
   const attributionChanged = !!existing && (terminalStage !== existing.terminal_stage || reason !== existing.terminal_reason);

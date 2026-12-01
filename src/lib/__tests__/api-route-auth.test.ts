@@ -31,6 +31,32 @@ const requestFor = (token?: string) =>
 
 const okHandler = () => Response.json({ ok: true });
 
+it.each([false, true])("任务页面在%s处理期间发生版本冲突时保留完整导航错误码", async (duringHandler) => {
+  const { withRouteErrorHandling } = await import("../api-route");
+  const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+  const { WORKSPACE_BINDING_CONFLICT_CODE, WORKSPACE_BINDING_CONFLICT_MESSAGE } = await import("../data-generation-contract");
+  const binding = mcpWorkspaceBinding(db);
+  const changeGeneration = () => db.prepare("INSERT OR REPLACE INTO runtime_state (id,data_generation) VALUES (1,'restored')").run();
+  const handler = vi.fn(() => { changeGeneration(); return okHandler(); });
+  const route = withRouteErrorHandling("GET /api/resumes/1", handler);
+  if (!duringHandler) changeGeneration();
+  const response = await route(new Request("http://localhost/api/resumes/1", { headers: {
+    "X-Resume-Life-Data-Generation": "initial", "X-Resume-Life-Workspace-Binding": binding,
+  } }));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: WORKSPACE_BINDING_CONFLICT_MESSAGE, code: WORKSPACE_BINDING_CONFLICT_CODE });
+  expect(handler).toHaveBeenCalledTimes(duringHandler ? 1 : 0);
+});
+
+it("恢复请求仍要求浏览器提供发起页面的数据版本", async () => {
+  const { withRouteErrorHandling } = await import("../api-route");
+  const handler = vi.fn(okHandler);
+  const route = withRouteErrorHandling("POST /api/backup/restore", handler, { allowDataRestore: true });
+  const response = await route(new Request("http://localhost/api/backup/restore", { method: "POST", headers: { "sec-fetch-site": "same-origin" } }));
+  expect(response.status).toBe(409);
+  expect(handler).not.toHaveBeenCalled();
+});
+
 describe("withRouteErrorHandling 的会话鉴权", () => {
   beforeEach(async () => {
     const auth = await import("@/lib/auth");

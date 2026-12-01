@@ -1,4 +1,4 @@
-import { getDb, inTransaction, now } from "./db";
+import { dataGeneration, getDb, inTransaction, now } from "./db";
 import { createCursorPage } from "./cursor-pagination";
 import { materialRevision } from "./project-material-revisions";
 import { parseDocumentTableProvenance, serializeDocumentTableProvenance, type DocumentTableProvenance } from "./document-table-provenance";
@@ -45,8 +45,8 @@ export function listProjectMaterials(projectId: number, cursor: number | null, l
 }
 
 /** Web details and MCP sections must see the same text and verified layout markers. */
-export function readProjectMaterialRecord(materialId: number, projectId?: number) {
-  const row = getDb().prepare(`SELECT m.id, m.project_id, m.title, m.source, m.filename, m.content, m.created_at, p.provenance
+export function readProjectMaterialRecord(materialId: number, projectId?: number, db = getDb()) {
+  const row = db.prepare(`SELECT m.id, m.project_id, m.title, m.source, m.filename, m.content, m.created_at, p.provenance
     FROM project_materials m LEFT JOIN project_material_table_provenance p ON p.material_id = m.id
     WHERE m.id = ? AND (? IS NULL OR m.project_id = ?)`)
     .get(materialId, projectId ?? null, projectId ?? null) as (Omit<ProjectMaterialDetail, "revision" | "tableProvenance"> & { project_id: number; provenance: string | null }) | undefined;
@@ -56,11 +56,11 @@ export function readProjectMaterialRecord(materialId: number, projectId?: number
   return { ...material, ...(tableProvenance === null ? {} : { tableProvenance }) };
 }
 
-export function loadProjectMaterial(projectId: number, materialId: number): ProjectMaterialDetail | null {
-  const record = readProjectMaterialRecord(materialId, projectId);
+export function loadProjectMaterial(projectId: number, materialId: number, db = getDb()): ProjectMaterialDetail | null {
+  const record = readProjectMaterialRecord(materialId, projectId, db);
   if (!record) return null;
   const { project_id, ...material } = record;
-  return { ...material, revision: materialRevision(project_id, material) };
+  return { ...material, revision: materialRevision(project_id, material, dataGeneration(db)) };
 }
 
 export function updateProjectMaterial(projectId: number, materialId: number, input: { title: string; content: string; expectedRevision: string; filename?: string }) {

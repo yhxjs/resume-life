@@ -6,13 +6,14 @@ import { jsonFetch } from "@/lib/fetcher";
 import { emptySummary } from "@/lib/summary";
 
 vi.mock("@/lib/fetcher", () => ({ jsonFetch: vi.fn() }));
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); vi.resetAllMocks(); });
 const file = { locator: "仓库1 demo / src/store.ts", content: "const cache = new Map();\nexport const size = 2;", receipt: "a".repeat(64), truncated: true, capturedAt: "2026-11-20T01:00:00Z" };
 function mount() {
   return render(<ProjectEvidencePanel projectId={1} materials={[{ id: 2, title: "设计文档" }]} sourceFiles={[file]} hasMore={false} loadingMore={false} onLoadMore={vi.fn()} />);
 }
 describe("指着材料追问", () => {
-  it("默认手动；智能推荐隐藏追问方式，按所选数量提交并展示实际题目", async () => {
+  it.each(["", `?mcpWorkspaceBinding=${"a".repeat(64)}`])("智能推荐提交所选数量，展示题目并保留练习链接的绑定 %s", async search => {
+    window.history.replaceState(null, "", `/knowledge/1${search}`);
     vi.mocked(jsonFetch).mockResolvedValue({ id: 8, count: 2, questions: ["如何验证缓存的一致性？", "假设进程重启，缓存如何恢复？"] });
     mount();
     expect(screen.getByRole("button", { name: "手动" }).getAttribute("aria-pressed")).toBe("true");
@@ -30,7 +31,7 @@ describe("指着材料追问", () => {
     expect(JSON.parse(options!.body as string)).toEqual({ scanFile: file, startLine: 1, endLine: 1, count: 5 });
     expect(screen.getByText(/已生成并保存 2 道推荐题/)).toBeTruthy();
     expect(screen.getByRole("list", { name: "推荐题目" }).children).toHaveLength(2);
-    expect(screen.getByRole("link", { name: "开始答辩练习 →" }).getAttribute("href")).toBe("/drills/8");
+    expect(screen.getByRole("link", { name: "开始答辩练习 →" }).getAttribute("href")).toBe(`/drills/8${search}`);
     fireEvent.click(screen.getByRole("button", { name: "手动" }));
     expect((screen.getByLabelText("替代方案") as HTMLInputElement).value).toBe("Redis");
   });
@@ -51,6 +52,8 @@ describe("指着材料追问", () => {
     expect(screen.queryByRole("link", { name: "开始答辩练习 →" })).toBeNull();
   });
   it("无依据不能智能生成，失败保留数量与摘录并提供查看练习入口", async () => {
+    const search = `?mcpWorkspaceBinding=${"a".repeat(64)}`;
+    window.history.replaceState(null, "", `/knowledge/1${search}`);
     vi.mocked(jsonFetch).mockRejectedValue(new Error("连接中断"));
     mount();
     fireEvent.click(screen.getByRole("button", { name: "智能推荐" }));
@@ -59,7 +62,7 @@ describe("指着材料追问", () => {
     fireEvent.click(screen.getByRole("radio", { name: "1 题" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "一键生成推荐题" })));
     expect(screen.getByRole("alert").textContent).toContain("连接中断");
-    expect(screen.getByRole("link", { name: "查看练习列表" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "查看练习列表" }).getAttribute("href")).toBe(`/drills${search}`);
     expect((screen.getByRole("radio", { name: "1 题" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("依据来源") as HTMLSelectElement).value).toBe(`scan:${file.receipt}`);
   });

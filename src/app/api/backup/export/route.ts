@@ -9,6 +9,9 @@ import {
 import { createOwnedBackupRecordStream } from "@/lib/backup-records";
 import { BackupRequestBodyError, readExportRequestJson } from "@/lib/backup-request";
 import { openReadOnlyDatabase } from "@/lib/db";
+import { DataGenerationConflictError } from "@/lib/data-generation";
+import { WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
+import { mcpWorkspaceBinding } from "@/lib/mcp-runtime";
 import { logServerError } from "@/lib/server-errors";
 import { createBackupOperation, createBackupDownloadStream, backupOperationErrorResponse, type BackupOperation } from "@/lib/backup-operation";
 
@@ -44,6 +47,7 @@ async function handlePost(request: Request) {
   let streamOwnsOperation = false;
   try {
     operation = createBackupOperation(request);
+    const expectedBinding = request.headers.get(WORKSPACE_BINDING_HEADER) ?? mcpWorkspaceBinding();
     let input: unknown;
     try {
       input = await readExportRequestJson(request, { signal: operation.signal, onProgress: operation.activity });
@@ -70,7 +74,7 @@ async function handlePost(request: Request) {
 
     const now = new Date();
     operation.check();
-    const plaintext = createOwnedBackupRecordStream(openReadOnlyDatabase(), now, { includeSensitiveSettings: false });
+    const plaintext = createOwnedBackupRecordStream(openReadOnlyDatabase(), now, { includeSensitiveSettings: false }, expectedBinding);
     const encrypted = createEncryptedBackupStream(password, plaintext, now);
     const filename = exportFilename(now);
     const response = new Response(createBackupDownloadStream(encrypted, operation,
@@ -85,6 +89,7 @@ async function handlePost(request: Request) {
     streamOwnsOperation = true;
     return response;
   } catch (error) {
+    if (error instanceof DataGenerationConflictError) throw error;
     const operationResponse = backupOperationErrorResponse(error);
     if (operationResponse) return operationResponse;
     if (error instanceof TypeError || error instanceof RangeError) {

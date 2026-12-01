@@ -1,8 +1,31 @@
 import { DatabaseSync } from "node:sqlite";
 import { createSearchIndexes, SEARCH_INDEX_OBJECT_NAMES } from "./search-index";
 import { createMcpSearchEpochs } from "./mcp-search-epochs";
+import { DEFAULT_CACHE_TTL_HOURS, readMcpCachePolicy } from "../mcp/cache-config.mjs";
 
-export const CURRENT_DB_VERSION = 14;
+export const CURRENT_DB_VERSION = 18;
+
+// A restore changes the meaning of every prior generation. Keep a seekable
+// index of invalidated rows even for migrated databases with interleaved jobs.
+const syncJobGeneration = (generation: string) => `UPDATE mcp_jobs SET invalidated=(generation<>${generation})
+  WHERE invalidated<>(generation<>${generation});`;
+const jobGeneration = "COALESCE((SELECT data_generation FROM runtime_state WHERE id=1),'initial')";
+const MCP_JOB_FILTER_SQL = `
+CREATE INDEX IF NOT EXISTS idx_mcp_jobs_cancelled ON mcp_jobs(generation) WHERE status='cancelled';
+CREATE INDEX IF NOT EXISTS idx_mcp_jobs_invalidated ON mcp_jobs(invalidated) WHERE invalidated=1;
+CREATE TRIGGER IF NOT EXISTS mcp_job_filter_insert AFTER INSERT ON mcp_jobs
+WHEN NEW.invalidated<>(NEW.generation<>${jobGeneration})
+BEGIN UPDATE mcp_jobs SET invalidated=(NEW.generation<>${jobGeneration}) WHERE rowid=NEW.rowid; END;
+CREATE TRIGGER IF NOT EXISTS mcp_job_filter_generation AFTER UPDATE OF generation ON mcp_jobs
+WHEN NEW.invalidated<>(NEW.generation<>${jobGeneration})
+BEGIN UPDATE mcp_jobs SET invalidated=(NEW.generation<>${jobGeneration}) WHERE rowid=NEW.rowid; END;
+CREATE TRIGGER IF NOT EXISTS mcp_job_filter_restore_insert AFTER INSERT ON runtime_state
+BEGIN ${syncJobGeneration("NEW.data_generation")} END;
+CREATE TRIGGER IF NOT EXISTS mcp_job_filter_restore_update AFTER UPDATE OF data_generation ON runtime_state
+WHEN OLD.data_generation<>NEW.data_generation BEGIN ${syncJobGeneration("NEW.data_generation")} END;
+CREATE TRIGGER IF NOT EXISTS mcp_job_filter_restore_delete AFTER DELETE ON runtime_state
+BEGIN ${syncJobGeneration("'initial'")} END;
+`;
 
 /** Formal evidence history is included in encrypted user backups. */
 const PROJECT_REPOSITORY_EVIDENCE_SCHEMA_SQL = `
@@ -27,6 +50,18 @@ CREATE INDEX IF NOT EXISTS idx_repository_evidence_source ON project_repository_
 
 /** Local MCP receipts/drafts/audit metadata are deliberately excluded from user backups. */
 const MCP_STATE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS mcp_cache_retention (
+  scope TEXT NOT NULL,
+  cache_key TEXT NOT NULL,
+  ttl_hours INTEGER NOT NULL CHECK (ttl_hours BETWEEN 1 AND 8760),
+  PRIMARY KEY(scope,cache_key)
+);
+CREATE TABLE IF NOT EXISTS mcp_job_record_links (
+  job_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('resume','version','project','material')),
+  record_id INTEGER NOT NULL,
+  PRIMARY KEY(job_id,kind,record_id)
+);
 CREATE TABLE IF NOT EXISTS mcp_runtime_identity (
   id INTEGER PRIMARY KEY CHECK (id=1),
   instance_id TEXT NOT NULL
@@ -77,6 +112,8 @@ CREATE TABLE IF NOT EXISTS mcp_jobs (
   error_code TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  last_heartbeat_at TEXT,
+  invalidated INTEGER NOT NULL DEFAULT 0 CHECK (invalidated IN (0,1)),
   UNIQUE(operation,request_key)
 );
 CREATE TABLE IF NOT EXISTS mcp_work_leases (
@@ -111,6 +148,14 @@ CREATE TABLE IF NOT EXISTS mcp_operation_results (
   result_json TEXT NOT NULL CHECK (json_valid(result_json)),
   PRIMARY KEY (tool, request_key),
   FOREIGN KEY (tool, request_key) REFERENCES mcp_creation_receipts(tool, request_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS mcp_operation_result_chunks (
+  tool TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL CHECK (chunk_index>=0),
+  bytes BLOB NOT NULL,
+  PRIMARY KEY(tool,request_key,chunk_index),
+  FOREIGN KEY(tool,request_key) REFERENCES mcp_operation_results(tool,request_key) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS mcp_drafts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -798,6 +843,7 @@ ${SALARY_REQUEST_SCHEMA_SQL}
 ${RESUME_REQUEST_SCHEMA_SQL}
 ${PREPARATION_PLAN_SCHEMA_SQL}
 ${MCP_STATE_SCHEMA_SQL}
+${MCP_JOB_FILTER_SQL}
 ${NOTEBOOK_NOTES_SCHEMA_SQL}
 `;
 
@@ -885,7 +931,10 @@ export function validateDatabaseSchema(database: DatabaseSync, version = CURRENT
     !(version < 11 && ["notebook_notes", "mcp_generation_progress"].includes(table)) &&
     !(version < 12 && table === "mcp_operation_results") &&
     !(version < 13 && ["mcp_jobs", "mcp_work_leases", "mcp_uploads", "mcp_upload_chunks", "project_repository_evidence"].includes(table)) &&
-    !(version < 14 && ["mcp_runtime_identity", "mcp_search_epochs", "mcp_job_progress"].includes(table));
+    !(version < 14 && ["mcp_runtime_identity", "mcp_search_epochs", "mcp_job_progress"].includes(table)) &&
+    !(version < 15 && table === "mcp_job_record_links") &&
+    !(version < 16 && table === "mcp_cache_retention") &&
+    !(version < 17 && table === "mcp_operation_result_chunks");
   const expectedTables = [...EXPECTED_SCHEMA.keys()].filter(included);
   const actualTables = (database
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -895,10 +944,16 @@ export function validateDatabaseSchema(database: DatabaseSync, version = CURRENT
     throw new Error("数据库结构校验失败：业务表集合不匹配");
   }
 
-  for (const [table, { columns: expectedColumns, foreignKeys: expectedForeignKeys }] of EXPECTED_SCHEMA) {
+  for (const [table, expected] of EXPECTED_SCHEMA) {
     if (!included(table)) continue;
+    const legacyJobs = version < 18 && table === "mcp_jobs";
+    const expectedColumns = legacyJobs ? expected.columns.filter(column => column.name !== "invalidated" && (version >= 17 || column.name !== "last_heartbeat_at")) : expected.columns;
+    const expectedForeignKeys = expected.foreignKeys;
+    let expectedSql = expected.sql;
+    if (legacyJobs) expectedSql = expectedSql.replace(/\s*invalidated INTEGER NOT NULL DEFAULT 0 CHECK \(invalidated IN \(0,1\)\),/, "");
+    if (version < 17 && table === "mcp_jobs") expectedSql = expectedSql.replace(/\s*last_heartbeat_at TEXT,/, "");
     const actualSql = database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table) as { sql: string };
-    if (normalizedSql(actualSql.sql) !== normalizedSql(EXPECTED_SCHEMA.get(table)!.sql)) {
+    if (normalizedSql(actualSql.sql) !== normalizedSql(expectedSql)) {
       throw new Error(`数据库结构校验失败：${table} 建表约束不匹配`);
     }
     const actualColumns = database.prepare(`PRAGMA table_info(${quoteIdentifier(table)})`).all() as ColumnInfo[];
@@ -920,7 +975,9 @@ export function validateDatabaseSchema(database: DatabaseSync, version = CURRENT
     }
   }
   for (const expected of EXPECTED_OBJECTS) {
+    if (version < 18 && (expected.name.startsWith("mcp_job_filter_") || expected.name.startsWith("idx_mcp_jobs_"))) continue;
     if (version < 14 && expected.name.startsWith("mcp_search_epoch_")) continue;
+    if (version < 17 && expected.name.startsWith("mcp_search_epoch_project_material_project_material_table_provenance_")) continue;
     if (!included(expected.tbl_name)) continue;
     const actual = database.prepare("SELECT sql FROM sqlite_master WHERE name=?").get(expected.name) as { sql: string } | undefined;
     if (!actual || normalizedSql(actual.sql) !== normalizedSql(expected.sql)) {
@@ -947,9 +1004,24 @@ export function rollbackIgnoringAutoRollback(
   }
 }
 
+/** Persist the deployment's existing policy once, including databases already at v16.
+ * INSERT OR IGNORE makes concurrent openers agree on the first committed policy.
+ * Legacy entries keep their original timestamps and empty uploads stay unreserved. */
+function initializeLegacyCacheRetention(database: DatabaseSync) {
+  if (database.prepare("SELECT 1 FROM mcp_cache_retention WHERE scope='legacy-policy' AND cache_key='default'").get()) return;
+  let ttlHours = DEFAULT_CACHE_TTL_HOURS;
+  try {
+    ttlHours = readMcpCachePolicy({ RESUME_LIFE_MCP_CACHE_TTL_HOURS: process.env.RESUME_LIFE_MCP_CACHE_TTL_HOURS }).ttlHours;
+  } catch {
+    // MCP startup validates its configuration. The shared Web database must still open.
+  }
+  database.prepare("INSERT OR IGNORE INTO mcp_cache_retention(scope,cache_key,ttl_hours) VALUES('legacy-policy','default',?)")
+    .run(ttlHours);
+}
+
 export function initializeDatabase(database: DatabaseSync): void {
   const version = database.prepare("PRAGMA user_version").get() as { user_version: number };
-  if (![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, CURRENT_DB_VERSION].includes(version.user_version)) {
+  if (!Number.isInteger(version.user_version) || version.user_version < 0 || version.user_version > CURRENT_DB_VERSION) {
     throw new Error(`不支持数据库版本 ${version.user_version}：仅支持数据库版本 ${CURRENT_DB_VERSION}`);
   }
   if (version.user_version !== 0) {
@@ -957,13 +1029,24 @@ export function initializeDatabase(database: DatabaseSync): void {
     if (database.prepare("PRAGMA foreign_key_check").get() !== undefined) {
       throw new Error("数据库结构校验失败：外键完整性校验失败");
     }
-    if (version.user_version === CURRENT_DB_VERSION) return;
+    if (version.user_version === CURRENT_DB_VERSION) {
+      initializeLegacyCacheRetention(database);
+      return;
+    }
     database.exec("BEGIN IMMEDIATE");
     try {
       // 取得写锁后重验，支持多个进程同时打开同一份旧版本库。
       const locked = database.prepare("PRAGMA user_version").get() as { user_version: number };
-      if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, CURRENT_DB_VERSION].includes(locked.user_version)) throw new Error("数据库版本已改变");
+      if (!Number.isInteger(locked.user_version) || locked.user_version < 1 || locked.user_version > CURRENT_DB_VERSION) throw new Error("数据库版本已改变");
       validateDatabaseSchema(database, locked.user_version);
+      if (locked.user_version >= 13 && locked.user_version < 17) {
+        database.exec("ALTER TABLE mcp_jobs ADD COLUMN last_heartbeat_at TEXT");
+        database.exec("UPDATE mcp_jobs SET last_heartbeat_at=updated_at");
+      }
+      if (locked.user_version >= 13 && locked.user_version < 18) {
+        database.exec("ALTER TABLE mcp_jobs ADD COLUMN invalidated INTEGER NOT NULL DEFAULT 0 CHECK (invalidated IN (0,1))");
+        database.exec(syncJobGeneration(jobGeneration));
+      }
       database.exec(SALARY_REQUEST_SCHEMA_SQL);
       database.exec(RESUME_REQUEST_SCHEMA_SQL);
       database.exec(INTERVIEW_RECAP_CONTEXT_SCHEMA_SQL);
@@ -973,9 +1056,11 @@ export function initializeDatabase(database: DatabaseSync): void {
       database.exec(PREPARATION_PLAN_SCHEMA_SQL);
       database.exec(INTERVIEW_QUESTION_GRAPH_SCHEMA_SQL);
       database.exec(MCP_STATE_SCHEMA_SQL);
+      database.exec(MCP_JOB_FILTER_SQL);
       database.exec(NOTEBOOK_NOTES_SCHEMA_SQL);
       createMcpSearchEpochs(database);
       database.exec("INSERT OR IGNORE INTO mcp_runtime_identity(id,instance_id) VALUES(1,lower(hex(randomblob(32))))");
+      initializeLegacyCacheRetention(database);
       validateDatabaseSchema(database);
       database.exec(`PRAGMA user_version = ${CURRENT_DB_VERSION}`);
       database.exec("COMMIT");
@@ -995,6 +1080,7 @@ export function initializeDatabase(database: DatabaseSync): void {
     createSearchIndexes(database);
     createMcpSearchEpochs(database);
     database.exec("INSERT OR IGNORE INTO mcp_runtime_identity(id,instance_id) VALUES(1,lower(hex(randomblob(32))))");
+    initializeLegacyCacheRetention(database);
     validateDatabaseSchema(database);
     database.exec(`PRAGMA user_version = ${CURRENT_DB_VERSION}`);
     database.exec("COMMIT");

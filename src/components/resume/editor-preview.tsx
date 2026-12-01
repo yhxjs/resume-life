@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import { useRouter } from "next/navigation";
 import { ResumeExportCheckDialog } from "@/components/resume/resume-export-check-dialog";
 import { downloadCheckedResume, measureResumeExportLayout } from "@/lib/resume-export-client";
@@ -467,7 +468,7 @@ export function ResumeEditorPreview({
                   triggerClassName="inline-flex items-center gap-1 rounded-lg border border-line bg-card px-2 py-1.5 text-xs font-medium text-ink shadow-xs transition-colors hover:border-primary/50 hover:bg-surface cursor-pointer"
                 />
                 <Link
-                  href={`/tools/defense?resumeId=${id}`}
+                  href={workspaceHref(`/tools/defense?resumeId=${id}`)}
                   className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-danger/5 px-2 py-1.5 text-xs font-medium text-danger shadow-xs transition-colors hover:bg-danger/10 hover:border-danger/50"
                   title="检查简历中待核实的表述，并练习回答可能的追问"
                 >
@@ -567,7 +568,7 @@ export function ResumeEditorPreview({
         continueLabel={exportAction === "print" ? "继续到打印预览" : "继续导出"}
         onContinue={async (confirmed, skipExportCheck) => {
           await prepareExport();
-          if (exportAction === "print") router.push(`/resumes/${id}/print`);
+          if (exportAction === "print") router.push(workspaceHref(`/resumes/${id}/print`));
           else await downloadCheckedResume(id, titleDraft, exportAction === "docx" ? "docx" : "md", confirmed, { skipExportCheck });
         }}
       />

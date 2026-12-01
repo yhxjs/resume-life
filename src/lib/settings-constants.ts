@@ -1,4 +1,6 @@
 export type ApiFormat = "openai_chat" | "anthropic_messages" | "openai_responses";
+export type CredentialField = "api_key" | "proxy_password";
+export const UNREADABLE_CREDENTIAL_CODE = "SETTINGS_CREDENTIAL_UNREADABLE";
 
 export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 

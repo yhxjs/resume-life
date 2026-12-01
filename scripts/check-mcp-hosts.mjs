@@ -9,17 +9,31 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mcpPresets } from "../src/mcp/config.mjs";
 import { readContext, readArtifact, waitForJob } from "../examples/mcp/helpers.mjs";
+import { checkInspectorWrites } from "./check-mcp-host-workflows.mjs";
+import { checkInspectorJobs } from "./check-mcp-host-jobs.mjs";
 
 export const INSPECTOR_VERSION = "2.16.0";
 export const TASKS_VERSION = "0.2.3";
 export const SDK_VERSION = "2.4.0";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const launcher = path.join(root, "scripts/mcp.mjs");
-const cache = path.join(root, ".test-artifacts/mcp-hosts/inspector-2.16.0");
+const cache = path.join(root, "scripts/mcp-host-dependencies");
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+const scope = { secondRealHost: "MCP Inspector CLI", additionalSdkHostCount: 0, syntheticDataOnly: true, remoteHttp: false, modelCalls: false, userSettingsModified: false, tasksAdapterImplemented: false };
+async function sourceIdentity() {
+  const git = await runProcess("git", ["rev-parse", "HEAD"], { cwd: root });
+  const files = await runProcess("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "src", "scripts", "examples", "package.json", "package-lock.json", ".github/workflows/mcp.yml"], { cwd: root });
+  assert.equal(git.code, 0); assert.equal(files.code, 0);
+  const sources = [...new Set(files.stdout.split("\0").filter(Boolean))].sort().map(file => ({ file, sha256: fs.existsSync(path.join(root, file)) ? digest(fs.readFileSync(path.join(root, file))) : null }));
+  return { commit: git.stdout.trim(), sourceSha256: digest(JSON.stringify(sources)), files: sources.length };
+}
 
-/** Child-only environment: no inherited model tokens, user catalogs or keychain writes. */
-export function isolatedHostEnv(directory, parent = process.env) {
+/** Child-only environment: no inherited model tokens, user catalogs or keychain writes.
+ * @param {string} directory
+ * @param {Record<string, string | undefined>} parent
+ * @param {NodeJS.Platform} platform
+ */
+export function isolatedHostEnv(directory, parent = process.env, platform = process.platform) {
   const env = {};
   for (const key of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (parent[key] !== undefined) env[key] = parent[key];
@@ -29,8 +43,13 @@ export function isolatedHostEnv(directory, parent = process.env) {
     MCP_INSPECTOR_SECRET_STORE: "memory", MCP_INSPECTOR_STORAGE_DIR: directory,
     MCP_INSPECTOR_OAUTH_STATE_PATH: path.join(directory, "oauth.json"),
     RESUME_LIFE_DATA_DIR: path.join(directory, "data"), RESUME_LIFE_SETTINGS_KEY: "synthetic-host-compatibility-key",
+    RESUME_LIFE_OCR_DATA_DIR: parent.RESUME_LIFE_OCR_DATA_DIR || root,
+    PLAYWRIGHT_BROWSERS_PATH: parent.PLAYWRIGHT_BROWSERS_PATH || (platform === "win32"
+      ? path.join(parent.LOCALAPPDATA || path.join(os.homedir(), "AppData/Local"), "ms-playwright")
+      : platform === "darwin" ? path.join(os.homedir(), "Library/Caches/ms-playwright")
+        : path.join(parent.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "ms-playwright")),
     RESUME_LIFE_MCP_REPO_ROOTS: "[]", RESUME_LIFE_MCP_LLM_ENABLED: "false", RESUME_LIFE_MCP_WRITE_ENABLED: "false",
-    RESUME_LIFE_MCP_TIMEOUT_MS: "30000", RESUME_LIFE_MCP_CACHE_TTL_HOURS: "168", RESUME_LIFE_MCP_CACHE_MAX_BYTES: "268435456" };
+    RESUME_LIFE_MCP_TIMEOUT_MS: "120000", RESUME_LIFE_MCP_CACHE_TTL_HOURS: "168", RESUME_LIFE_MCP_CACHE_MAX_BYTES: "268435456" };
 }
 
 /**
@@ -65,6 +84,18 @@ export function supportsInspectorNode(version) {
   return major === 24 && (minor > 22 || minor === 22 && patch >= 1)
     || major === 22 && (minor > 23 || minor === 23 && patch >= 4)
     || major === 26 && (minor > 12 || minor === 12 && patch >= 1) || major > 26;
+}
+
+/** @param {string} inspectorRoot
+ * @param {string | undefined} explicit
+ * @param {{platform: string, arch: string, execPath: string, versions: {node: string}}} [runtime] */
+export function selectInspectorNode(inspectorRoot, explicit, runtime = process) {
+  if (explicit !== undefined) return path.resolve(explicit);
+  if (supportsInspectorNode(runtime.versions.node)) return runtime.execPath;
+  const platform = runtime.platform === "win32" ? "win" : runtime.platform;
+  const candidate = path.join(inspectorRoot, "node_modules", `node-${platform}-${runtime.arch}`, "bin", runtime.platform === "win32" ? "node.exe" : "node");
+  if (fs.existsSync(candidate)) return candidate;
+  throw new Error(`Inspector requires a compatible Node runtime for ${runtime.platform}/${runtime.arch}; use --inspector-node with its executable path`);
 }
 
 export function inspectorResult(output, expectedExit = 0) {
@@ -174,20 +205,27 @@ async function fixture(env) {
 
 async function inspectorChecks({ inspectorNode, entry, directory, env, saved }) {
   const config = path.join(directory, "inspector.json");
+  const writeConfig = path.join(directory, "inspector-write.json");
   const readEnv = { ...env, RESUME_LIFE_MCP_ALLOWED_TOOLS: mcpPresets.readonly.tools.join(",") };
   fs.writeFileSync(config, JSON.stringify({ mcpServers: { "resume-life": { command: process.execPath, args: [launcher], env: readEnv, cwd: root } } }), { mode: 0o600 });
+  fs.writeFileSync(writeConfig, JSON.stringify({ mcpServers: { "resume-life": { command: process.execPath, args: [launcher],
+    env: { ...env, RESUME_LIFE_MCP_WRITE_ENABLED: "true", RESUME_LIFE_MCP_ALLOWED_TOOLS: mcpPresets.collaboration.tools.join(",") }, cwd: root } } }), { mode: 0o600 });
   const initialConfigHash = digest(fs.readFileSync(config));
+  const initialWriteConfigHash = digest(fs.readFileSync(writeConfig));
   const report = [];
   const invocations = [];
   for (const era of ["legacy", "modern"]) {
     try {
-      const invoke = async (method, name, args = {}, expectedExit = 0) => {
-        const argv = [entry, "--cli", "--config", config, "--server", "resume-life", "--protocol-era", era,
+      const makeInvoke = (configuration, access) => async (method, name, args = {}, expectedExit = 0) => {
+        const argv = [entry, "--cli", "--config", configuration, "--server", "resume-life", "--protocol-era", era,
           "--format", "json", "--quiet", "--method", method, ...(name ? ["--tool-name", name, "--tool-args-json", JSON.stringify(args)] : [])];
-        const output = await runProcess(inspectorNode, argv, { cwd: directory, env });
-        invocations.push({ era, command: inspectorNode, args: argv, method, tool: name ?? null, exitCode: output.code });
-        return inspectorResult(output, expectedExit);
+        const output = await runProcess(inspectorNode, argv, { cwd: directory, env, timeoutMs: 150_000 });
+        invocations.push({ era, access, command: inspectorNode, method, tool: name ?? null, argumentsSha256: digest(JSON.stringify(args)), exitCode: output.code });
+        const exits = Array.isArray(expectedExit) ? expectedExit : [expectedExit];
+        assert.ok(exits.includes(output.code), `Inspector ${name} exit ${output.code}: ${output.stderr.slice(0, 1500)}`);
+        return inspectorResult(output, output.code);
       };
+      const invoke = makeInvoke(config, "read");
       const tools = (await invoke("tools/list")).tools;
       assert.deepEqual(tools.map(tool => tool.name).sort(), [...mcpPresets.readonly.tools].sort());
       assert.ok(tools.every(tool => tool.annotations?.readOnlyHint === true));
@@ -208,12 +246,15 @@ async function inspectorChecks({ inspectorNode, entry, directory, env, saved }) 
       const afterRestart = toolData(await invoke("tools/call", "get_mcp_status"));
       assert.equal(afterRestart.workspaceBinding, saved.workspaceBinding);
       assert.equal(toolData(await invoke("tools/call", "get_mcp_job", { jobId: saved.jobId })).status, "succeeded");
-      report.push({ era, passed: true, serverVersion: first.serverVersion, databaseVersion: first.databaseVersion,
+      const writes = await checkInspectorWrites(makeInvoke(writeConfig, "write"), toolData, assertToolError, era);
+      const jobs = await checkInspectorJobs({ invoke: makeInvoke(writeConfig, "write"), data: toolData, env, root, launcher, saved, era });
+      report.push({ era, passed: true, writes, jobs, serverVersion: first.serverVersion, databaseVersion: first.databaseVersion,
         readToolCount: tools.length, errorCodes: ["NOT_FOUND", "INVALID_ARGUMENT"], artifactPages: parts.length,
         artifactBytes: bytes.length, artifactSha256: digest(bytes), restartedCalls: true, persistedJobRead: true });
     } catch (error) { report.push({ era, passed: false, error: error instanceof Error ? error.message : "Host check failed" }); }
   }
   assert.equal(digest(fs.readFileSync(config)), initialConfigHash, "Inspector modified its read-only config");
+  assert.equal(digest(fs.readFileSync(writeConfig)), initialWriteConfigHash, "Inspector modified its write config");
   assert.equal(fs.existsSync(path.join(directory, ".mcp-inspector/mcp.json")), false);
   return { package: "@modelcontextprotocol/inspector", version: INSPECTOR_VERSION, eras: report, invocations, configUnchanged: true };
 }
@@ -258,9 +299,10 @@ async function sdkProtocolChecks(env, saved, tasksPackage) {
 }
 
 /** @param {{ inspectorRoot?: string, inspectorNode?: string }} [options] */
-export async function checkMcpHosts({ inspectorRoot = cache, inspectorNode = process.execPath } = {}) {
+export async function checkMcpHosts({ inspectorRoot = cache, inspectorNode } = {}) {
+  const revision = await sourceIdentity();
   inspectorRoot = path.resolve(inspectorRoot);
-  inspectorNode = path.resolve(inspectorNode);
+  inspectorNode = selectInspectorNode(inspectorRoot, inspectorNode);
   const inspectorPackage = path.join(inspectorRoot, "node_modules/@modelcontextprotocol/inspector");
   const tasksPackage = path.join(inspectorRoot, "node_modules/@modelcontextprotocol/ext-tasks");
   const pinnedPackages = [];
@@ -283,11 +325,12 @@ export async function checkMcpHosts({ inspectorRoot = cache, inspectorNode = pro
     const saved = await fixture(env);
     const inspector = await inspectorChecks({ inspectorNode, entry: path.join(inspectorPackage, "clients/launcher/build/index.js"), directory, env, saved });
     const sdk = await sdkProtocolChecks(env, saved, tasksPackage);
+    assert.deepEqual(await sourceIdentity(), revision, "The tested working tree changed during Host verification; rerun with a stable snapshot");
     return { ok: inspector.eras.every(era => era.passed) && sdk.probes.every(probe => probe.passed), checkedAt: new Date().toISOString(), platform: process.platform,
+      revision,
       arch: process.arch, osRelease: os.release(), serverNode: process.version, inspectorNode: runtime.stdout.trim(), pinnedPackages,
       invocation: { command: process.execPath, args: [fileURLToPath(import.meta.url), "--inspector-root", inspectorRoot, "--inspector-node", inspectorNode] },
-      inspector, sdk, scope: { secondRealHost: "MCP Inspector CLI", additionalSdkHostCount: 0, syntheticDataOnly: true, remoteHttp: false,
-        modelCalls: false, userSettingsModified: false, tasksAdapterImplemented: false } };
+      inspector, sdk, scope };
   } finally {
     assert.equal(path.dirname(directory), os.tmpdir());
     assert.ok(path.basename(directory).startsWith("resume-life-hosts-"));
@@ -313,7 +356,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } catch (error) {
     const message = error instanceof Error ? error.message : "MCP Host check failed";
     fs.mkdirSync(path.dirname(reportPath), { recursive: true });
-    fs.writeFileSync(reportPath, JSON.stringify({ ok: false, checkedAt: new Date().toISOString(), platform: process.platform, error: message }, null, 2) + "\n");
+    fs.writeFileSync(reportPath, JSON.stringify({ ok: false, checkedAt: new Date().toISOString(), platform: process.platform, arch: process.arch, osRelease: os.release(), serverNode: process.version,
+      revision: await sourceIdentity().catch(() => ({ commit: process.env.GITHUB_SHA ?? null })), expectedVersions: { inspector: INSPECTOR_VERSION, sdk: SDK_VERSION, tasks: TASKS_VERSION }, scope, error: message }, null, 2) + "\n");
     console.error(message); process.exitCode = 1;
   }
 }

@@ -8,7 +8,7 @@ async function get(request: APIRequestContext, url: string) { const response = a
 async function create(request: APIRequestContext, title = "简历删除 <T> &amp; " + "完整标题_".repeat(40)) {
   const response = await request.post("/api/resumes", { data: { title, modules: { summary: { text: "原始自我评价 内部  空格 <T> &amp;" } } } }); expect(response.status()).toBe(201); return (await response.json()).id as number;
 }
-const card = (page: Page, id: number) => page.locator("div.group").filter({ has: page.locator(`a[href="/resumes/${id}"]`).first() });
+const card = (page: Page, id: number) => page.locator("div.group").filter({ has: page.locator(`a[href^="/resumes/${id}?mcpWorkspaceBinding="]`).first() });
 async function seedCascade(request: APIRequestContext) {
   const id = await create(request); const otherId = await create(request, "另一份简历必须保留"); const version = await publishResume(request, id);
   const backup = await exportEncryptedBackup(request); expect(backup.response.ok()).toBe(true);

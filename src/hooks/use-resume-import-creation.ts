@@ -4,23 +4,26 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { confirmDialog } from "@/components/common/confirm-dialog";
 import { errorMessage } from "@/lib/error-message";
 import { HttpError, jsonFetch } from "@/lib/fetcher";
+import { documentWorkspaceBinding } from "@/lib/api-fetch";
+import { WORKSPACE_BINDING_CONFLICT_MESSAGE, WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
+import { readResumeListBinding } from "@/lib/resume-history";
 import { assertImportedResumeSaved, type ImportedResumeDraft } from "@/lib/resume-import-response";
 import { readResumeOptions, type ResumeOption } from "./use-resume-options";
 import { createRequestId } from "@/lib/client-request-id";
 import { readResumeCreationReceipt } from "@/lib/resume-creation-contract";
-import { assertResumeImportSessionUnchanged, discardResumeImportDraft, emptyResumeImportEditor, readResumeImportSession, replaceResumeImportSession, RESUME_IMPORT_SESSION_KEY, type ResumeImportEditorState, type ResumeImportSession } from "@/lib/resume-import-session";
+import { assertResumeImportSessionUnchanged, discardResumeImportDraft, emptyResumeImportEditor, readResumeImportSession, replaceResumeImportSession, resumeImportSessionKey, type ResumeImportEditorState, type ResumeImportSession } from "@/lib/resume-import-session";
 
 type Command = { controller: AbortController; snapshot: ImportedResumeDraft | null; editor: ResumeImportEditorState | null; token: string; recovery: string | null | undefined; id?: number; receipt?: true; receiptState?: "succeeded" | "deleted"; posting?: boolean; checking: boolean; confirming: boolean; ready: boolean; cause: string; navigated?: boolean };
 export type ImportCreationPhase = "idle" | "posting" | "replaying" | "checking" | "unknown" | "confirming" | "navigating";
 
 /** 新命令可用原编号主动重试；旧命令只读核对，另建必须先核对并确认重复风险。 */
-export function useResumeImportCreation(onCreated: (id: number) => void, options?: {
+export function useResumeImportCreation(binding: string, onCreated: (id: number) => void, options?: {
   getEditor: () => ResumeImportEditorState;
   onRestore: (editor: ResumeImportEditorState) => void;
 }) {
   const [phase, setPhase] = useState<ImportCreationPhase>("idle");
   const [error, setError] = useState("");
-  const [recovery, setRecovery] = useState<ResumeOption[] | null>(null);
+  const [recoveryList, setRecovery] = useState<{ rows: ResumeOption[]; binding: string } | null>(null);
   const [restoreError, setRestoreError] = useState("");
   const [restored, setRestored] = useState(false);
   const [storageError, setStorageError] = useState("");
@@ -41,9 +44,11 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     const lifecycle = new AbortController();
     let raw: string | null | undefined;
     try {
-      raw = sessionStorage.getItem(RESUME_IMPORT_SESSION_KEY);
-      const session = readResumeImportSession(raw);
-      editorRecovery.current = session ? raw : sessionStorage.getItem(RESUME_IMPORT_SESSION_KEY);
+      const documentBinding = documentWorkspaceBinding();
+      if (documentBinding !== undefined && binding !== documentBinding) throw new Error(WORKSPACE_BINDING_CONFLICT_MESSAGE);
+      raw = sessionStorage.getItem(resumeImportSessionKey(binding));
+      const session = readResumeImportSession(binding, raw);
+      editorRecovery.current = session ? raw : sessionStorage.getItem(resumeImportSessionKey(binding));
       if (!session) initializing.current = false;
       if (session?.pending) command.current = { controller: new AbortController(), snapshot: session.pending.snapshot,
         editor: session.editor, token: session.pending.token, recovery: raw, id: session.pending.id, receipt: session.pending.receipt,
@@ -69,7 +74,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
       });
     }
     return () => { lifecycle.abort(); mounted.current = false; command.current?.controller.abort(); command.current = null; discardCommand.current?.abort(); discardCommand.current = null; };
-  }, []);
+  }, [binding]);
   const isCurrent = (current: Command) => mounted.current && command.current === current && !current.controller.signal.aborted;
   const canStart = () => mounted.current && !initializing.current && command.current === null && discardCommand.current === null;
   const canReplay = (current: Command | null) => Boolean(current && isCurrent(current) && !initializing.current &&
@@ -77,7 +82,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     !current.checking && !current.confirming && !current.navigated);
   function persist(current: Command, value: ResumeImportSession | null) {
     if (current.recovery === undefined) throw new Error("无法核对原导入恢复记录，请刷新页面重新核对");
-    current.recovery = replaceResumeImportSession(current.recovery, value);
+    current.recovery = replaceResumeImportSession(binding, current.recovery, value);
     editorRecovery.current = current.recovery;
   }
 
@@ -88,7 +93,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     let recovery: string | null;
     try {
       if (editorRecovery.current === undefined) throw new Error("无法核对原导入恢复记录，请刷新页面重新核对");
-      assertResumeImportSessionUnchanged(editorRecovery.current);
+      assertResumeImportSessionUnchanged(binding, editorRecovery.current);
       recovery = editorRecovery.current;
     }
     catch (reason) {
@@ -100,7 +105,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     if (!mounted.current || controller.signal.aborted || discardCommand.current !== controller) return;
     if (confirmed) {
       try {
-        discardResumeImportDraft(recovery);
+        discardResumeImportDraft(binding, recovery);
         editorRecovery.current = null;
         latestOptions.current?.onRestore(emptyResumeImportEditor());
         setRestored(false); setStorageError(""); setError("");
@@ -113,7 +118,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     if (!canStart()) return false;
     try {
       if (editorRecovery.current === undefined) throw new Error("无法核对原导入恢复记录，请刷新页面重新核对");
-      editorRecovery.current = replaceResumeImportSession(editorRecovery.current, { editor, pending: null });
+      editorRecovery.current = replaceResumeImportSession(binding, editorRecovery.current, { editor, pending: null });
       setStorageError("");
       return true;
     } catch (reason) { setStorageError(`暂存失败：${errorMessage(reason)}。当前内容仍在页面内，刷新或离页可能丢失，请先复制原文。`); return false; }
@@ -128,7 +133,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
       let receiptConfirmed = !current.receipt;
       if (current.receipt) {
         try {
-          const raw = await jsonFetch<unknown>(`/api/resumes/requests/${current.token}`, { signal: current.controller.signal, cache: "no-store" });
+          const raw = await jsonFetch<unknown>(`/api/resumes/requests/${current.token}`, { headers: { [WORKSPACE_BINDING_HEADER]: binding }, signal: current.controller.signal, cache: "no-store" });
           if (!isCurrent(current)) return;
           const receipt = readResumeCreationReceipt(raw, current.token);
           current.receiptState = receipt.status;
@@ -145,7 +150,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
       }
       if (receiptConfirmed && current.id !== undefined && current.snapshot) {
         try {
-          const saved = await jsonFetch<unknown>(`/api/resumes/${current.id}`, { signal: current.controller.signal, cache: "no-store" });
+          const saved = await jsonFetch<unknown>(`/api/resumes/${current.id}`, { headers: { [WORKSPACE_BINDING_HEADER]: binding }, signal: current.controller.signal, cache: "no-store" });
           if (!isCurrent(current)) return;
           assertImportedResumeSaved(saved, current.id, current.snapshot);
           persist(current, null);
@@ -155,10 +160,12 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
           current.cause = errorMessage(reason);
         }
       }
-      const raw = await jsonFetch<unknown>("/api/resumes", { signal: current.controller.signal, cache: "no-store" });
+      const raw = await jsonFetch<unknown>("/api/resumes", { headers: { [WORKSPACE_BINDING_HEADER]: binding }, signal: current.controller.signal, cache: "no-store" }, headers => {
+        if (readResumeListBinding(headers) !== binding) throw new Error(WORKSPACE_BINDING_CONFLICT_MESSAGE);
+      });
       if (!isCurrent(current)) return;
       const rows = readResumeOptions(raw);
-      current.ready = true; setRecovery(rows);
+      current.ready = true; setRecovery({ rows, binding });
       setError(`导入结果尚未确认：${current.cause}。已读取简历列表，请打开存档人工核对；同标题或同内容不能确认本次写入，空列表也不代表在途请求不会随后完成。`);
       setPhase("unknown");
     } catch (reason) {
@@ -176,8 +183,8 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     if (replaying) {
       try {
         if (current.recovery === undefined) throw new Error("无法核对原导入恢复记录，请刷新页面重新核对");
-        assertResumeImportSessionUnchanged(current.recovery);
-        const stored = readResumeImportSession(current.recovery);
+        assertResumeImportSessionUnchanged(binding, current.recovery);
+        const stored = readResumeImportSession(binding, current.recovery);
         if (!stored?.pending?.receipt || stored.pending.token !== token ||
           JSON.stringify(stored.pending.snapshot) !== JSON.stringify(snapshot) || JSON.stringify(stored.editor) !== JSON.stringify(editor)) {
           throw new Error("导入暂存已改变，请重新核对原稿");
@@ -188,7 +195,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
       }
     }
     try {
-      const raw = await jsonFetch<unknown>("/api/resumes", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": token }, body: JSON.stringify(snapshot), signal: current.controller.signal });
+      const raw = await jsonFetch<unknown>("/api/resumes", { method: "POST", headers: { [WORKSPACE_BINDING_HEADER]: binding, "Content-Type": "application/json", "Idempotency-Key": token }, body: JSON.stringify(snapshot), signal: current.controller.signal });
       if (!isCurrent(current)) return;
       const id = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { id?: unknown }).id : undefined;
       if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Error("创建响应缺少有效简历 ID");
@@ -219,7 +226,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     try {
       token = createRequestId();
       if (editorRecovery.current === undefined) throw new Error("无法核对原导入恢复记录，请刷新页面重新核对");
-      recovery = replaceResumeImportSession(editorRecovery.current, { editor, pending: { token, snapshot, receipt: true } })!;
+      recovery = replaceResumeImportSession(binding, editorRecovery.current, { editor, pending: { token, snapshot, receipt: true } })!;
       editorRecovery.current = recovery;
     } catch (reason) { setError(`无法暂存创建恢复信息，本次未提交：${errorMessage(reason)}`); return; }
     const current: Command = { controller: new AbortController(), snapshot, editor, token, recovery, receipt: true, checking: false, confirming: false, ready: false, cause: "" };
@@ -251,7 +258,7 @@ export function useResumeImportCreation(onCreated: (id: number) => void, options
     setError("已保留草稿并允许再次创建，请核对后再提交；这不会撤销上次请求。");
   }
 
-  return { phase, error, recovery, restoreError, rawRecovery, restored, storageError, saveEditor, discard, discarding, locked: phase !== "idle" || discarding, canStart, start, allowRetry,
+  return { phase, error, recovery: recoveryList?.rows ?? null, recoveryBinding: recoveryList?.binding, restoreError, rawRecovery, restored, storageError, saveEditor, discard, discarding, locked: phase !== "idle" || discarding, canStart, start, allowRetry,
     retrySupported, retryAvailable: phase === "unknown" && retrySupported, replay,
     reread: () => { const current = command.current; if (current) void check(current); } };
 }

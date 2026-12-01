@@ -73,6 +73,51 @@ it("filters by project, application stage and an inclusive/exclusive time interv
   await fails({ query: "SQLite", createdFrom: "2026-11-20" }, "INVALID_ARGUMENT");
 });
 
+it("returns the exact literal-scan IDs for short, quoted, Unicode, mixed-case and NUL terms", async () => {
+  const insert = db.prepare("INSERT INTO applications(company,role,stage,jd,created_at,updated_at) VALUES('company','role','applied',?,'','')");
+  for (const text of ["Éclair 😀数据库 中文 C++ %_\\ quote\"\"\"", "éCLAir 😀数\"quoted\" AND OR", "start\0RaReTAIL mixed\0Case", "start\0rareTail", "tail汉字 😀 100%", "[test]* \\ 😀🧩", "bad\uFFFDq"]) {
+    insert.run("长正文".repeat(1800) + text);
+  }
+  const reference = db.prepare("SELECT id FROM applications WHERE instr(lower(company),lower(:q))>0 OR instr(lower(role),lower(:q))>0 OR instr(lower(jd),lower(:q))>0 OR instr(lower(notes),lower(:q))>0 ORDER BY id DESC");
+  for (const q of ["eclair", "Écl", "écl", "raretail", "数据库", "中文", "😀数", "😀🧩", "%_", "%_\\", "C++", '"""', '"quoted"', "AND OR", "[test]*", "mixed\0CASE", "\uD800q", "无结果"]) {
+    const page = await call("search_records_page", { query: q, domains: ["application"] });
+    const ids = reference.all({ q }).map(row => row.id);
+    expect((page.items as Bag[]).map(row => row.id), JSON.stringify(q)).toEqual(ids);
+    expect(page.total).toBe(ids.length); expect(page.nextCursor).toBeNull();
+  }
+  await fails({ query: "😀" }, "INVALID_ARGUMENT");
+});
+
+it("returns a bounded literal snippet before, across and after an embedded NUL", async () => {
+  const padding = "履历😀".repeat(2000);
+  const body = padding + "Before数据库🧩\0简历😀AfterNeedle" + padding;
+  const saved = db.prepare("INSERT INTO applications(company,role,stage,jd,created_at,updated_at) VALUES('company','role','applied',?,'','')").run(body);
+  for (const [query, matched] of [["简历😀afterneedle", "简历😀AfterNeedle"], ["库🧩\0简历", "库🧩\0简历"], ["BEFORE数据库🧩", "Before数据库🧩"]]) {
+    const result = await call("search_records_page", { query, domains: ["application"] });
+    expect(result).toMatchObject({ total: 1, items: [{ id: Number(saved.lastInsertRowid) }] });
+    const snippet = (result.items as { snippet: string }[])[0]!.snippet;
+    expect(snippet).toContain(matched);
+    expect(snippet.length).toBeLessThanOrEqual(280);
+    expect(snippet).not.toContain("\uFFFD");
+  }
+});
+
+it("counts parents once, preserves snippet priority, and includes fields not covered by trigram indexes", async () => {
+  db.exec("INSERT INTO resumes(id,title,created_at,updated_at) VALUES(2,'HitMarker title wins','',''),(3,'modules only','','');");
+  const insertModule = db.prepare("INSERT INTO resume_modules(id,resume_id,module_key,type,content,updated_at) VALUES(?,?,?,'summary',?,'')");
+  insertModule.run(22, 2, "summary", "HitMarker child loses");
+  insertModule.run(30, 3, "later", "HitMarker later child"); insertModule.run(25, 3, "earlier", "HitMarker earliest child");
+  const byResume = await call("search_records_page", { query: "hitmarker", domains: ["resume"], limit: 1 });
+  expect(byResume).toMatchObject({ total: 2, items: [{ id: 3, snippet: "HitMarker earliest child" }] });
+  expect(await call("search_records_page", { query: "hitmarker", domains: ["resume"], cursor: byResume.nextCursor })).toMatchObject({ total: 2, items: [{ id: 2, snippet: "HitMarker title wins" }], nextCursor: null });
+  db.exec("INSERT INTO interviews(id,resume_id,jd,created_at) VALUES(1,1,'','');" +
+    "INSERT INTO interview_turns(interview_id,idx,question,answer,comment,reference) VALUES(1,0,'question','AnSwEr','hiTMarkEr','reference');" +
+    "UPDATE project_materials SET filename='hitmarker.md' WHERE id=2");
+  const mixed = await call("search_records_page", { query: "hitmarker", domains: ["project_material", "interview"] });
+  expect(mixed).toMatchObject({ total: 2, items: [{ domain: "project_material", id: 2, snippet: "hitmarker.md" }, { domain: "interview", id: 1 }] });
+  expect(await call("search_records_page", { query: "answer HITMARKER", domains: ["interview"] })).toMatchObject({ total: 1, items: [{ snippet: "question AnSwEr hiTMarkEr reference" }] });
+});
+
 it("binds continuation to query, permissions and matching rows and rejects mutated or malformed cursors", async () => {
   const page = await call("search_records_page", { query: "SQLite", limit: 1 });
   await fails({ query: "开发", limit: 1, cursor: page.nextCursor }, "CONFLICT");

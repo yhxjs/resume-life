@@ -11,7 +11,7 @@ let directory: string;
 let db: import("node:sqlite").DatabaseSync;
 let server: import("@modelcontextprotocol/server").McpServer;
 let client: Client;
-const model = { role: "开发", must_skills: [{ name: "TypeScript", weight: 8, why: "JD 提及" }], followups: [], company_style: { style: "未知", signals: [] } };
+const model = { role: "开发", must_skills: [{ name: "TypeScript", weight: 8, why: "相关能力：JD 提及" }], followups: [], company_style: { style: "未知", signals: [] } };
 type Draft = { draftId: number; sourceRevision: string; idempotencyKey: string; saved: boolean; expiresAt: string; result: object };
 
 async function connect(write = false, llm = false) {
@@ -243,22 +243,24 @@ it("persists successful generation replay across reopening the database and serv
   expect(data(await generate(key))).toMatchObject({ draftId: draft.draftId, sourceRevision: draft.sourceRevision }); expect(chat).not.toHaveBeenCalled();
 });
 
-it.each(["capacity", "429", "408", "504", "upstream-timeout"] as const)("does not advertise a terminal generation %s as retryable", async mode => {
+it.each(["capacity", "429", "503", "408", "504", "upstream-timeout"] as const)("does not advertise a terminal generation %s as retryable", async mode => {
   await connect(false, true);
   const llm = await import("@/lib/llm");
   const failures = {
     capacity: new llm.LlmBusyError("private provider detail"),
     "429": new llm.LlmHttpError(429, null),
+    "503": new llm.LlmHttpError(503, null),
     "408": new llm.LlmHttpError(408, null),
     "504": new llm.LlmHttpError(504, null),
     "upstream-timeout": new llm.LlmTimeoutError("private provider detail"),
   };
   const chat = vi.spyOn(llm, "chat").mockRejectedValue(failures[mode]);
   const key = `terminal-generation-${mode}`;
-  const code = mode === "capacity" || mode === "429" ? "BUSY" : "TIMEOUT";
+  const code = mode === "capacity" || mode === "429" || mode === "503" ? "BUSY" : "TIMEOUT";
   const result = await generate(key);
   expect(result.isError).toBe(true);
   expect(result.structuredContent).toMatchObject({ ok: false, error: { code, retryable: false, message: expect.stringContaining("get_ai_generation_request") } });
+  if (mode === "503") expect(result.structuredContent).toMatchObject({ error: { message: expect.stringContaining("HTTP 503") } });
   const text = result.content.find(item => item.type === "text");
   expect(text?.type === "text" ? JSON.parse(text.text) : null).toEqual(result.structuredContent);
   expect(JSON.stringify(result)).not.toContain("private provider detail");

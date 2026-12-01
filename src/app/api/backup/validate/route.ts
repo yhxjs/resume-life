@@ -10,6 +10,8 @@ import { BackupLimitError } from "@/lib/backup-limits";
 import { createEncryptedUploadSession } from "@/lib/backup-request";
 import { BackupStagingError, getBackupManifestStats, stageBackupRecordStream, type StagedBackup } from "@/lib/backup-staging";
 import { getDb } from "@/lib/db";
+import { WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
+import { mcpWorkspaceBinding } from "@/lib/mcp-runtime";
 import { logCleanupFailure, logServerError, requestIdFrom } from "@/lib/server-errors";
 import { createBackupOperation, backupOperationErrorResponse, type BackupOperation } from "@/lib/backup-operation";
 
@@ -67,18 +69,22 @@ async function handlePost(request: Request) {
       const password = decodeBackupPasswordHeader(
         request.headers.get("X-Resume-Life-Backup-Password"),
       );
+      const database = getDb();
+      const binding = mcpWorkspaceBinding(database);
       staged = await stageBackupRecordStream(
         decryptBackupStream(password, upload.source),
-        getDb(),
+        database,
         operation.retryCleanup,
       );
       operation.check();
-      return jsonResponse({
+      const response = jsonResponse({
         ok: true,
         manifest: staged.manifest,
         stats: getBackupManifestStats(staged),
         totalRecords: staged.totalRecords,
       }, 200);
+      response.headers.set(WORKSPACE_BINDING_HEADER, binding);
+      return response;
     } catch (error) {
       primaryError = error;
       throw error;

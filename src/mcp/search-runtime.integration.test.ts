@@ -32,7 +32,7 @@ function traceCounts() {
   const queries: string[] = [], prepare = DatabaseSync.prototype.prepare;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
     const statement = prepare.call(this, sql);
-    if (sql.startsWith("WITH documents")) {
+    if (sql.startsWith("WITH documents") || sql.includes(" MATCH :term")) {
       queries.push(sql);
       if (/SELECT COUNT\(\*\) AS count/.test(sql)) {
         const get = statement.get;
@@ -89,6 +89,41 @@ it("refreshes an expired COUNT once without invalidating an otherwise unchanged 
   const second = await page({ cursor: first.nextCursor });
   expect(second.revision).toBe(first.revision); expect(second.total).toBe(137); expect(trace.executions()).toBe(2);
   await page({ cursor: second.nextCursor }); expect(trace.executions()).toBe(2);
+});
+
+it("does not fetch pages from known-empty domains and invalidates cached misses on write", async () => {
+  await connect([...bankPermissions, "list_projects", "get_project"]);
+  const trace = traceCounts(), args = { query: "not-yet-present" };
+  expect(await page(args)).toMatchObject({ total: 0, items: [], nextCursor: null });
+  expect(trace.executions()).toBe(2);
+  expect(trace.queries.some(sql => sql.includes("ORDER BY id DESC LIMIT"))).toBe(false);
+  const prepared = trace.queries.length;
+  expect(await page(args)).toMatchObject({ total: 0, items: [] }); expect(trace.queries).toHaveLength(prepared);
+  writer.prepare("UPDATE projects SET name=? WHERE id=1").run(args.query);
+  expect(await page(args)).toMatchObject({ total: 1, items: [{ domain: "project", id: 1 }] });
+  expect(trace.queries.filter(sql => sql.includes("ORDER BY id DESC LIMIT"))).toHaveLength(1);
+  expect(trace.queries.at(-1)).toContain("FROM projects");
+  expect(trace.queries.every(sql => !sql.includes("applications"))).toBe(true);
+});
+
+it("reuses sparse candidates across pages but does not truncate common terms at the probe limit", async () => {
+  await connect(["search_records_page", "list_projects", "get_project"]);
+  const insert = db.prepare("INSERT INTO projects(name,created_at,updated_at) VALUES(?,'','')");
+  db.exec("BEGIN IMMEDIATE");
+  try { for (let i = 0; i < 300; i++) insert.run(i % 100 === 0 ? "commonTerm rareTerm" : "commonTerm"); db.exec("COMMIT"); }
+  catch (error) { db.exec("ROLLBACK"); throw error; }
+  const trace = traceCounts(), first = await page({ query: "rareTerm", limit: 1 });
+  expect(first.total).toBe(3); expect(trace.queries.filter(s => s.includes(" MATCH :term"))).toHaveLength(1);
+  expect(trace.queries.filter(s => s.includes("json_each(:ids)"))).toHaveLength(2);
+  const next = await page({ query: "rareTerm", limit: 3, cursor: first.nextCursor });
+  expect(next.items.map(row => row.id)).toEqual([102, 2]); expect(next.nextCursor).toBeNull();
+  expect(trace.queries.filter(s => s.includes(" MATCH :term"))).toHaveLength(1);
+  const start = trace.queries.length;
+  expect((await page({ query: "commonTerm" })).total).toBe(300);
+  expect(trace.queries.slice(start).some(s => s.includes("json_each(:ids)"))).toBe(false);
+  const scopedStart = trace.queries.length;
+  expect((await page({ query: "commonTerm", projectId: 2 })).total).toBe(1);
+  expect(trace.queries.slice(scopedStart).some(s => s.includes(" MATCH :term"))).toBe(false);
 });
 
 it("unauthorized domain inserts, updates and deletes neither invalidate cursors nor repeat COUNT", async () => {
@@ -178,6 +213,42 @@ it("invalidates cursors and old COUNT entries after an actual byte-identical bac
   expect((await import("@/lib/db")).dataGeneration()).not.toBe(generation);
   await fails({ cursor: first.nextCursor }); expect(trace.executions()).toBe(1);
   const fresh = await page(); expect(fresh.revision).not.toBe(first.revision); expect(fresh.total).toBe(137); expect(trace.executions()).toBe(2);
+});
+
+it.each(["binding", "search"])("rejects a bound read when a real restore commits during its %s snapshot", async when => {
+  const { mcpWorkspaceBinding } = await import("@/lib/mcp-runtime");
+  const { WORKFLOW_BINDING_META } = await import("./workflow-binding.mjs");
+  const { withoutDataGenerationScope } = await import("@/lib/data-generation");
+  const { createBackupRecordStream } = await import("@/lib/backup-records");
+  const { stageBackupRecordStream } = await import("@/lib/backup-staging");
+  const { restoreAllData } = await import("@/lib/backup");
+  const staged = await stageBackupRecordStream(createBackupRecordStream(db), db);
+  const binding = mcpWorkspaceBinding(), originalPrepare = DatabaseSync.prototype.prepare;
+  let restored = false;
+  vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
+    const statement = originalPrepare.call(this, sql);
+    const selected = when === "binding" ? sql.includes("FROM mcp_runtime_identity i") : sql.includes("SELECT COUNT(*) AS count");
+    if (this !== db && this !== writer && selected) {
+      const get = statement.get;
+      vi.spyOn(statement, "get").mockImplementation(function (this: typeof statement, ...args) {
+        const result = get.apply(this, args);
+        if (!restored) {
+          restored = true;
+          // Model another request: the restore owns its generation scope while the reader retains its old one.
+          withoutDataGenerationScope(() => restoreAllData(staged, true));
+        }
+        return result;
+      });
+    }
+    return statement;
+  });
+  try {
+    const result = await client.callTool({ name: "search_records_page", arguments: { query, limit: 25 }, _meta: { [WORKFLOW_BINDING_META]: binding } });
+    expect(restored).toBe(true);
+    expect(result.structuredContent).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+    expect(mcpWorkspaceBinding()).not.toBe(binding);
+    expect((await page()).total).toBe(137);
+  } finally { staged.dispose(); }
 });
 
 it("rejects previously valid cursors after a workspace identity change or newly authorized domain", async () => {

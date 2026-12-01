@@ -5,6 +5,7 @@ import { edit, id, json, key, read, revision, write } from "./records";
 import { requireReads } from "./source-access";
 import type { McpTools } from "./tools";
 import { getRepositoryEvidenceDiff, previewRepositoryEvidenceUpdate, saveRepositoryEvidenceUpdate, listRepositoryEvidenceHistory, getRepositoryEvidenceVersion } from "@/lib/mcp-repository-update";
+import { materialEditInputSchema } from "@/lib/mcp-project-material-contract";
 
 export function registerProjectMaterialTools(tools: McpTools) {
   const evidenceReads = () => requireReads(tools, "get_project", "list_project_materials", "get_project_material_context");
@@ -22,10 +23,10 @@ export function registerProjectMaterialTools(tools: McpTools) {
   tools.register("get_repository_evidence_version", { title: "读取历史证据原文", description: "完整读取指定版本的源码片段、采集定位及当时的项目材料快照。正式历史随项目备份恢复。", annotations: read,
     inputSchema: z.strictObject({ projectId: id, id, ...contextPageInput }) }, async ({ projectId, id: versionId, ...page }) => { evidenceReads(); return json(getRepositoryEvidenceVersion(projectId, versionId, page)); });
   const materialReads = () => requireReads(tools, "get_project", "list_project_materials", "get_project_material_context");
-  tools.register("get_project_material_context", { title: "读取材料维护上下文", description: "完整读取项目材料及来源定位。编辑单份材料时传 materialId；采集或保存仓库证据时省略。", inputSchema: z.strictObject({ projectId: id, materialId: id.optional(), ...contextPageInput }), annotations: read }, async ({ projectId, materialId, ...page }) => {
-    materialReads(); return json(getProjectMaterialContext(projectId, materialId, page));
+  tools.register("get_project_material_context", { title: "读取材料维护上下文", description: "完整读取项目材料及来源定位。编辑单份材料时传 materialId；采集或保存仓库证据时省略。revisionOnly 为 true 时仅返回 sourceRevision，供 rebase capture 读取目标材料；分页 revision 用于读取该紧凑响应。", inputSchema: z.strictObject({ projectId: id, materialId: id.optional(), revisionOnly: z.boolean().optional(), ...contextPageInput }), annotations: read }, async ({ projectId, materialId, revisionOnly, ...page }) => {
+    materialReads(); return json(getProjectMaterialContext(projectId, materialId, page, revisionOnly));
   });
-  const proposal = { projectId: id, materialId: id, expectedRevision: revision, title: z.string().trim().min(1).max(200).optional(), content: z.string().min(1).max(100_000).optional(), filename: z.string().max(1000).optional() };
+  const proposal = materialEditInputSchema.shape;
   tools.register("preview_project_material_edit", { title: "预览材料和来源修改", description: "支持修改标题、完整正文及 filename 来源定位。定位是记录元数据，不读取指定路径。正文变化会清除旧表格结构来源。", inputSchema: z.strictObject({ ...proposal, page: z.strictObject(contextPageInput).optional() }), annotations: read }, async ({ page = {}, ...input }) => {
     materialReads(); return json(previewProjectMaterialEdit(input, page));
   });

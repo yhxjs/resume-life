@@ -1,38 +1,85 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { WORKFLOW_RECEIPT_MISSING, WORKFLOW_RECEIPT_REPLAY_VERSION } from "../../src/mcp/workflow-binding.mjs";
 
 /** @returns {never} */
-const invalid = message => { throw new Error(message); };
+const invalid = message => { throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); };
 const natural = value => Number.isSafeInteger(value) && value >= 0;
 
+/** Always address a read tool, even when an adapter drops options on this one request. */
+export async function readWorkflowReceipt(call, tool, args, workspaceBinding) {
+  const key = args.idempotencyKey ?? args.requestId;
+  const options = { workspaceBinding, receiptOnly: true };
+  let status;
+  try {
+    status = await call("get_mcp_status", { requireWorkspaceBinding: true, requireReceiptReplay: true,
+      receiptLookup: { tool, arguments: args } }, options);
+  } catch (error) {
+    if (error?.code !== "NOT_FOUND" || error.message !== WORKFLOW_RECEIPT_MISSING) throw error;
+    throw Object.assign(new Error("服务端未确认本次回执查询"), { code: "CONFIGURATION", retryable: false, requestId: error.requestId });
+  }
+  if (!workspaceBinding || status?.workspaceBinding !== workspaceBinding || status.requestBindingVerified !== true ||
+      status.requestReceiptReplayVerified !== true || status.receiptReplayVersion !== WORKFLOW_RECEIPT_REPLAY_VERSION ||
+      status.receiptTool !== tool || typeof key !== "string" || status.receiptKey !== key ||
+      !Object.hasOwn(status, "receiptResult") || typeof status.receiptResult !== "object" || Array.isArray(status.receiptResult)) {
+    throw Object.assign(new Error("服务端未确认原请求回执查询，请检查客户端适配器或升级 MCP"), { code: "CONFIGURATION", retryable: false });
+  }
+  if (status.receiptResult === null) throw Object.assign(new Error(WORKFLOW_RECEIPT_MISSING), { code: "NOT_FOUND", retryable: false, tool });
+  return status.receiptResult;
+}
+
+/** Parse the same safe path for plan validation and runtime binding. */
+export function parseBindingReference(value) {
+  if (!/^\$[A-Za-z_]\w*(?:\.(?:[A-Za-z_]\w*|\d+))*$/.test(value)) invalid("工作流变量格式无效");
+  const keys = value.slice(1).split(".");
+  if (keys.some(key => ["__proto__", "prototype", "constructor"].includes(key))) invalid("工作流变量格式无效");
+  return keys;
+}
+
 /** Resolve catalog variables as data, never by evaluating JavaScript or template expressions. */
-export function bindInputs(inputs, variables) {
-  const visit = (value, depth) => {
+export function bindInputs(inputs, variables, optionalInputs = []) {
+  const omitted = Symbol("omitted optional input");
+  const visit = (value, depth, optional = false) => {
     if (depth > 30) invalid("工作流参数嵌套过深");
     if (typeof value === "string" && value.startsWith("$")) {
-      if (!/^\$[A-Za-z_]\w*(?:\.(?:[A-Za-z_]\w*|\d+))*$/.test(value)) invalid("工作流变量格式无效");
       let selected = variables;
-      for (const key of value.slice(1).split(".")) {
-        if (["__proto__", "prototype", "constructor"].includes(key) || selected === null || typeof selected !== "object" || !Object.hasOwn(selected, key)) invalid("工作流变量未提供：" + value);
+      for (const key of parseBindingReference(value)) {
+        if (selected === null || typeof selected !== "object" || !Object.hasOwn(selected, key)) {
+          if (optional) return omitted;
+          invalid("工作流变量未提供：" + value);
+        }
         selected = selected[key];
       }
-      if (selected === undefined) invalid("工作流变量未提供：" + value);
+      if (selected === undefined) {
+        if (optional) return omitted;
+        invalid("工作流变量未提供：" + value);
+      }
       return structuredClone(selected);
     }
-    if (Array.isArray(value)) return value.map(item => visit(item, depth + 1));
+    if (Array.isArray(value)) {
+      const bound = value.map(item => visit(item, depth + 1, optional));
+      return bound.includes(omitted) ? omitted : bound;
+    }
     if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+      const entries = Object.entries(value).map(([key, item]) => {
         if (["__proto__", "prototype", "constructor"].includes(key)) invalid("工作流参数字段无效");
-        return [key, visit(item, depth + 1)];
-      }));
+        return [key, visit(item, depth + 1, optional || depth === 0 && optionalInputs.includes(key))];
+      });
+      if (optional && entries.some(([, bound]) => bound === omitted)) return omitted;
+      return Object.fromEntries(entries.filter(([, bound]) => bound !== omitted));
     }
     return value;
   };
   return visit(inputs, 0);
 }
 
-/** Reads complete JSON with one revision. Preview tools place paging arguments under `page`. */
-export async function readContext(call, name, args = {}, preview = false, { maxChars = 8 * 1024 * 1024, signal } = {}) {
+/**
+ * Reads complete JSON with one revision. Preview tools place paging arguments under `page`.
+ * @param {{ maxChars?: number, signal?: AbortSignal }} [options]
+ */
+export async function readContext(call, name, args = {}, preview = false, options = {}) {
+  const { maxChars = 8 * 1024 * 1024, signal } = options;
+  if (preview && name === "preview_intro_edit") return readIntroPreview(call, args, { maxChars, signal });
   let offset = 0, first;
   const fragments = [];
   for (let index = 0; index < 4096; index++) {
@@ -50,6 +97,66 @@ export async function readContext(call, name, args = {}, preview = false, { maxC
     offset = part.nextOffset;
   }
   invalid("正文分页超过上限");
+}
+
+/** Intro previews use line cursors, not the JSON-section offset protocol. */
+async function readIntroPreview(call, args, { maxChars, signal }) {
+  let first, cursor, lastLine = 0, size = 0;
+  const changes = [], input = { ...args }; delete input.cursor;
+  for (let index = 0; index < 4096; index++) {
+    signal?.throwIfAborted();
+    const page = await call("preview_intro_edit", { ...input, ...(cursor === undefined ? {} : { cursor }) });
+    if (!Array.isArray(page.changes) || !natural(page.changeCount) ||
+        !/^[a-f0-9]{64}$/.test(page.revision ?? "") || !/^[a-f0-9]{64}$/.test(page.previewToken ?? "") ||
+        page.id !== input.introId || page.kind !== input.kind || page.revision !== input.expectedRevision) invalid("介绍预览格式或版本无效");
+    if (first && ["id", "kind", "revision", "previewToken", "changeCount"].some(key => page[key] !== first[key])) invalid("介绍预览在分页期间发生变化");
+    first ??= page;
+    for (const change of page.changes) {
+      if (!natural(change.line) || change.line <= lastLine) invalid("介绍预览行号未推进");
+      lastLine = change.line;
+    }
+    size += JSON.stringify(page).length;
+    changes.push(...page.changes);
+    if (size > maxChars || changes.length > first.changeCount) invalid("介绍预览超过读取上限");
+    if (page.nextCursor === null) {
+      if (changes.length !== first.changeCount) invalid("介绍预览未读全");
+      if (changes.some(change => change.truncated)) {
+        signal?.throwIfAborted();
+        const record = await call("get_intro", { id: input.introId });
+        size += JSON.stringify(record).length;
+        if (size > maxChars) invalid("介绍预览超过读取上限");
+        const pointer = record.fullContent;
+        if (pointer?.tool !== "read_record_section" || pointer.kind !== "intro" || pointer.id !== input.introId) invalid("介绍完整正文入口无效");
+        const { tool, ...identity } = pointer;
+        const { value } = await readContext(call, tool, identity, false, { maxChars: maxChars - size, signal });
+        signal?.throwIfAborted();
+        const version = value.versions?.find(version => version.kind === input.kind);
+        if (value.id !== input.introId || version?.revision !== input.expectedRevision || version.read_error ||
+            !Array.isArray(version.sentences) || version.sentences.some(sentence => typeof sentence.text !== "string" || typeof sentence.comment !== "string")) invalid("介绍原稿在补读期间发生变化或格式无效");
+        if (!Array.isArray(input.texts) || input.texts.some(text => typeof text !== "string")) invalid("介绍修改正文无效");
+        if (input.sourceIndexes !== undefined && (!Array.isArray(input.sourceIndexes) || input.sourceIndexes.length !== input.texts.length ||
+            input.sourceIndexes.some(index => index !== null && (!natural(index) || index >= version.sentences.length)))) invalid("介绍原句索引无效");
+        for (const change of changes) {
+          const position = change.line - 1, previous = version.sentences[position];
+          const fields = { before: previous?.text ?? null, after: input.texts[position] ?? null };
+          if (input.sourceIndexes !== undefined) {
+            const sourceIndex = input.sourceIndexes[position];
+            const source = sourceIndex === null || sourceIndex === undefined ? undefined : version.sentences[sourceIndex];
+            Object.assign(fields, { beforeComment: previous?.comment ?? null,
+              afterComment: fields.after === null ? null : source?.text === fields.after ? source.comment : "" });
+          }
+          if (!change.truncated && Object.entries(fields).some(([field, value]) => change[field] !== value)) invalid("介绍预览与完整原稿或提案不一致");
+          Object.assign(change, fields);
+          delete change.truncated;
+        }
+      }
+      if (JSON.stringify({ ...first, changes }).length > maxChars) invalid("介绍预览超过读取上限");
+      return { revision: first.revision, previewToken: first.previewToken, value: { ...first, changes, nextCursor: null } };
+    }
+    if (!page.changes.length || page.nextCursor !== String(lastLine) || page.nextCursor === cursor || changes.length === first.changeCount) invalid("介绍预览游标无效");
+    cursor = page.nextCursor;
+  }
+  invalid("介绍预览分页超过上限");
 }
 
 /** Empty pages can still have a cursor, for example when inaccessible jobs were filtered. */
@@ -90,6 +197,18 @@ export async function readArtifact(call, artifact, { maxBytes = 20 * 1024 * 1024
   return bytes;
 }
 
+function validateUploadSize(byteLength, purpose) {
+  if (byteLength < 1 || byteLength > (purpose === "avatar" ? 5 : 10) * 1024 * 1024) invalid("上传文件大小超出范围");
+}
+
+export function decodeWorkflowUpload(base64, purpose) {
+  if (typeof base64 !== "string" || base64.length > 14_000_000) invalid("上传步骤需要有界的原始 base64 字节");
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.toString("base64") !== base64) invalid("上传编码无效");
+  validateUploadSize(bytes.length, purpose);
+  return bytes;
+}
+
 /**
  * Resume by invoking again with the same key and original bytes after reconnect.
  * The helper queries the server offset; an ambiguous append never requires a new upload key.
@@ -97,7 +216,7 @@ export async function readArtifact(call, artifact, { maxBytes = 20 * 1024 * 1024
 export async function uploadBytes(call, { bytes, filename, purpose, idempotencyKey }, { signal } = {}) {
   if (!(bytes instanceof Uint8Array)) invalid("上传内容必须是字节数组");
   const original = Buffer.from(bytes);
-  if (original.length < 1 || original.length > (purpose === "avatar" ? 5 : 10) * 1024 * 1024) invalid("上传文件大小超出范围");
+  validateUploadSize(original.length, purpose);
   const sha256 = createHash("sha256").update(original).digest("hex");
   const args = { filename, purpose, idempotencyKey, byteLength: original.length, sha256 };
   signal?.throwIfAborted();
@@ -146,7 +265,8 @@ export async function recoverReceipt(call, receipt, { persist, reconnect, attemp
     let result;
     try { result = await call(original.name, structuredClone(original.arguments)); }
     catch (error) {
-      const ambiguousTransport = ["ECONNRESET", "EPIPE", "ETIMEDOUT", -32000, -32001].includes(error?.code);
+      const transportCode = error?.code === "TRANSPORT" ? error.cause?.code : error?.code;
+      const ambiguousTransport = ["ECONNRESET", "EPIPE", "ETIMEDOUT", "CONNECTION_CLOSED", "REQUEST_TIMEOUT", -32000, -32001].includes(transportCode);
       if (error?.retryable === false || attempt + 1 >= attempts || !["BUSY", "TIMEOUT", "CANCELLED"].includes(error?.code) && !ambiguousTransport) throw error;
       if (ambiguousTransport && reconnect) await reconnect();
       await delay(Math.min(30_000, backoffMs * 2 ** attempt), undefined, { signal }); continue;
@@ -162,9 +282,17 @@ export async function waitForJob(call, jobId, { timeoutMs = 600_000, intervalMs 
   const deadline = performance.now() + timeoutMs;
   for (;;) {
     signal?.throwIfAborted();
-    const job = await call("get_mcp_job", { jobId });
-    if (job.jobId !== jobId || !["running", "succeeded", "failed", "cancelled", "interrupted", "invalidated"].includes(job.status)) invalid("任务状态无效");
-    if (job.status !== "running") return { job, result: job.status === "succeeded" && job.resultAvailable ? (await readContext(call, "get_mcp_job_result", { jobId }, false, { signal })).value : null };
+    try {
+      const job = await call("get_mcp_job", { jobId });
+      if (job.jobId !== jobId || !["running", "succeeded", "failed", "cancelled", "interrupted", "invalidated"].includes(job.status)) invalid("任务状态无效");
+      if (job.status !== "running") {
+        const result = job.status === "succeeded" && job.resultAvailable
+          ? (await readContext(call, "get_mcp_job_result", { jobId }, false, { signal })).value : null;
+        return { job, result };
+      }
+    } catch (error) {
+      if (error?.code !== "BUSY" || error.retryable === false) throw error;
+    }
     const remaining = deadline - performance.now();
     if (remaining <= 0) throw Object.assign(new Error("客户端等待结束，使用同一 jobId 继续查询"), { code: "JOB_WAIT_TIMEOUT", jobId });
     await delay(Math.min(intervalMs, remaining), undefined, { signal });

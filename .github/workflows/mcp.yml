@@ -5,6 +5,7 @@ on:
       - 'src/mcp/**'
       - 'src/lib/**'
       - 'scripts/*mcp*.mjs'
+      - 'scripts/mcp-host-dependencies/**'
       - 'src/app/api/applications/**'
       - 'src/app/api/bank/**'
       - 'src/app/api/drills/**'
@@ -20,6 +21,9 @@ on:
       - 'src/app/api/settings/mcp/**'
       - 'src/app/settings/**'
       - 'src/components/settings/**'
+      - 'tests/e2e/mcp*.spec.ts'
+      - 'tests/e2e/global-setup.ts'
+      - 'playwright.config.ts'
       - 'examples/mcp/**'
       - 'docs/MCP*.md'
       - 'README.md'
@@ -40,7 +44,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -48,12 +52,23 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix scripts/mcp-host-dependencies --ignore-scripts --no-audit --no-fund
+      - run: npm run setup:ocr
       - run: npx playwright install --with-deps chromium
       - run: npm run test:mcp
       - run: npm run check:mcp:contract
+      - run: npm run check:mcp:hosts -- --report .test-artifacts/mcp-hosts/ci-report.json
+      - name: Upload real Host compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mcp-hosts-${{ matrix.os }}-${{ github.sha }}
+          path: .test-artifacts/mcp-hosts/ci-report.json
+          if-no-files-found: warn
       - run: >-
           npx vitest run src/lib/__tests__/database-schema.test.ts
           src/lib/__tests__/backup-fixture-versions.integration.test.ts
+          src/lib/__tests__/mcp-cache-retention.integration.test.ts
           src/lib/__tests__/notebook-notes-backup.integration.test.ts
           src/lib/__tests__/diagnosis-target-integrity.integration.test.ts
           src/lib/__tests__/project-material-provenance.integration.test.ts
@@ -75,5 +90,9 @@ jobs:
           src/lib/__tests__/avatar-lifecycle.integration.test.ts
           src/lib/mcp-rebase-merge.test.ts
           src/components/settings/__tests__/mcp-connection-panel.test.tsx
+          src/components/settings/__tests__/mcp-job-manager.test.tsx
+          src/app/api/settings/mcp/manage/route.test.ts
       - run: npm run example:mcp
       - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:e2e -- tests/e2e/mcp-job-manager.spec.ts

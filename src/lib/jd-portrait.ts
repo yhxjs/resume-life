@@ -123,6 +123,20 @@ function boundedText(value: unknown, maxChars: number): value is string {
   return typeof value === "string" && hasQuestionContent(value) && value.trim().length <= maxChars;
 }
 
+const priorityBands = new Map<string, readonly [number, number]>([
+  ["核心职责", [9, 10]], ["相关能力", [6, 8]], ["加分项", [3, 5]], ["弱关联", [1, 2]],
+]);
+
+export type JdPriorityBandPolicy = "required" | "when-present" | "legacy";
+
+function matchesPriorityBand(why: string, weight: number, policy: JdPriorityBandPolicy): boolean {
+  if (policy === "legacy") return true;
+  const separator = why.search(/[：:]/u);
+  const band = separator < 0 ? undefined : priorityBands.get(why.slice(0, separator).trim());
+  if (!band) return policy === "when-present";
+  return weight >= band[0] && weight <= band[1] && hasQuestionContent(why.slice(separator + 1));
+}
+
 function boundedTexts(
   value: unknown,
   maxItems: number,
@@ -137,7 +151,7 @@ function boundedTexts(
 }
 
 /** 整份通过后只去首尾空白、排序和映射字段，保留全部条目与句尾限定。 */
-export function validateGeneratedJdPortrait(raw: unknown): JdPortraitResult | null {
+export function validateGeneratedJdPortrait(raw: unknown, priorityBand: JdPriorityBandPolicy = "legacy"): JdPortraitResult | null {
   const limits = JD_PORTRAIT_OUTPUT_LIMITS;
   const hasOnlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
     Object.keys(value).every((key) => allowed.includes(key));
@@ -151,7 +165,8 @@ export function validateGeneratedJdPortrait(raw: unknown): JdPortraitResult | nu
   const skillNames = new Set<string>();
   for (const item of raw.must_skills) {
     if (!record(item) || !hasOnlyKeys(item, ["name", "weight", "why"]) || !boundedText(item.name, limits.skillName) || !boundedText(item.why, limits.skillWhy) ||
-        typeof item.weight !== "number" || !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10) return null;
+        typeof item.weight !== "number" || !Number.isInteger(item.weight) || item.weight < 1 || item.weight > 10 ||
+        !matchesPriorityBand(item.why, item.weight, priorityBand)) return null;
     const name = item.name.trim();
     const nameKey = textComparisonKey(name);
     if (skillNames.has(nameKey)) return null;

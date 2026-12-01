@@ -16,3 +16,19 @@ export function parseHttpBaseUrl(value: string): URL {
   return url;
 }
 
+/** 只在路径中替换已知端点，保留网关路由或 API 版本所需的查询参数。 */
+export function modelEndpointUrl(baseUrl: string, suffix: string): string {
+  const url = parseHttpBaseUrl(baseUrl.trim());
+  const prefix = url.pathname
+    .replace(/\/+$/u, "")
+    .replace(/\/(?:chat\/completions|messages|responses)$/u, "")
+    .replace(/\/+$/u, "");
+  url.pathname = prefix + suffix;
+  url.hash = "";
+  return !prefix && !suffix ? url.origin + url.search : url.href;
+}
+
+export function normalizeBaseUrl(baseUrl: string): string {
+  return modelEndpointUrl(baseUrl, "");
+}
+

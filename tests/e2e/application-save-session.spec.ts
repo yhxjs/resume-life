@@ -62,7 +62,11 @@ for (const width of [390, 1280]) {
         else { lists++; await route.continue(); }
       });
       await page.setViewportSize({ width, height: 900 }); await page.goto("/applications");
-      await page.locator('a[href="/"]').first().click(); await expect(page).toHaveURL(/\/$/); await page.goBack();
+      await page.locator('a[href="/"]').first().click(); await expect(page).toHaveURL(/\/$/);
+      const initialList = page.waitForResponse(response =>
+        response.request().method() === "GET" && new URL(response.url()).pathname === "/api/applications" && response.ok());
+      await page.goBack();
+      await initialList;
       await page.getByRole("button", { name: /登记新投递/ }).click(); const dialog = page.getByRole("dialog", { name: "新建求职投递", exact: true });
       await dialog.getByLabel("公司名称 *", { exact: true }).fill("在途保存"); await dialog.getByLabel("目标岗位 *", { exact: true }).fill("接口开发");
       await dialog.locator("form").evaluate(node => { node.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); node.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });

@@ -4,7 +4,10 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { readBackupSequences, TABLES_CLEAR_ORDER, type BackupSequences } from "@/lib/backup";
 import { invalidDomainColumn, validateResumeVersionRelations, validateProjectMaterialTableProvenance } from "@/lib/backup-domain";
-import { CURRENT_DB_VERSION, validateDatabaseSchema } from "@/lib/db";
+import { recoverMarkedRestoreFiles, recoverRestoreFiles } from "@/lib/backup-restore-files";
+import { CURRENT_DB_VERSION, getDb, inTransaction, validateDatabaseSchema } from "@/lib/db";
+import { DataGenerationConflictError } from "./data-generation";
+import { mcpWorkspaceBinding } from "./mcp-runtime";
 import {
   BACKUP_BATCH_SIZE,
   BACKUP_FILE_CHUNK_BYTES,
@@ -16,7 +19,7 @@ import {
   assertBackupTableRows,
   assertBackupTotalRows,
 } from "@/lib/backup-limits";
-import { avatarUrlFromContent, listReferencedUploadFilenames, listUploadFilenames, readUploadBytes, uploadFileSize, uploadPathFromUrl, UPLOAD_URL_PREFIX } from "@/lib/upload-storage";
+import { avatarUrlFromContent, listReferencedUploadFilenames, listUploadFilenames, readUploadBytes, uploadFileSize, uploadPathFromUrl, UPLOAD_URL_PREFIX, UPLOADS_DIR } from "@/lib/upload-storage";
 import type { ResumeSnapshot } from "./resume-version-types";
 
 export const BACKUP_CONTAINER_VERSION = "1.0.0";
@@ -170,12 +173,9 @@ function encodeRecord(record: BackupRecord): Buffer {
 /**
  * 扫描上传目录，得到要写进容器的头像文件清单。
  *
- * 只列清单不读内容：这里在事务外、也可能在用户点下导出后很久才被消费，
- * 提前把几 MB 的照片读进内存既无必要，也会让「导出期间文件被换掉」的窗口更大。
- * 真正的字节在流里逐个读，并当场核对长度。
+ * 清单只保存文件大小，实际内容随流逐个读取并核对。
  */
-function readUploadManifest(database: DatabaseSync): BackupFileEntry[] {
-  const referenced = listReferencedUploadFilenames(database);
+function readUploadManifest(referenced: Set<string>): BackupFileEntry[] {
   const names = listUploadFilenames().filter((name) => referenced.has(name));
   if (names.length > MAX_BACKUP_FILES) {
     throw new BackupRecordError(`头像文件数量超过限制：${names.length} > ${MAX_BACKUP_FILES}`);
@@ -193,6 +193,15 @@ export function createBackupRecordStream(
   database: DatabaseSync,
   now = new Date(),
   options: BackupRecordOptions = {},
+): AsyncIterable<Buffer> {
+  return recordStream(database, now, options);
+}
+
+function recordStream(
+  database: DatabaseSync,
+  now: Date,
+  options: BackupRecordOptions,
+  pinnedBinding?: string,
 ): AsyncIterable<Buffer> {
   const versionRow = database.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const dbVersion = versionRow?.user_version;
@@ -224,6 +233,17 @@ export function createBackupRecordStream(
     let plaintextBytes = 0;
     let totalRows = 0;
 
+    function readUploads<T>(read: () => T, recover = recoverMarkedRestoreFiles): T {
+      if (pinnedBinding === undefined) return read();
+      // 恢复进程可能在替换头像后、提交前退出。持同一写锁先补偿磁盘文件再读取。
+      return inTransaction(() => {
+        const liveDatabase = getDb();
+        if (mcpWorkspaceBinding(liveDatabase) !== pinnedBinding) throw new DataGenerationConflictError();
+        recover(liveDatabase, UPLOADS_DIR);
+        return read();
+      });
+    }
+
     function append(record: BackupRecord): Buffer {
       const encoded = encodeRecord(record);
       assertBackupPlaintextBytes(plaintextBytes + encoded.byteLength);
@@ -232,12 +252,16 @@ export function createBackupRecordStream(
     }
 
     try {
-      database.exec("BEGIN");
-      transactionOpen = true;
-      database.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+      if (pinnedBinding === undefined) {
+        database.exec("BEGIN");
+        transactionOpen = true;
+        database.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+      }
       validateResumeVersionRelations(database);
       validateProjectMaterialTableProvenance(database);
-      const files = readUploadManifest(database);
+      const referenced = listReferencedUploadFilenames(database);
+      // 清单阶段也检查旧版本留下的无标志日志，此后逐文件只需检查固定路径。
+      const files = referenced.size ? readUploads(() => readUploadManifest(referenced), recoverRestoreFiles) : [];
       const fileNames = new Set(files.map((file) => file.name));
 
       const createdAt = now.toISOString();
@@ -323,7 +347,7 @@ export function createBackupRecordStream(
       // 放在这里保证「数据行先落地、文件随后补齐」，中途失败时不会留下指向空文件的行。
       let writtenFiles = 0;
       for (const entry of files) {
-        const bytes = readUploadBytes(entry.name);
+        const bytes = readUploads(() => readUploadBytes(entry.name));
         // 清单是按目录扫描得出的，与随后逐个读盘之间隔着若干次 yield；
         // 文件在这期间被换掉（换头像 = 写新删旧）就会读出与清单不符的长度，
         // 而 end.files 只校验个数，长度不符会一路走到恢复端才暴露。
@@ -363,8 +387,9 @@ export function createBackupRecordStream(
 
 export function createOwnedBackupRecordStream(
   database: DatabaseSync,
-  now = new Date(),
-  options: BackupRecordOptions = {},
+  now: Date,
+  options: BackupRecordOptions,
+  expectedBinding: string,
 ): AsyncIterable<Buffer> {
   let closed = false;
   const close = (primaryError?: unknown): void => {
@@ -380,7 +405,10 @@ export function createOwnedBackupRecordStream(
 
   let iterator: AsyncIterator<Buffer>;
   try {
-    iterator = createBackupRecordStream(database, now, options)[Symbol.asyncIterator]();
+    // 在等待加密和发送响应头前固定 WAL 快照；关闭专用连接也会结束未消费的事务。
+    database.exec("BEGIN");
+    if (mcpWorkspaceBinding(database) !== expectedBinding) throw new DataGenerationConflictError();
+    iterator = recordStream(database, now, options, expectedBinding)[Symbol.asyncIterator]();
   } catch (error) {
     close(error);
     throw error;

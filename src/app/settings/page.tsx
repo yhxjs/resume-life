@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Loading, LoadError } from "@/components/common/ui-bits";
-import { jsonFetch } from "@/lib/fetcher";
+import { HttpError, jsonFetch } from "@/lib/fetcher";
+import { UNREADABLE_CREDENTIAL_CODE, type CredentialField } from "@/lib/settings-constants";
 import { btnGhost, btnPrimary } from "@/lib/ui";
 import { resolveUsageRange } from "@/lib/llm-usage-range";
 import { BackupManager, type BackupManagerHandle } from "@/components/settings/backup-manager";
 import { LocalDataCleanup } from "@/components/settings/local-data-cleanup";
 import { McpConnectionPanel } from "@/components/settings/mcp-connection-panel";
+import { McpJobManager } from "@/components/settings/mcp-job-manager";
 import { errorMessage } from "@/lib/error-message";
 import { ModelSettingsSection, OcrSettingsSection } from "@/components/settings/model-settings-section";
 import { ProxySettingsSection } from "@/components/settings/proxy-settings-section";
@@ -30,7 +33,10 @@ const EMPTY: Settings = {
   proxy_password: "",
 };
 
+type SettingsFormData = Settings & { unreadableFields?: CredentialField[] };
+
 export default function SettingsPage() {
+  const showJobs = useSearchParams()?.get("view") === "mcp-jobs";
   const [settings, setSettings] = useState<Settings>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -47,6 +53,7 @@ export default function SettingsPage() {
   const backupRef = useRef<BackupManagerHandle>(null);
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [unreadableFields, setUnreadableFields] = useState<CredentialField[]>([]);
 
   useEffect(() => () => {
     const pending = connectionTestRef.current;
@@ -56,10 +63,15 @@ export default function SettingsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    jsonFetch<Settings>("/api/settings")
-      .then((data) => {
+    jsonFetch<SettingsFormData>("/api/settings")
+      .catch((err: unknown) => {
+        if (cancelled || !(err instanceof HttpError) || err.code !== UNREADABLE_CREDENTIAL_CODE) throw err;
+        return jsonFetch<SettingsFormData>("/api/settings?recover=1");
+      })
+      .then(({ unreadableFields = [], ...data }) => {
         if (cancelled) return;
         setSettings({ ...EMPTY, ...data });
+        setUnreadableFields(unreadableFields);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -105,6 +117,7 @@ export default function SettingsPage() {
         }
       );
       setSettings({ ...EMPTY, ...saved });
+      setUnreadableFields([]);
       setMessage(baseUrlWarning ? { kind: "info", text: `已保存。${baseUrlWarning}` } : { kind: "ok", text: "已保存" });
       backupRef.current?.refreshStats();
     } catch (err) {
@@ -242,11 +255,7 @@ export default function SettingsPage() {
     }
   }
 
-  if (loading) return <Loading />;
-  if (loadError) return <LoadError message={loadError} onRetry={() => {
-    setLoadError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1);
-  }} />;
-
+  const jobManager = <McpJobManager initiallyOpen={showJobs} />;
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       {/* 顶部标题栏 */}
@@ -261,6 +270,10 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      {showJobs && jobManager}
+      {loading ? <Loading /> : loadError ? <LoadError message={loadError} onRetry={() => {
+        setLoadError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1);
+      }} /> : <>
       {/* 用量统计入口 */}
       <Link
         href="/settings/usage"
@@ -279,6 +292,11 @@ export default function SettingsPage() {
 
       {/* AI 模型与服务设置 */}
       <div className="space-y-6">
+        {unreadableFields.length > 0 && (
+          <p role="alert" className="rounded-lg border border-danger/20 bg-danger-wash p-3 text-sm text-danger">
+            无法解密已保存的{unreadableFields.map((field) => field === "api_key" ? " API Key" : "代理密码").join("和")}。请恢复原加密密钥并刷新页面，或重新填写、清空对应输入框后保存配置。
+          </p>
+        )}
         <ModelSettingsSection
           settings={settings}
           models={models}
@@ -327,7 +345,9 @@ export default function SettingsPage() {
 
       {/* 数据管理与灾备恢复组件 */}
       <McpConnectionPanel />
-      <BackupManager ref={backupRef} />
+      </>}
+      {!showJobs && jobManager}
+      {!loading && !loadError && <BackupManager ref={backupRef} />}
       <LocalDataCleanup />
     </div>
   );

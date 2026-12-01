@@ -1,10 +1,11 @@
-import { RESUME_IMPORT_SESSION_KEY } from "./browser-draft-keys";
+import { resumeImportSessionKey } from "./browser-draft-keys";
 import { documentDataGeneration } from "./api-fetch";
+import { isResumeCreationRequestId } from "./resume-creation-contract";
 import { INITIAL_DATA_GENERATION } from "./data-generation-contract";
 import { readImportedResumeDraft, readImportedResumeOcr, type ImportedResumeDraft, type ImportedResumeOcr } from "./resume-import-response";
 import { readResumeImportSourceReceipt, type ResumeImportSourceReceipt } from "./resume-import-source-contract";
 
-export { RESUME_IMPORT_SESSION_KEY };
+export { resumeImportSessionKey };
 export type ResumeImportEditorState = {
   source: "paste" | "file";
   text: string;
@@ -50,20 +51,18 @@ export function redactResumeImportRecovery(raw: string): string {
 }
 
 /** 仅当前标签页暂存；恢复世代变化后不把旧原稿/在途创建带入新数据库。坏数据保留供复制核对。 */
-function parseResumeImportSession(raw: string | null, discardStale: boolean): ResumeImportSession | null {
-  if (raw === null) return null;
+function readSessionEnvelope(raw: string) {
   let value: unknown;
   try { value = JSON.parse(raw); }
   catch { throw new Error("导入恢复信息损坏"); }
   if (!record(value) || value.version !== 1 || typeof value.generation !== "string") throw new Error("导入恢复信息损坏");
-  if (value.generation !== generation()) {
-    if (!discardStale) throw new Error("导入恢复记录已改变，请刷新页面重新核对");
-    sessionStorage.removeItem(RESUME_IMPORT_SESSION_KEY); return null;
-  }
+  return value;
+}
+
+function readSessionContents(value: Record<string, unknown>): ResumeImportSession {
   if (!validEditor(value.editor)) throw new Error("导入原文或编辑稿恢复信息不完整");
   const pending = value.pending;
-  if (pending !== null && (!record(pending) || typeof pending.token !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pending.token) ||
+  if (pending !== null && (!record(pending) || !isResumeCreationRequestId(pending.token) ||
     !validDraft(pending.snapshot) || !pending.snapshot.title.trim() ||
     (pending.receipt !== undefined && pending.receipt !== true) ||
     (pending.id !== undefined && !positiveId(pending.id)) || value.editor.draft === null ||
@@ -71,25 +70,40 @@ function parseResumeImportSession(raw: string | null, discardStale: boolean): Re
     JSON.stringify(pending.snapshot.modules) !== JSON.stringify(value.editor.draft.modules))) throw new Error("导入创建恢复信息不完整");
   return { editor: value.editor, pending: pending as PendingResumeImport | null };
 }
-export function readResumeImportSession(raw: string | null = sessionStorage.getItem(RESUME_IMPORT_SESSION_KEY)): ResumeImportSession | null {
-  return parseResumeImportSession(raw, true);
+
+export function inspectLegacyResumeImport(raw: string) {
+  const value = readSessionEnvelope(raw);
+  return { ...readSessionContents(value), sameGeneration: value.generation === generation() };
 }
-export function saveResumeImportSession(value: ResumeImportSession): string {
+
+function parseResumeImportSession(binding: string, raw: string | null, discardStale: boolean): ResumeImportSession | null {
+  if (raw === null) return null;
+  const value = readSessionEnvelope(raw);
+  if (value.generation !== generation()) {
+    if (!discardStale) throw new Error("导入恢复记录已改变，请刷新页面重新核对");
+    sessionStorage.removeItem(resumeImportSessionKey(binding)); return null;
+  }
+  return readSessionContents(value);
+}
+export function readResumeImportSession(binding: string, raw: string | null = sessionStorage.getItem(resumeImportSessionKey(binding))): ResumeImportSession | null {
+  return parseResumeImportSession(binding, raw, true);
+}
+export function saveResumeImportSession(binding: string, value: ResumeImportSession): string {
   const raw = JSON.stringify({ version: 1, generation: generation(), ...value });
-  sessionStorage.setItem(RESUME_IMPORT_SESSION_KEY, raw);
+  sessionStorage.setItem(resumeImportSessionKey(binding), raw);
   return raw;
 }
-export function assertResumeImportSessionUnchanged(expectedRaw: string | null): void {
-  if (sessionStorage.getItem(RESUME_IMPORT_SESSION_KEY) !== expectedRaw) throw new Error("导入恢复记录已改变，请刷新页面重新核对");
+export function assertResumeImportSessionUnchanged(binding: string, expectedRaw: string | null): void {
+  if (sessionStorage.getItem(resumeImportSessionKey(binding)) !== expectedRaw) throw new Error("导入恢复记录已改变，请刷新页面重新核对");
 }
 /** 创建命令只更新或清除自己最后一次成功写入/恢复的完整原始记录。 */
-export function replaceResumeImportSession(expectedRaw: string | null, value: ResumeImportSession | null): string | null {
-  assertResumeImportSessionUnchanged(expectedRaw);
-  if (value === null) { sessionStorage.removeItem(RESUME_IMPORT_SESSION_KEY); return null; }
-  return saveResumeImportSession(value);
+export function replaceResumeImportSession(binding: string, expectedRaw: string | null, value: ResumeImportSession | null): string | null {
+  assertResumeImportSessionUnchanged(binding, expectedRaw);
+  if (value === null) { sessionStorage.removeItem(resumeImportSessionKey(binding)); return null; }
+  return saveResumeImportSession(binding, value);
 }
-export function discardResumeImportDraft(expectedRaw: string | null): void {
-  assertResumeImportSessionUnchanged(expectedRaw);
-  if (parseResumeImportSession(expectedRaw, false)?.pending) throw new Error("仍有待核对的导入创建，不能直接清除");
-  replaceResumeImportSession(expectedRaw, null);
+export function discardResumeImportDraft(binding: string, expectedRaw: string | null): void {
+  assertResumeImportSessionUnchanged(binding, expectedRaw);
+  if (parseResumeImportSession(binding, expectedRaw, false)?.pending) throw new Error("仍有待核对的导入创建，不能直接清除");
+  replaceResumeImportSession(binding, expectedRaw, null);
 }

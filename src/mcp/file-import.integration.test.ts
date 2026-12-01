@@ -70,6 +70,20 @@ async function tableDocx() {
   return zip.generateAsync({ type: "nodebuffer" });
 }
 
+it("reads a completed file extraction while a separate connection holds the WAL write lock", async () => {
+  const text = "已提交的提取正文";
+  const idempotencyKey = await extract(Buffer.from(text), "sample.txt", "resume");
+  const { DatabaseSync } = await import("node:sqlite");
+  const writer = new DatabaseSync(path.join(directory, "resume-life.db"));
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    const result = await readContext(call, "get_file_extraction", { idempotencyKey });
+    expect(result.value.text).toBe(text);
+  } finally {
+    writer.close();
+  }
+});
+
 it("uploads across reconnect, extracts in a persisted job and previews a normalized editable resume", async () => {
   const text = "姓名：示例人物\n参与 SQLite 开发，使用 Array<T> 和 &amp;。\n";
   const extractionKey = await extract(Buffer.from(text), "resume.txt", "resume");
@@ -77,6 +91,8 @@ it("uploads across reconnect, extracts in a persisted job and previews a normali
   const { input, preview } = await proposal({ extractionKey, target: { kind: "resume" } }, { title: "文件导入", basic: { name: "示例人物" }, summary: { text: "参与 SQLite 开发，使用 Array<T> 和 &amp;。" } });
   expect(JSON.stringify(preview.value)).toContain("示例人物");
   const saved = await call("save_file_import", input); await connect(); expect(await call("save_file_import", input)).toEqual(saved);
+  const { mcpJobId, jobRecordLinks } = await import("@/lib/mcp-job-record-links");
+  expect(jobRecordLinks(mcpJobId("extract_uploaded_file", extractionKey))).toEqual([{ key: `resume:${saved.id}`, href: `/resumes/${saved.id}`, label: `查看简历 #${saved.id}` }]);
   expect(db.prepare("SELECT COUNT(*) n FROM resumes").get()).toEqual({ n: 1 });
   const web = await import("@/app/api/resumes/[id]/route");
   const response = await web.GET(new Request("http://localhost/api/resumes/" + saved.id), { params: Promise.resolve({ id: String(saved.id) }) });
@@ -99,6 +115,105 @@ it("preserves native Word table provenance in project materials and Web reads", 
   expect(db.prepare("SELECT 1 FROM project_material_table_provenance WHERE material_id=?").get(Number(second.id))).toBeUndefined();
   const basis = await readContext(call, "get_file_import_context", { source });
   await fails("submit_file_import", { source, expectedRevision: basis.revision, result: { title: "伪造来源", tableProvenance: extracted.value.tableProvenance }, idempotencyKey: "forged-table-source" }, "INVALID_ARGUMENT");
+
+  const { mcpJobId } = await import("@/lib/mcp-job-record-links");
+  const { managementJobDetail } = await import("@/lib/mcp-management");
+  const { GET: navigate } = await import("@/app/api/settings/mcp/manage/route");
+  const detail = managementJobDetail(mcpJobId("extract_uploaded_file", extractionKey));
+  expect(detail.records.map(record => record.label)).toEqual([`查看材料 #${saved.id} 所在项目`, `查看材料 #${second.id} 所在项目`]);
+  const [firstLink, secondLink] = detail.records.map(record => new URL(record.href, "http://localhost"));
+  expect.assert(firstLink && secondLink, "both imported materials must have a link");
+  expect(firstLink.href).not.toBe(secondLink.href);
+  const legacy = new URL(firstLink);
+  legacy.searchParams.delete("record");
+  const open = (link: URL) => navigate(new Request(link));
+  expect((await open(legacy)).status).toBe(409);
+  expect((await open(firstLink)).status).toBe(303);
+  const remove = await web.DELETE(new Request("http://localhost/api/projects/1/materials/" + saved.id, { method: "DELETE" }),
+    { params: Promise.resolve({ id: "1", mid: String(saved.id) }) });
+  expect(remove.status).toBe(200);
+  expect((await open(firstLink)).status).toBe(404);
+  expect((await open(legacy)).status).toBe(409);
+  const remaining = await open(secondLink);
+  expect(remaining.status).toBe(303);
+  expect(remaining.headers.get("location")).toBe(`/knowledge/1?mcpWorkspaceBinding=${detail.binding}`);
+});
+
+it.each([
+  { kind: "resume", matching: false, status: "failed" }, { kind: "project", matching: false, status: "failed" },
+  { kind: "resume", matching: false, status: "succeeded" }, { kind: "project", matching: false, status: "succeeded" },
+  { kind: "resume", matching: true, status: "succeeded" }, { kind: "project", matching: true, status: "succeeded" },
+  { kind: "resume", matching: true, status: "interrupted" }, { kind: "project", matching: true, status: "interrupted" },
+])("links an imported $kind only to its matching legacy extraction job ($matching, $status)", async ({ kind, matching, status }) => {
+  const extractionKey = "legacy-import-extraction";
+  const uploadId = await upload(Buffer.from("姓名：示例人物\n参与本地项目。"), "legacy.txt", kind);
+  const args = { uploadId, ocrMode: "off", pdfMode: "auto", idempotencyKey: extractionKey };
+  const extractionResult = await call("extract_uploaded_file", args);
+  const { mcpJobId, jobRecordLinks } = await import("@/lib/mcp-job-record-links");
+  const jobId = mcpJobId("extract_uploaded_file", extractionKey);
+  const oldArgs = { ...args, uploadId: matching ? uploadId : "a".repeat(64) };
+  const at = new Date(Date.now() - 60_000).toISOString();
+  // v14 could commit a different extraction and even recover its descriptor into the old job.
+  db.prepare(`INSERT INTO mcp_jobs(job_id,operation,request_key,input_hash,generation,payload_json,result_json,required_tools,
+    status,error_code,owner_token,owner_pid,lease_expires_at,deadline_at,created_at,updated_at)
+    VALUES(?,'extract_uploaded_file',?,?,'initial',?,?,'[]',?,?,'legacy-owner',-1,?,?,?,?)`)
+    .run(jobId, extractionKey, sha(JSON.stringify(oldArgs)), status === "interrupted" ? JSON.stringify(oldArgs) : null,
+      status === "succeeded" ? JSON.stringify(extractionResult) : null, status, status === "failed" ? "NOT_FOUND" : null, at, at, at, at);
+  (await import("@/lib/__tests__/mcp-runtime-fixture")).dropMcpRuntimeV17(db);
+  db.exec("DROP TABLE mcp_job_record_links; DROP TABLE mcp_cache_retention; PRAGMA user_version=14");
+  (await import("@/lib/db-schema")).initializeDatabase(db);
+
+  const target = kind === "resume" ? { kind } : { kind, projectId: 1 };
+  const result = kind === "resume" ? { title: "旧回执导入", basic: { name: "示例人物" } } : { title: "旧回执材料" };
+  const { input } = await proposal({ extractionKey, target }, result);
+  const saved = await call("save_file_import", input);
+  expect(await call("save_file_import", input)).toEqual(saved);
+  const href = kind === "resume" ? `/resumes/${saved.id}` : "/knowledge/1";
+  expect(jobRecordLinks(jobId).map(link => link.href)).toEqual(matching ? [href] : []);
+  const { managementJobDetail, managementJobRecord } = await import("@/lib/mcp-management");
+  if (!matching) {
+    expect(db.prepare("SELECT 1 FROM mcp_job_record_links WHERE job_id=?").get(jobId)).toBeUndefined();
+    // Hide incorrect links written by the previous implementation as well.
+    db.prepare("INSERT INTO mcp_job_record_links(job_id,kind,record_id) VALUES(?,?,?)")
+      .run(jobId, kind === "resume" ? "resume" : "material", Number(saved.id));
+  }
+  const detail = managementJobDetail(jobId);
+  expect(detail.job.status).toBe(matching ? "succeeded" : status);
+  expect(detail.job.resultState).toBe(matching ? "available" : status === "succeeded" ? "unavailable" : "not_completed");
+  expect(detail.result).toEqual(matching ? extractionResult : null);
+  expect(detail.records).toHaveLength(matching ? 1 : 0);
+  expect(await call("get_mcp_job", { jobId })).toMatchObject({ resultAvailable: matching });
+  if (matching) expect((await readContext(call, "get_mcp_job_result", { jobId })).value).toEqual(extractionResult);
+  else await fails("get_mcp_job_result", { jobId }, "NOT_FOUND");
+  if (matching) {
+    expect(managementJobRecord(jobId, detail.binding, href)).toBe(`${href}?mcpWorkspaceBinding=${detail.binding}`);
+    expect(db.prepare("SELECT input_hash,payload_json FROM mcp_jobs WHERE job_id=?").get(jobId))
+      .toEqual({ input_hash: (await import("@/lib/mcp-job-input")).jobInputFingerprint(args), payload_json: null });
+    db.exec("DELETE FROM mcp_operation_results; UPDATE mcp_jobs SET result_json=NULL");
+    expect(managementJobDetail(jobId).records).toHaveLength(1);
+    expect(managementJobRecord(jobId, detail.binding, href)).toBe(`${href}?mcpWorkspaceBinding=${detail.binding}`);
+  }
+  else expect(() => managementJobRecord(jobId, detail.binding, href)).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+});
+
+it("retains the verified fingerprint when recovering a legacy extraction without its job payload", async () => {
+  const extractionKey = await extract(Buffer.from("姓名：示例人物"), "legacy-cleaned.txt", "resume");
+  const document = await readContext(call, "get_file_extraction", { idempotencyKey: extractionKey });
+  const { input } = await proposal({ extractionKey, target: { kind: "resume" } }, { basic: { name: "示例人物" } });
+  const saved = await call("save_file_import", input);
+  const { mcpJobId } = await import("@/lib/mcp-job-record-links");
+  const jobId = mcpJobId("extract_uploaded_file", extractionKey);
+  const args = { uploadId: document.value.uploadId, ocrMode: "off", pdfMode: "auto", idempotencyKey: extractionKey };
+  db.prepare("UPDATE mcp_jobs SET status='interrupted',input_hash=?,payload_json=NULL,result_json=NULL WHERE job_id=?")
+    .run(sha(JSON.stringify(args)), jobId);
+  expect(await call("get_mcp_job", { jobId })).toMatchObject({ status: "succeeded", resultAvailable: false });
+  expect(db.prepare("SELECT input_hash FROM mcp_jobs WHERE job_id=?").get(jobId))
+    .toEqual({ input_hash: (await import("@/lib/mcp-job-input")).jobInputFingerprint(args) });
+  db.exec("DELETE FROM mcp_operation_results");
+  const { managementJobDetail, managementJobRecord } = await import("@/lib/mcp-management");
+  const detail = managementJobDetail(jobId);
+  expect(detail.records).toHaveLength(1);
+  expect(managementJobRecord(jobId, detail.binding, `/resumes/${saved.id}`)).toBe(`/resumes/${saved.id}?mcpWorkspaceBinding=${detail.binding}`);
 });
 
 it("rejects out-of-order, mutated and oversized chunks, and mismatched final digests", async () => {
@@ -137,6 +252,58 @@ async function visionFixture() {
   await connect(null, true);
   return { uploadId, ocrMode: "vision" as const, pdfMode: "auto" as const, idempotencyKey: "shared-vision-extraction" };
 }
+
+it("rejects terminal extraction job keys before acquiring an OCR attempt", async () => {
+  const input = await visionFixture();
+  const { startMcpJob, cancelMcpJob } = await import("@/lib/mcp-jobs");
+  const vision = vi.spyOn(await import("@/lib/ocr-vision"), "ocrPdfPagesWithVision").mockResolvedValue("不应开始的 OCR");
+  const run = vi.fn(async () => ({ id: 1 }));
+  for (const status of ["cancelled", "failed", "interrupted", "succeeded"]) {
+    const args = { ...input, idempotencyKey: `terminal-extraction-${status}` };
+    const job = startMcpJob({ operation: "extract_uploaded_file", payload: args, requiredTools: [], timeoutMs: 30_000 }, run);
+    cancelMcpJob(job.jobId, () => true);
+    db.prepare("UPDATE mcp_jobs SET status=? WHERE job_id=?").run(status, job.jobId);
+    expect((await client.callTool({ name: "extract_uploaded_file", arguments: args })).structuredContent)
+      .toMatchObject({ ok: false, error: { code: "CONFLICT", retryable: false } });
+    expect(await call("start_mcp_job", { operation: "extract_uploaded_file", arguments: args })).toMatchObject({ jobId: job.jobId, status });
+    if (status === "cancelled") {
+      const code = `const {extractUploadedFile}=require('./src/lib/mcp-file-import.ts'); extractUploadedFile(${JSON.stringify(args)},new AbortController().signal).then(()=>console.log('unexpected'),e=>console.log(e.code));`;
+      const child = await promisify(execFile)(process.execPath, ["--import", "tsx", "--eval", code], { cwd: process.cwd(), env: { ...process.env, RESUME_LIFE_DATA_DIR: directory }, windowsHide: true, timeout: 15_000 });
+      expect(child.stdout.trim().split(/\r?\n/).at(-1)).toBe("CONFLICT");
+    }
+  }
+  expect(run).not.toHaveBeenCalled();
+  expect(vision).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_creation_receipts WHERE tool LIKE 'extract_uploaded_file%'").get()).toEqual({ n: 0 });
+});
+
+it("keeps a committed extraction replayable across terminal job states", async () => {
+  const args = await visionFixture();
+  const vision = vi.spyOn(await import("@/lib/ocr-vision"), "ocrPdfPagesWithVision").mockResolvedValue("已提交的 OCR 正文");
+  const job = await call("start_mcp_job", { operation: "extract_uploaded_file", arguments: args });
+  const done = await waitForJob(call, job.jobId as string, { timeoutMs: 10000, intervalMs: 10 });
+  expect(done.job.status).toBe("succeeded");
+  for (const status of ["cancelled", "failed", "interrupted", "succeeded"]) {
+    db.prepare("UPDATE mcp_jobs SET status=?,payload_json=NULL,result_json=NULL WHERE job_id=?").run(status, job.jobId as string);
+    expect(await call("extract_uploaded_file", args)).toEqual(done.result);
+  }
+  expect(vision).toHaveBeenCalledTimes(1);
+});
+
+it("prevents a cancelled OCR worker from committing or calling the model again", async () => {
+  const args = await visionFixture(), started = Promise.withResolvers<void>(), finish = Promise.withResolvers<string>();
+  const vision = vi.spyOn(await import("@/lib/ocr-vision"), "ocrPdfPagesWithVision").mockImplementation(async () => { started.resolve(); return finish.promise; });
+  const job = await call("start_mcp_job", { operation: "extract_uploaded_file", arguments: args });
+  try {
+    await started.promise;
+    expect(await call("cancel_mcp_job", { jobId: job.jobId })).toMatchObject({ status: "cancelled" });
+  } finally { finish.resolve("取消后返回的 OCR"); }
+  await vi.waitFor(() => expect(db.prepare("SELECT json_extract(result_json,'$.status') status FROM mcp_operation_results WHERE tool='extract_uploaded_file:attempt' AND request_key=?")
+    .get(args.idempotencyKey)).toEqual({ status: "failed" }));
+  await fails("extract_uploaded_file", args, "CANCELLED");
+  expect(vision).toHaveBeenCalledTimes(1);
+  expect(db.prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool='extract_uploaded_file'").get()).toBeUndefined();
+});
 
 it("claims vision extraction before a job, synchronous retry and another process can duplicate the model call", async () => {
   const args = await visionFixture(), started = Promise.withResolvers<void>(), finish = Promise.withResolvers<string>();
@@ -210,17 +377,35 @@ it("keeps the extraction key terminal after a request deadline", async () => {
   expect(db.prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool='extract_uploaded_file'").get()).toBeUndefined();
 });
 
-it("lets a background job recover an extraction already running synchronously", async () => {
+it("rejects a conflicting job while a synchronous extraction is running and lets the matching job reuse it", async () => {
   const args = await visionFixture(), started = Promise.withResolvers<void>(), finish = Promise.withResolvers<string>();
   const vision = vi.spyOn(await import("@/lib/ocr-vision"), "ocrPdfPagesWithVision").mockImplementation(async () => { started.resolve(); return finish.promise; });
-  const synchronous = call("extract_uploaded_file", args);
-  await started.promise;
-  const job = await call("start_mcp_job", { operation: "extract_uploaded_file", arguments: args });
-  await new Promise(resolve => setTimeout(resolve, 30));
-  finish.resolve("同步请求的唯一结果");
-  const result = await synchronous;
+  const synchronous = client.callTool({ name: "extract_uploaded_file", arguments: args });
+  let job: Bag;
+  try {
+    await started.promise;
+    await fails("start_mcp_job", { operation: "extract_uploaded_file", arguments: { ...args, ocrMode: "off" } }, "CONFLICT");
+    expect(db.prepare("SELECT 1 FROM mcp_jobs WHERE request_key=?").get(args.idempotencyKey)).toBeUndefined();
+    job = await call("start_mcp_job", { operation: "extract_uploaded_file", arguments: args });
+  } finally {
+    finish.resolve("同步请求的唯一结果");
+    await synchronous;
+  }
   const done = await waitForJob(call, job.jobId as string, { timeoutMs: 10000, intervalMs: 10 });
-  expect(done.job.status).toBe("succeeded"); expect(done.result).toEqual(result);
+  expect(done.job.status).toBe("succeeded");
+  expect((await synchronous).structuredContent).toMatchObject({ ok: true, data: done.result });
+  expect(vision).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a job whose synchronous extraction attempt belongs to an earlier generation", async () => {
+  const args = await visionFixture();
+  const { FileFormatError } = await import("@/lib/parse-sandbox");
+  const vision = vi.spyOn(await import("@/lib/ocr-vision"), "ocrPdfPagesWithVision").mockRejectedValue(new FileFormatError("文件损坏"));
+  await fails("extract_uploaded_file", args, "INVALID_ARGUMENT");
+  const changed = db.prepare("UPDATE mcp_creation_receipts SET generation='old' WHERE tool='extract_uploaded_file:attempt' AND request_key=?").run(args.idempotencyKey);
+  expect(changed.changes).toBe(1);
+  await fails("start_mcp_job", { operation: "extract_uploaded_file", arguments: args }, "CONFLICT");
+  expect(db.prepare("SELECT 1 FROM mcp_jobs WHERE request_key=?").get(args.idempotencyKey)).toBeUndefined();
   expect(vision).toHaveBeenCalledTimes(1);
 });
 
@@ -235,6 +420,7 @@ it.each(["timeout", "cancel"])("can %s a job waiting on a synchronous owner with
     const done = await waitForJob(call, job.jobId as string, { timeoutMs: 2000, intervalMs: 10 });
     expect(done.job).toMatchObject({ status: mode === "timeout" ? "failed" : "cancelled", errorCode: mode === "timeout" ? "TIMEOUT" : "CANCELLED" });
   } finally { finish.resolve("原始同步提取继续成功"); await synchronous; }
+  expect(await call("extract_uploaded_file", args)).toEqual(await synchronous);
   expect(vision).toHaveBeenCalledTimes(1);
   expect((await readContext(call, "get_file_extraction", { idempotencyKey: args.idempotencyKey })).value.text).toBe("原始同步提取继续成功");
 });

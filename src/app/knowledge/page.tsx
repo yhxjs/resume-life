@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import { alertDialog } from "@/components/common/confirm-dialog";
 import { ToolHistoryDeletionFeedback } from "@/components/common/tool-history-deletion-feedback";
 import { Empty, Loading, LoadError } from "@/components/common/ui-bits";
@@ -68,7 +69,7 @@ export default function KnowledgePage() {
       });
       if (!isCurrent(session)) return;
       if (!data || !Number.isSafeInteger(data.id) || data.id <= 0) throw new Error("创建项目响应不完整，请先核对项目目录再决定是否重新创建");
-      router.push(`/knowledge/${data.id}`);
+      router.push(workspaceHref(`/knowledge/${data.id}`));
     } catch (err) {
       if (!isCurrent(session)) return;
       await alertDialog({ title: "创建失败", message: errorMessage(err), signal: session.signal });
@@ -151,7 +152,7 @@ export default function KnowledgePage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <Link
-                        href={`/knowledge/${item.id}`}
+                        href={workspaceHref(`/knowledge/${item.id}`)}
                         className="font-serif text-base sm:text-lg font-bold text-ink hover:text-primary transition-colors line-clamp-1"
                       >
                         {item.name}
@@ -193,7 +194,7 @@ export default function KnowledgePage() {
                   </button>
 
                   <Link
-                    href={`/knowledge/${item.id}`}
+                    href={workspaceHref(`/knowledge/${item.id}`)}
                     className="inline-flex items-center gap-1 font-serif font-bold text-primary hover:underline"
                   >
                     <span>进入项目档案库</span>

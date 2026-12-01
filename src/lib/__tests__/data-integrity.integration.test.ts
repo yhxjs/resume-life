@@ -1232,6 +1232,45 @@ describe("备份完整性与恢复安全", () => {
     expect(readSettings()).toMatchObject({ base_url: "https://old.example/v1", api_key: "sk-synthetic-new-key", proxy_password: "synthetic-new-password", model_parse: "old-model" });
   });
 
+  it.each([
+    ["api_key", true],
+    ["proxy_password", false],
+  ] as const)("更换加密密钥后，%s 仍允许从统计进入备份校验和覆盖恢复", async (field, hasAiConfig) => {
+    const { GET: getSettings } = await import("@/app/api/settings/route");
+    const { GET: getStats } = await import("@/app/api/backup/stats/route");
+    const { POST: validate } = await import("@/app/api/backup/validate/route");
+    const { POST: restore } = await import("@/app/api/backup/restore/route");
+    const { DATA_GENERATION_HEADER, WORKSPACE_BINDING_HEADER } = await import("@/lib/data-generation-contract");
+    const { writeSettings, readSettings } = await import("@/lib/settings");
+    seedInterview();
+    writeSettings({ base_url: "https://backup.invalid/v1" });
+    const encrypted = await exportBackupBytes();
+    vi.stubEnv("RESUME_LIFE_SETTINGS_KEY", "old-test-encryption-key");
+    writeSettings({ [field]: "local-test-credential" });
+    vi.stubEnv("RESUME_LIFE_SETTINGS_KEY", "new-test-encryption-key");
+
+    const settings = await getSettings(new Request("http://localhost/api/settings?recover=1"));
+    expect(await settings.json()).toMatchObject({ unreadableFields: [field] });
+    const stats = await getStats(new Request("http://localhost/api/backup/stats"));
+    expect(stats.status).toBe(200);
+    expect(await stats.json()).toMatchObject({ ok: true, stats: { resumes: 1, interviews: 1, hasAiConfig } });
+    const binding = stats.headers.get(WORKSPACE_BINDING_HEADER);
+    const generation = stats.headers.get(DATA_GENERATION_HEADER);
+    expect(binding).toMatch(/^[a-f0-9]{64}$/);
+    expect(generation).toBeTruthy();
+    const validateRequest = await encryptedRequest("validate", encrypted);
+    const restoreRequest = await encryptedRequest("restore", encrypted, { preserveAiConfig: "false" });
+    for (const request of [validateRequest, restoreRequest]) {
+      request.headers.set(WORKSPACE_BINDING_HEADER, binding!);
+      request.headers.set(DATA_GENERATION_HEADER, generation!);
+    }
+    const validated = await validate(validateRequest);
+    expect(validated.status).toBe(200);
+    expect(validated.headers.get(WORKSPACE_BINDING_HEADER)).toBe(binding);
+    expect((await restore(restoreRequest)).status).toBe(200);
+    expect(readSettings()).toMatchObject({ base_url: "https://backup.invalid/v1", api_key: "", proxy_password: "" });
+  });
+
   it("统计表缺失时返回 503 而不是把失败伪装为零", async () => {
     db.exec("DROP TABLE notebook_entries");
     const { GET } = await import("@/app/api/backup/stats/route");

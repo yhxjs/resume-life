@@ -12,7 +12,7 @@ for (const width of [390, 1280]) {
       const jd = "仅参与维护，未上线。API_" + "X".repeat(240) + " <T> &amp;";
       const result = {
         role: "Role_".repeat(6),
-        must_skills: [{ name: "LongSkill_".repeat(8), weight: 7, why: "只按 JD 准备，不能认定已掌握。" }],
+        must_skills: [{ name: "LongSkill_".repeat(8), weight: 7, why: "相关能力：只按 JD 准备，不能认定已掌握。" }],
         followups: [{ topic: "Topic_".repeat(6), questions: ["API_".repeat(26) + "如何验证？"] }],
         company_style: { style: "信息不足，尚需核实。", signals: [] },
       };

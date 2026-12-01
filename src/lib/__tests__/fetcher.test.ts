@@ -15,13 +15,13 @@ afterEach(() => vi.unstubAllGlobals());
 describe("jsonFetch", () => {
   it("422 响应抛出带状态码并保留合法服务端消息原文的 HttpError", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
-      Response.json({ error: "  请求参数无效  " }, { status: 422 }),
+      Response.json({ error: "  请求参数无效  ", code: "INVALID_ARGUMENT" }, { status: 422 }),
     ));
 
     const error = await rejectionOf(jsonFetch("/mock"));
 
     expect(error).toBeInstanceOf(HttpError);
-    expect(error).toMatchObject({ message: "  请求参数无效  ", status: 422 });
+    expect(error).toMatchObject({ message: "  请求参数无效  ", status: 422, code: "INVALID_ARGUMENT" });
   });
 
   it("503 响应没有可用 JSON error 时回退到 HTTP 状态消息", async () => {

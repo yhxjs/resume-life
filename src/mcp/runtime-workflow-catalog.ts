@@ -1,6 +1,23 @@
 import { step, type Workflow } from "./workflow-catalog-types";
+import { introPreviewDependencies } from "./workflow-permissions.mjs";
 
 export const MCP_RUNTIME_WORKFLOWS: Workflow[] = [
+  { id: "material-conflict-resolution", title: "三方合并项目材料", prerequisites: ["编辑前捕获指定材料；比较结果按 page 读全。来源异常时仅可确认保留当前元数据", "没有未解决冲突且 prepared 非空才正式预览；确认正文变化对表格来源的影响后保存"], dependencies: ["get_project", "list_project_materials"], steps: [
+    step("get_project_material_context", "读取材料修订", { projectId: "$projectId", materialId: "$materialId", revisionOnly: true }, "$basis.value.sourceRevision"),
+    step("preview_project_material_rebase", "捕获材料及来源", { mode: "capture", projectId: "$projectId", materialId: "$materialId", expectedRevision: "$basis.value.sourceRevision" }, "$base.baseToken"),
+    step("preview_project_material_rebase", "比较两方修改", { mode: "rebase", projectId: "$projectId", materialId: "$materialId", baseToken: "$base.baseToken", proposed: "$proposed" }, "$comparison"),
+    step("preview_project_material_rebase", "确认字段与来源冲突", { mode: "rebase", projectId: "$projectId", materialId: "$materialId", baseToken: "$base.baseToken", proposed: "$proposed", choices: "$choices", expectedRevision: "$comparison.currentRevision" }, "$resolved"),
+    step("preview_project_material_edit", "核对材料及正式总结影响", { projectId: "$projectId", materialId: "$materialId", expectedRevision: "$resolved.prepared.arguments.expectedRevision", title: "$resolved.prepared.arguments.title", content: "$resolved.prepared.arguments.content", filename: "$resolved.prepared.arguments.filename" }, "$preview.previewToken", ["title", "content", "filename"]),
+    step("save_project_material_edit", "保存同一份材料", { projectId: "$projectId", materialId: "$materialId", expectedRevision: "$resolved.prepared.arguments.expectedRevision", title: "$resolved.prepared.arguments.title", content: "$resolved.prepared.arguments.content", filename: "$resolved.prepared.arguments.filename", previewToken: "$preview.previewToken", idempotencyKey: "$persisted.saveKey" }, "$saved.id", ["title", "content", "filename"]),
+  ] },
+  { id: "intro-conflict-resolution", title: "三方合并自我介绍句子", prerequisites: ["从 get_intro.versions 中按 kind 选择 revision；仅编辑选定的 30s 或 2min 版本", "完整 proposed.sentences 沿用 capture 的 base ID，新增用唯一 new: ID。句子无法可靠对应时需选择整组。比较按 page 分页；正式编辑预览按 nextCursor 分页核对点评"], dependencies: [...introPreviewDependencies], steps: [
+    step("get_intro", "读取两版介绍与修订", { id: "$introId" }, "$intro"),
+    step("preview_intro_rebase", "捕获选定版本的原始句子", { mode: "capture", introId: "$introId", kind: "$kind", expectedRevision: "$selectedVersionRevision" }, "$base"),
+    step("preview_intro_rebase", "比较编辑和顺序", { mode: "rebase", introId: "$introId", kind: "$kind", baseToken: "$base.baseToken", proposed: "$proposed" }, "$comparison"),
+    step("preview_intro_rebase", "选择冲突句子", { mode: "rebase", introId: "$introId", kind: "$kind", baseToken: "$base.baseToken", proposed: "$proposed", choices: "$choices", expectedRevision: "$comparison.currentRevision" }, "$resolved"),
+    step("preview_intro_edit", "核对实际句子与点评", { introId: "$introId", kind: "$kind", expectedRevision: "$resolved.currentRevision", texts: "$resolved.prepared.arguments.texts", sourceIndexes: "$resolved.prepared.arguments.sourceIndexes" }, "$preview.previewToken"),
+    step("save_intro_edit", "只保存已核对版本", { introId: "$introId", kind: "$kind", expectedRevision: "$resolved.currentRevision", texts: "$resolved.prepared.arguments.texts", sourceIndexes: "$resolved.prepared.arguments.sourceIndexes", previewToken: "$preview.previewToken", idempotencyKey: "$persisted.saveKey" }, "$saved.id"),
+  ] },
   { id: "application-conflict-resolution", title: "三方合并投递字段", prerequisites: ["编辑前读取投递并 capture；冲突时不能用事后状态冒充原始 base", "比较结果按 JSON 分页读全；choices 逐项使用冲突 path，指定 base/proposed/current；无未解决冲突且 prepared 非空才继续", "保存使用 prepared.arguments 中的完整字段与最新 expectedRevision，重新核对预览"], dependencies: [], steps: [
     step("get_application", "读取原始投递 revision", { id: "$applicationId" }, "$basis.application.revision"),
     step("preview_application_rebase", "固定原始数据", { mode: "capture", applicationId: "$applicationId", expectedRevision: "$basis.application.revision" }, "$base.baseToken"),
@@ -9,13 +26,13 @@ export const MCP_RUNTIME_WORKFLOWS: Workflow[] = [
     step("preview_application_edit", "重新预览可保存提案", { applicationId: "$applicationId", fields: "$resolved.prepared.arguments.fields", expectedRevision: "$resolved.currentRevision" }, "$preview.previewToken"),
     step("save_application_edit", "原子保存已核对字段", { applicationId: "$applicationId", fields: "$resolved.prepared.arguments.fields", expectedRevision: "$resolved.currentRevision", previewToken: "$preview.previewToken", idempotencyKey: "$persisted.saveKey" }, "$application.id"),
   ] },
-  { id: "resume-conflict-resolution", title: "三方合并简历草稿", prerequisites: ["编辑前 capture 完整原始草稿；proposed.modules 使用稳定模块 key 和条目 ID", "比较和选择结果按 page 分页读全；没有未解决冲突、blockers 且 prepared 非空才继续", "metadata 变化需要明确保留 current；不支持保存的历史字段保持阻断"], dependencies: ["get_resume"], steps: [
-    step("get_resume_draft_context", "读取原始草稿 revision", { resumeId: "$resumeId" }, "$basis.revision"),
-    step("preview_resume_draft_rebase", "固定修改前草稿", { mode: "capture", resumeId: "$resumeId", expectedRevision: "$basis.revision" }, "$base.baseToken"),
+  { id: "resume-conflict-resolution", title: "三方合并简历草稿", prerequisites: ["编辑前 capture 完整原始草稿；proposed.modules 使用稳定模块 key 和条目 ID", "比较和选择结果按 page 读全；representation=references 时附加 detail 和 expectedRevision=currentRevision 分段读取详情，再选择冲突", "没有未解决冲突、blockers 且 prepared 非空才继续；metadata 变化需明确保留 current"], dependencies: ["get_resume"], steps: [
+    step("get_resume_draft_context", "读取原始草稿 revision", { resumeId: "$resumeId", revisionOnly: true }, "$basis.value.sourceRevision"),
+    step("preview_resume_draft_rebase", "固定修改前草稿", { mode: "capture", resumeId: "$resumeId", expectedRevision: "$basis.value.sourceRevision" }, "$base.baseToken"),
     step("preview_resume_draft_rebase", "比较双方修改", { mode: "rebase", resumeId: "$resumeId", baseToken: "$base.baseToken", proposed: "$proposed" }, "$comparison"),
     step("preview_resume_draft_rebase", "选择冲突并保留未冲突修改", { mode: "rebase", resumeId: "$resumeId", baseToken: "$base.baseToken", proposed: "$proposed", choices: "$choices", expectedRevision: "$comparison.currentRevision" }, "$resolved"),
-    step("preview_resume_draft_edit", "重新预览合并结果", { resumeId: "$resumeId", title: "$resolved.prepared.arguments.title", modules: "$resolved.prepared.arguments.modules", expectedRevision: "$resolved.currentRevision" }, "$preview.previewToken"),
-    step("save_resume_draft_edit", "保存已核对草稿", { resumeId: "$resumeId", title: "$resolved.prepared.arguments.title", modules: "$resolved.prepared.arguments.modules", expectedRevision: "$resolved.currentRevision", previewToken: "$preview.previewToken", idempotencyKey: "$persisted.saveKey" }, "$resume.id"),
+    step("preview_resume_draft_edit", "重新预览合并结果", { resumeId: "$resumeId", title: "$resolved.prepared.arguments.title", modules: "$resolved.prepared.arguments.modules", expectedRevision: "$resolved.currentRevision" }, "$preview.previewToken", ["title"]),
+    step("save_resume_draft_edit", "保存已核对草稿", { resumeId: "$resumeId", title: "$resolved.prepared.arguments.title", modules: "$resolved.prepared.arguments.modules", expectedRevision: "$resolved.currentRevision", previewToken: "$preview.previewToken", idempotencyKey: "$persisted.saveKey" }, "$resume.id", ["title"]),
   ] },
   { id: "file-upload", title: "分块上传与断线续传", prerequisites: ["先持久保存原文件与 uploadKey；计算 byteLength 与 SHA-256", "循环 append 步骤直到 receivedBytes=byteLength，每块独立 base64 编码，最多 49152 字节；可用 uploadBytes 辅助函数"], dependencies: [], steps: [
     step("begin_mcp_upload", "创建上传或找回同键回执", { filename: "$filename", purpose: "$purpose", byteLength: "$byteLength", sha256: "$sha256", idempotencyKey: "$persisted.uploadKey" }, "$upload.uploadId"),

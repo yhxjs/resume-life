@@ -31,11 +31,11 @@ export async function awaitFileExtraction<T>(run: () => Promise<T>, signal: Abor
   }
 }
 
-export function checkFileExtractionAttempt(key: string, input?: object): void {
-  if (!getDb().prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool=? AND request_key=?").get(TOOL, key)) return;
+export function checkFileExtractionAttempt(key: string, input?: object, db = getDb()): void {
+  if (!db.prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool=? AND request_key=?").get(TOOL, key)) return;
   if (input) mcpCreateOnce(TOOL, key, input, () => { throw new Error("Extraction attempt disappeared"); }, () => true);
   let attempt: ExtractionAttempt;
-  try { attempt = readMcpOperationResult(TOOL, key) as ExtractionAttempt; }
+  try { attempt = readMcpOperationResult(TOOL, key, db) as ExtractionAttempt; }
   catch (error) {
     if (!(error instanceof McpOperationError) || error.code !== "NOT_FOUND") throw error;
     throw new McpOperationError("CONFLICT", "提取请求状态已过期；同一键不会重新执行，请核对后使用新键");

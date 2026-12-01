@@ -6,10 +6,16 @@ import { apiFetch } from "@/lib/api-fetch";
 import { MODULE_KEYS, normalizeContent } from "@/lib/modules";
 import { normalizeImportedModule } from "@/lib/resume-import";
 import { escapePlainTextToRichHtml } from "@/lib/rich-text";
-import ImportPage from "../page";
+import ImportPage from "../import-editor";
+
+const fixtureBinding = "a".repeat(64);
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+  usePathname: () => window.location.pathname,
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
 vi.mock("@/lib/fetcher", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/fetcher")>(), jsonFetch: vi.fn() }));
 vi.mock("@/lib/api-fetch", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/api-fetch")>(), apiFetch: vi.fn() }));
 
@@ -23,6 +29,20 @@ function savedSubmittedDraft() {
 }
 
 describe("导入自定义内容的校对与确认", () => {
+  it("旧文档遇到新的服务端工作区时提供整页返回入口", async () => {
+    vi.mocked(jsonFetch).mockResolvedValue({ configured: true });
+    window.history.replaceState(null, "", `/resumes/import?mcpWorkspaceBinding=${"b".repeat(64)}`);
+    try {
+      render(<ImportPage binding={fixtureBinding} />);
+      const recovery = await screen.findByRole("link", { name: "返回任务列表" });
+      expect(recovery.getAttribute("href")).toBe("/settings?view=mcp-jobs");
+      expect(screen.queryByRole("button", { name: "重试本次导入" })).toBeNull();
+      expect(screen.queryByLabelText("简历原文", { exact: true })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("explicit PDF image mode reuses successful OCR text after a structure-generation failure",async()=>{
     let attempts=0;
     vi.mocked(jsonFetch).mockImplementation(async url=>{
@@ -32,7 +52,7 @@ describe("导入自定义内容的校对与确认", () => {
     });
     const pending=Promise.withResolvers<Response>();
     vi.mocked(apiFetch).mockReturnValueOnce(pending.promise);
-    const {container}=render(<ImportPage/>);
+    const {container}=render(<ImportPage binding={fixtureBinding}/>);
     fireEvent.click(screen.getByRole("tab",{name:/上传文件/}));
     fireEvent.change(container.querySelector('input[type="file"]')!,{target:{files:[new File(["pdf"],"source.pdf")]}});
     fireEvent.click(screen.getByRole("checkbox",{name:"按页面图片识别 PDF"}));
@@ -55,7 +75,7 @@ describe("导入自定义内容的校对与确认", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({extractedText:"ORIGINAL source"})))
       .mockResolvedValueOnce(new Response(JSON.stringify({error:"OCR is disabled"}),{status:400}))
       .mockResolvedValueOnce(new Response(JSON.stringify({extractedText:"NEW image source",ocr:{engine:"local",pageCount:1,sourceType:"pdf"}})));
-    const {container}=render(<ImportPage/>);
+    const {container}=render(<ImportPage binding={fixtureBinding}/>);
     fireEvent.click(screen.getByRole("tab",{name:/上传文件/}));
     fireEvent.change(container.querySelector('input[type="file"]')!,{target:{files:[new File(["pdf"],"source.pdf")]}});
     fireEvent.click(screen.getByRole("button",{name:"开始智能解析 →"}));
@@ -75,7 +95,7 @@ describe("导入自定义内容的校对与确认", () => {
   it("explicit PDF image mode resets when a different file is selected",async()=>{
     vi.mocked(jsonFetch).mockImplementation(async url=>url==="/api/settings/configured"?{configured:true}:validDraft());
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({extractedText:"TXT source"})));
-    const {container}=render(<ImportPage/>);
+    const {container}=render(<ImportPage binding={fixtureBinding}/>);
     fireEvent.click(screen.getByRole("tab",{name:/上传文件/}));
     const input=container.querySelector('input[type="file"]')!;
     fireEvent.change(input,{target:{files:[new File(["pdf"],"source.pdf")]}});
@@ -89,13 +109,13 @@ describe("导入自定义内容的校对与确认", () => {
 
   it("刷新式重新挂载恢复标题与完整原文，不自动重新解析", async () => {
     vi.mocked(jsonFetch).mockImplementation(async (url) => url === "/api/settings/configured" ? { configured: true } : validDraft());
-    const previous = render(<ImportPage />);
+    const previous = render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "完整原文 Array<T> &amp;，未上线。" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     const title = await screen.findByRole("textbox", { name: "简历标题" });
     fireEvent.change(title, { target: { value: "修改后的草稿标题" } });
     previous.unmount();
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     await screen.findByRole("textbox", { name: "简历标题" });
     expect((screen.getByRole("textbox", { name: "简历标题" }) as HTMLInputElement).value).toBe("修改后的草稿标题");
     expect(screen.getByLabelText("导入原文").textContent).toBe("完整原文 Array<T> &amp;，未上线。");
@@ -113,7 +133,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (url === "/api/import/parse") return validDraft();
       return pending.promise;
     });
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "原文" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     const confirm = await screen.findByRole("button", { name: "确认导入" });
@@ -127,18 +147,25 @@ describe("导入自定义内容的校对与确认", () => {
 
   it("创建完成坏 ID 不跳转，保留草稿并只读核对，不能直接再次创建", async () => {
     let creates = 0;
-    vi.mocked(jsonFetch).mockImplementation(async (url, init) => {
+    const binding = fixtureBinding;
+    vi.mocked(jsonFetch).mockImplementation(async (url, init, onHeaders) => {
       if (url === "/api/settings/configured") return { configured: true };
       if (url === "/api/import/parse") return validDraft();
       if (url === "/api/resumes" && init?.method === "POST") { creates++; return { id: "坏编号" }; }
-      if (url === "/api/resumes") return [];
+      if (url === "/api/resumes") {
+        onHeaders?.(new Headers({ "x-resume-life-workspace-binding": binding }));
+        return [{ id: 9, title: "同标题待核对", versions: [] }];
+      }
       throw new Error(`unexpected url: ${url}`);
     });
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "原文" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     fireEvent.click(await screen.findByRole("button", { name: "确认导入" }));
     await screen.findByRole("region", { name: "导入结果核对" });
+    const link = await screen.findByRole("link", { name: /同标题待核对/ });
+    expect(link.getAttribute("href")).toBe(`/resumes/9?mcpWorkspaceBinding=${binding}`);
+    expect(link.getAttribute("target")).toBe("_blank");
     expect(push).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
     expect(creates).toBe(1);
@@ -152,7 +179,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (url === "/api/import/parse") return validDraft();
       return pending.promise;
     });
-    const { unmount } = render(<ImportPage />);
+    const { unmount } = render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "原文" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     fireEvent.click(await screen.findByRole("button", { name: "确认导入" }));
@@ -167,7 +194,7 @@ describe("导入自定义内容的校对与确认", () => {
     let resolve!: (value: unknown) => void;
     const pending = new Promise((done) => { resolve = done; });
     vi.mocked(jsonFetch).mockImplementation(async (url) => url === "/api/settings/configured" ? { configured: true } : pending);
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "原文" } });
     const button = screen.getByRole("button", { name: "开始智能解析 →" });
     act(() => { fireEvent.click(button); fireEvent.click(button); });
@@ -184,7 +211,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (attempts++ === 0) throw new Error("合成解析失败");
       return validDraft();
     });
-    const { container } = render(<ImportPage />);
+    const { container } = render(<ImportPage binding={fixtureBinding} />);
     fireEvent.click(screen.getByRole("tab", { name: /上传文件/ }));
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(["文件"], "resume.txt")] } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
@@ -204,7 +231,7 @@ describe("导入自定义内容的校对与确认", () => {
     let resolve!: (value: Response) => void;
     vi.mocked(apiFetch).mockImplementation(() => new Promise((done) => { resolve = done; }));
     vi.mocked(jsonFetch).mockResolvedValue({ configured: true });
-    const { container, unmount } = render(<ImportPage />);
+    const { container, unmount } = render(<ImportPage binding={fixtureBinding} />);
     fireEvent.click(screen.getByRole("tab", { name: /上传文件/ }));
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(["文件"], "resume.txt")] } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
@@ -221,7 +248,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (url === "/api/settings/configured") return { configured: true };
       return attempts++ === 0 ? { title: "缺失模块的草稿", modules: {} } : validDraft();
     });
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "完整原文及末尾限定" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     await screen.findByRole("alert");
@@ -247,7 +274,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (attempts++ === 0) throw new Error("合成失败");
       return new Promise((done) => { resolve = done; });
     });
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "旧原文" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     fireEvent.change(await screen.findByRole("textbox", { name: "已保留的原文，可直接修改" }), { target: { value: "旧恢复稿" } });
@@ -282,7 +309,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (url === "/api/resumes/42") return savedSubmittedDraft();
       throw new Error(`unexpected url: ${url}`);
     });
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     await screen.findByDisplayValue("合成大学");
@@ -297,7 +324,7 @@ describe("导入自定义内容的校对与确认", () => {
     education.innerHTML = edited;
     fireEvent.input(education);
     fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/resumes/42"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/resumes/42?mcpWorkspaceBinding=${fixtureBinding}`));
     const request = vi.mocked(jsonFetch).mock.calls.find(([url]) => url === "/api/resumes")![1]!;
     const submitted = JSON.parse(request.body as string);
     expect(submitted.modules.education[0].description).toBe(edited);
@@ -318,7 +345,7 @@ describe("导入自定义内容的校对与确认", () => {
       if (url === "/api/resumes/42") return savedSubmittedDraft();
       throw new Error(`unexpected url: ${url}`);
     });
-    render(<ImportPage />);
+    render(<ImportPage binding={fixtureBinding} />);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "2025年6月 合成证书；合成团队奖项" } });
     fireEvent.click(screen.getByRole("button", { name: "开始智能解析 →" }));
     const title = await screen.findByDisplayValue("合成证书");
@@ -327,7 +354,7 @@ describe("导入自定义内容的校对与确认", () => {
     expect(screen.getByRole("status", { name: "原文定位状态" }).textContent).toContain("第 1 / 1 处");
     fireEvent.change(title, { target: { value: "已核对的合成证书" } });
     fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/resumes/42"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/resumes/42?mcpWorkspaceBinding=${fixtureBinding}`));
     const request = vi.mocked(jsonFetch).mock.calls.find(([url]) => url === "/api/resumes")![1]!;
     const submitted = JSON.parse(request.body as string);
     expect(submitted.modules.custom).toEqual([{ ...custom[0], title: "已核对的合成证书" }, custom[1]]);

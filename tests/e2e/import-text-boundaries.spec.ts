@@ -96,7 +96,7 @@ for (const width of [390, 1280]) {
       await education.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`import-text-${width}.png`) });
       await page.getByRole("button", { name: "确认导入", exact: true }).click();
-      await expect(page).toHaveURL(/\/resumes\/\d+$/);
+      await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
       const id = Number(new URL(page.url()).pathname.split("/").at(-1));
       const savedResponse = await request.get(`/api/resumes/${id}`);
       expect(savedResponse.ok()).toBe(true);

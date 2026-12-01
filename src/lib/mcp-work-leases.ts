@@ -5,6 +5,7 @@ import { McpOperationError } from "./mcp-errors";
 import { withOperationGuard, withOperationLimits } from "./operation-deadline";
 import { hasMcpProgressReporter, reportMcpProgress } from "./mcp-progress";
 import { setTimeout as delay } from "node:timers/promises";
+import { assertMcpReceiptCreationAllowed } from "./mcp-receipt-replay";
 
 export type McpWorkResource = "render" | "capture" | "parse";
 export const MCP_WORK_LEASE_MS = 30_000;
@@ -22,6 +23,7 @@ export function mcpCleanupScope<T>(run: () => T): T {
 
 /** One shared pool per data directory, including legacy synchronous calls. */
 export async function withMcpWorkLease<T>(resource: McpWorkResource, signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  assertMcpReceiptCreationAllowed();
   const db = getDb(), generation = dataGeneration(db) ?? "initial", token = randomUUID();
   for (;;) {
     signal.throwIfAborted();

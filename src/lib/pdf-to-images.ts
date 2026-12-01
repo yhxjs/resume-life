@@ -138,8 +138,10 @@ export async function renderPdfPagesToImages(
       for await (const chunk of process.stdin) chunks.push(chunk);
       const doc = await pdfjs.getDocument({
         data: new Uint8Array(Buffer.concat(chunks)),
-        disableFontFace: false,
-        useSystemFonts: true,
+        // Node canvas has no browser FontFace registry. Draw embedded glyph outlines;
+        // substituting a system font for a subset font can turn every glyph into tofu.
+        disableFontFace: true,
+        useSystemFonts: false,
         cMapUrl: path.join(moduleDir, "../../cmaps/").replaceAll("\\\\", "/") + "/",
         cMapPacked: true,
         standardFontDataUrl: path.join(moduleDir, "../../standard_fonts/").replaceAll("\\\\", "/") + "/",

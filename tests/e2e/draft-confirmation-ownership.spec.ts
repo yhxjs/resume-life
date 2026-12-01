@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MODULE_KEYS, normalizeContent } from "../../src/lib/modules";
 
-const importKey = "resume-life:resume-import:v1";
+import { importStorageKey } from "./import-storage";
 const rawText = "原始导入 Array<T> &amp;\n内部  空格，尚未上线。";
 type Kind = "local" | "discard" | "allow";
 const title = (kind: Kind) => kind === "local" ? "清除本机敏感副本" : kind === "discard" ? "清除导入暂存" : "允许再次创建简历";
@@ -16,6 +16,7 @@ async function ready(page: Page, kind: Kind) {
 
 for (const width of [390, 1280]) for (const kind of ["local", "discard", "allow"] as const) {
   test(`草稿确认 ${kind} ${width}px：离页清理、取消焦点及明确确认的实际范围`, async ({ page, request }, testInfo) => {
+    const importKey = await importStorageKey(request);
     test.setTimeout(60_000); const before = await (await request.get("/api/resumes")).json(); let posts = 0; let savedId = 0;
     try {
       await page.setViewportSize({ width, height: 900 });

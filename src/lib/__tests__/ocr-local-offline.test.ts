@@ -7,6 +7,14 @@ import { ocrPdfPagesLocally } from "../ocr-local";
 const originalDirectory = process.cwd();
 const page = { pageNumber: 1, buffer: Buffer.from("test"), base64: "", width: 1, height: 1, hasVisualContent: true };
 
+it("recognizes vector text in a Chromium PDF using the embedded subset font on Node", async () => {
+  const { generateResumePdf } = await import("../pdf-render");
+  const { renderPdfPagesToImages } = await import("../pdf-to-images");
+  const pdf = await generateResumePdf('<body style="font: bold 48px serif">MCP LOCAL OCR CHECK</body>');
+  vi.stubEnv("RESUME_LIFE_OCR_DATA_DIR", originalDirectory);
+  expect((await ocrPdfPagesLocally(await renderPdfPagesToImages(pdf))).toUpperCase()).toMatch(/LOCAL\s+OCR/);
+}, 90_000);
+
 afterEach(() => {
   process.chdir(originalDirectory);
   vi.unstubAllEnvs();

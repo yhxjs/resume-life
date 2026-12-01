@@ -95,7 +95,7 @@ test("投递准备聚合资料、复用 JD、持久保存待办和模拟面试�
     await page.getByRole("button", { name: "生成自我介绍", exact: true }).click();
     await expect(page.getByRole("region", { name: "自我介绍", exact: true })).toContainText("我擅长 React 和可访问性。");
     replies.push({ data: { role: "React 前端开发与工程化", must_skills: [
-      { name: "React", weight: 9, why: "岗位要求" }, { name: "TypeScript", weight: 8, why: "岗位要求" }, { name: "测试", weight: 7, why: "岗位要求" },
+      { name: "React", weight: 9, why: "核心职责：岗位要求" }, { name: "TypeScript", weight: 8, why: "相关能力：岗位多次提及" }, { name: "测试", weight: 7, why: "相关能力：岗位多次提及" },
     ], followups: [{ topic: "组件设计", questions: ["如何划分组件职责？"] }], company_style: { style: "工程导向", signals: ["强调工程质量"] } } });
     await page.getByRole("button", { name: "生成JD 考点画像", exact: true }).click();
     await expect(page.getByRole("region", { name: "JD 考点画像", exact: true })).toContainText("React 前端开发与工程化");

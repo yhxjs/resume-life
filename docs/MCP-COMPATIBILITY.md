@@ -2,7 +2,49 @@
 
 核查日期：2026-11-26。范围仅限本机 stdio、合成数据和独立 Host 配置。本页记录 Inspector 验收及协议扩展评估；Codex 的真实 Host 验收由 `check:mcp:codex` 单独负责。
 
-当前结论：正式 stdio 入口修复后，Windows 与 WSL Ubuntu 上官方 Inspector CLI 的 legacy（2025-11-25）与 modern（2026-07-28）验收均通过，SDK 的两种协议 fallback 也通过。Tasks 扩展仍未实现、未声明支持，继续使用现有持久 job 工具。本页记录修复事实、实际覆盖范围及后续 Tasks 适配的缺口；不把基础协议兼容等同于 Tasks 支持。
+## 1.7 验收范围与复跑方法
+
+本轮验证本机正式 stdio 入口，服务 1.7.0，数据库 v15。用官方 Inspector CLI 分别走 legacy（2025-11-25）和 modern（2026-07-28），不用 SDK 探针冒充第二种 Host。测试使用临时目录和合成资料，不调用模型，不改用户的 Host 配置。
+
+| 场景 | 检查点 |
+| --- | --- |
+| 发现、错误与重连 | 两种协议均发现完整的 104 个只读工具；区分无效参数和不存在的记录；重启后逐页读回文件、核对 SHA-256。 |
+| 写入与竞争 | CLI 实际创建、预览、保存并同键重放；两个独立 CLI 同时写同一 revision，只允许一个成功，另一个必须得到冲突。 |
+| PDF 与本地 OCR | 导出真实 PDF，分页读取并验 SHA-256，分块上传，强制将 PDF 渲染成图后走本地 OCR；检查识别出的标记文本和同键重放。Windows 和 Linux 均不依赖在线 OCR。 |
+| 持久任务 | 长驻 SDK 客户端持有运行作业，Inspector 从另一进程观察和取消。分别检查提交前取消无回执、运行中结束服务后同键不重启、提交后取消仍可读原结果；并发释放与取消按最终状态查回执。 |
+
+安装项目依赖后，在同一系统的原生目录运行（Windows 与 WSL 不能互用 `node_modules`）：
+
+```sh
+npm ci --prefix scripts/mcp-host-dependencies --ignore-scripts --no-audit --no-fund
+npm run setup:ocr
+npx playwright install chromium
+npm run check:mcp:hosts -- --report .test-artifacts/mcp-hosts/ci-report.json
+```
+
+Linux runner 缺少浏览器系统库时使用 `npx playwright install --with-deps chromium`。服务使用项目 Node；独立锁文件固定 Inspector 2.16.0、其 x64 Node 24.22.1、SDK 2.4.0 和 ext-tasks 0.2.3。报告列出平台、两套 Node、Git 基线与受测工作树 SHA-256、实际调用和覆盖范围。CI 在 Windows/Linux 矩阵使用相同命令，并尝试在失败时也上传报告；本机的通过结果不是 GitHub 托管 runner 的运行回执。
+
+**边界**：两代 SDK 的 Tasks requester 均仅测试普通调用回退。服务不声明 Tasks，也不启动远程 HTTP MCP；长操作继续用持久 job 工具。171 是可注册工具总数，不是 Inspector 逐一写入或调用模型的数量。
+
+### 1.7 本机实测结果
+
+2026-11-26，两份最终报告均为 `ok:true`。Git 基线 `8e263b30d4ed52bcdc208965e7d9b32286678cfe`，1,474 个受测文件的工作树摘要相同：`34e639c853f341f0e8ceeff4c002177a421a9b91ba84000dad9193f333f8c246`。这是工作树验收，不是声称基线提交已经包含 1.7。
+
+| 本机平台 | Inspector CLI 调用数（两代合计） | 每代 PDF / OCR | 配置与竞争验证 |
+| --- | ---: | --- | --- |
+| Windows 10 x64 | 114 | 26,508 字节 / 127 个识别字符 | 配置未改，两进程同时保存仅一个成功 |
+| WSL2 Ubuntu x64 | 110 | 21,483 字节 / 128 个识别字符 | 配置未改，两进程同时保存仅一个成功 |
+
+不同系统的渲染结果无需逐字节相同；各自的产物须与各自回执一致，且两边都识别出 `LOCAL OCR`。两代在两平台上均验证：先取消的作业没有提交回执，杀死执行进程后原键不重启；释放资源的同时发出取消，这四次都由提交先完成，同键查询仍为成功，已提交产物未丢失。Windows 另以真实 Codex CLI `0.171.0-alpha.13.2` 检查 104 个只读、168 个协作工具的发现及其工作流样例，备份恢复返回数据库 v15。
+
+| 本机报告（位于 `.test-artifacts/mcp-1.7/`） | 文件 SHA-256 |
+| --- | --- |
+| `windows-verified.json` | `5858f0feca60a3b920fd3fa8c84b81a01eafa1ef8509a325b751844388aef980` |
+| `linux-hosts.json` | `669fde8528a5e8243cab7ba9b6c0cccaf1d18106f985eec9cdbee4938c14cec3` |
+
+## 1.6 历史基线
+
+以下版本、手动缓存安装方式、报告路径和覆盖缺口属于 1.6，不用于重跑 1.7。1.6 修复正式 stdio 入口后，Windows 与 WSL Ubuntu 的两代 Inspector CLI 和两种 SDK fallback 均通过。保留详细记录，以便追溯 modern 发现问题和 Tasks 决策。
 
 ## 实际运行者与固定版本
 
@@ -38,7 +80,7 @@ npm run check:mcp:hosts -- --inspector-root .test-artifacts/mcp-hosts/inspector-
 
 项目允许 Node `>=24.21.0 <25`；Inspector `2.16.0` 要求 `^22.23.4 || ^24.22.1 || >=26.12.1`。因此，项目 Node `24.21.0` 可以启动 MCP 服务，却不满足该 Inspector 的 engine。用 `24.21.0` 下载缓存时 npm 可能提示 `EBADENGINE`；实际 Inspector 由缓存内的 `24.22.1` 执行，脚本还会先检查其版本。若安装环境启用了严格 engine 检查，使用满足 engine 的 Node/npm 安装缓存。
 
-`--inspector-node` 只决定 Inspector 的解释器，服务仍使用启动检查脚本的 `process.execPath`。不修改 PATH、全局 Node 或用户 npm 设置。若当前 Node 已满足两者要求，可以省略 `--inspector-node`。
+`--inspector-node` 只决定 Inspector 的解释器，服务仍使用启动检查脚本的 `process.execPath`。省略该参数时优先使用满足 Inspector 版本要求的当前 Node，否则查找与当前平台和架构匹配的已安装缓存。缓存缺失时需通过 `--inspector-node` 指定兼容解释器。
 
 ### Linux x64 / WSL Ubuntu
 

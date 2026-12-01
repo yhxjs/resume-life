@@ -38,7 +38,8 @@ import { LlmConfigError } from "@/lib/llm";
 import { ModelInputBudgetError } from "@/lib/llm-input-budget";
 import { logServerError } from "@/lib/server-errors";
 import { boundMcpOutput } from "@/lib/mcp-output";
-import { APPLICATION_STAGES, APPLICATION_TERMINAL_STAGES } from "@/lib/applications-types";
+import { APPLICATION_STAGES } from "@/lib/applications-types";
+import { applicationEditFieldsSchema } from "@/lib/mcp-rebase-types";
 import { MANUAL_PLAN_STEP_KEYS } from "@/lib/preparation-plan-types";
 import {
   getMcpPreparationContext,
@@ -205,11 +206,7 @@ export function createResumeLifeMcpServer(config = readMcpConfig()) {
       description: "写入阶段、备注、终止信息、JD 或发布简历绑定，保留首次投递快照。expectedRevision 必须为刚读取的 application.revision；首次转为 rejected 必须提供 terminal_stage 和 terminal_reason。",
       inputSchema: z.strictObject({
         id: positiveId, expectedRevision: z.string().regex(/^[a-f0-9]{64}$/),
-        stage: z.enum(APPLICATION_STAGES).optional(),
-        notes: z.string().max(20_000).optional(),
-        terminal_stage: z.enum(APPLICATION_TERMINAL_STAGES).optional(),
-        terminal_reason: z.string().trim().min(1).max(1_000).optional(),
-        jd: z.string().max(20_000).optional(), resume_id: positiveId.nullable().optional(), resume_version_id: positiveId.nullable().optional(),
+        ...applicationEditFieldsSchema.shape,
       }).refine(input => Object.keys(input).some(key => key !== "id" && key !== "expectedRevision"), "至少提供一个待更新字段"),
       annotations: edit,
     }, async ({ id, ...input }) => jsonResult(updateMcpApplication(id, input, tools.permits("get_application"))));

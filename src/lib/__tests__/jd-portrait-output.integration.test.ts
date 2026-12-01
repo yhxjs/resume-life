@@ -14,7 +14,7 @@ const PREFIX = "resume-life-jd-output-";
 const jd = "维护 TypeScript 平台。Azure Kubernetes Service 经验仅为加分项，不是硬性要求。";
 const report = {
   role: "平台开发岗位",
-  must_skills: [{ name: "Azure Kubernetes Service", weight: 4, why: "JD 提及该项经验，但仅为加分项，不是硬性要求" }],
+  must_skills: [{ name: "Azure Kubernetes Service", weight: 4, why: "加分项：JD 提及该项经验，但仅为加分项，不是硬性要求" }],
   followups: [{ topic: "平台维护", questions: ["如果需要排查类型错误，你会如何定位？"] }],
   company_style: { style: "明确维护职责，团队协作风格信息不足", signals: ["维护 TypeScript 平台"] },
 };
@@ -154,7 +154,8 @@ describe("JD 画像保留完整名称、条件与全部条目", () => {
 
   it.each(textFields)("%s 超限时整份拒绝，不创建画像或资料关联", async (field, limit) => {
     const before = snapshot();
-    const response = await generate(changed(field, "字".repeat(limit + 1)));
+    const prefix = field === "must_skills.0.why" ? "加分项：" : "";
+    const response = await generate(changed(field, prefix.padEnd(limit + 1, "字")));
     expect(response.status).toBe(502);
     expect((await response.json()).error).toContain("超限");
     expect(snapshot()).toEqual(before);
@@ -162,7 +163,8 @@ describe("JD 画像保留完整名称、条件与全部条目", () => {
 
   it.each(textFields)("%s 达到上限时完整保存句尾限定并可正常回读", async (field, limit) => {
     const ending = "不是硬性要求";
-    const value = "字".repeat(limit - ending.length) + ending;
+    const prefix = field === "must_skills.0.why" ? "加分项：" : "";
+    const value = prefix.padEnd(limit - ending.length, "字") + ending;
     const response = await generate(changed(field, value));
     expect(response.status).toBe(201);
     const { id } = await response.json();
@@ -185,6 +187,8 @@ describe("JD 画像保留完整名称、条件与全部条目", () => {
     ["must_skills", [...report.must_skills, { ...report.must_skills[0], name: " azure kubernetes service " }]],
     ["must_skills", [...report.must_skills, { ...report.must_skills[0], name: "Ａｚｕｒｅ Kubernetes Service" }]],
     ["must_skills.0.why", undefined], ["must_skills.0.why", "  "],
+    ["must_skills.0.why", "JD 中明确列为加分项"], ["must_skills.0.why", "核心职责：负责协同排查数据延迟"],
+    ["must_skills.0.why", "加分项：……"], ["must_skills.0.why", "加分项：\u200b"],
     ["followups", [...report.followups, null]],
     ["followups", Array.from({ length: LIMITS.followups + 1 }, (_, index) => ({ topic: `主题${index}`, questions: [`问题${index}`] }))],
     ["followups", [...report.followups, { ...report.followups[0], topic: " 平台维护 ", questions: ["另一个问题"] }]],
@@ -230,7 +234,7 @@ describe("JD 画像保留完整名称、条件与全部条目", () => {
   });
 
   it.each([0, 1, 2])("接受 %i 个技能的稀疏画像，不补造考点、问题或公司信号", async (count) => {
-    const sparse = { ...report, role: count ? "平台开发岗位" : "岗位信息不足", must_skills: Array.from({ length: count }, (_, index) => ({ name: `技能${index}`, weight: 1, why: "弱关联线索" })), followups: [], company_style: { style: "无法推断", signals: [] } };
+    const sparse = { ...report, role: count ? "平台开发岗位" : "岗位信息不足", must_skills: Array.from({ length: count }, (_, index) => ({ name: `技能${index}`, weight: 1, why: "弱关联：只在背景介绍中提及" })), followups: [], company_style: { style: "无法推断", signals: [] } };
     const response = await generate(sparse);
     expect(response.status).toBe(201);
     const { id } = await response.json();
@@ -241,7 +245,7 @@ describe("JD 画像保留完整名称、条件与全部条目", () => {
   it("各数组达到上限时完整保留末项，不再清洗掉部分方向或问题", async () => {
     const output = {
       ...report,
-      must_skills: Array.from({ length: LIMITS.skills }, (_, index) => ({ name: `技能${index}`, weight: LIMITS.skills - index, why: `要求${index}，具体范围待确认` })),
+      must_skills: Array.from({ length: LIMITS.skills }, (_, index) => ({ name: `技能${index}`, weight: 7, why: `相关能力：要求${index}，具体范围待确认` })),
       followups: Array.from({ length: LIMITS.followups }, (_, index) => ({
         topic: `主题${index}`, questions: Array.from({ length: LIMITS.questions }, (_, number) => `主题${index}的具体练习问题${number}？`),
       })),

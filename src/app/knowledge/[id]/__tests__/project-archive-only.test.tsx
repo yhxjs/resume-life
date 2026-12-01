@@ -21,7 +21,7 @@ beforeEach(() => {
   requests.json.mockReset().mockResolvedValue(first);
   requests.stream.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
 async function setup(summary = emptySummary(), materialsTotal = 0) {
   requests.json.mockResolvedValue({ ...first, summary, materials_total: materialsTotal });
@@ -30,6 +30,13 @@ async function setup(summary = emptySummary(), materialsTotal = 0) {
 }
 
 describe("仅已保存档案的简历提炼入口", () => {
+  it.each(["", `?mcpWorkspaceBinding=${"a".repeat(64)}`])("返回目录和前往题目练习时保留项目绑定 %s", async search => {
+    window.history.replaceState(null, "", `/knowledge/1${search}`);
+    await setup();
+    expect(screen.getByRole("link", { name: /返回项目知识库/ }).getAttribute("href")).toBe(`/knowledge${search}`);
+    expect(screen.getByRole("link", { name: /前往题目练习/ }).getAttribute("href")).toBe(`/drills${search}`);
+  });
+
   it.each(Object.keys(emptySummary()) as (keyof ProjectSummary)[])("仅 %s 字段有保存内容也能提炼", async key => {
     await setup({ ...emptySummary(), [key]: key === "achievements" ? ["", "  已确认成果  "] : "  已确认文字  " });
     expect(button().disabled).toBe(false);

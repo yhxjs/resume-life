@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { publishResume } from "./resume-version-helpers";
 import { gate } from "./synthetic-api";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 test.use({ actionTimeout: 10_000 });
 for (const width of [390, 1280]) {
@@ -23,7 +24,8 @@ for (const width of [390, 1280]) {
       await expect(dialog).toHaveCount(0); await expect(button).toBeFocused(); expect(posts).toBe(0);
       await button.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); });
       await dialog.getByRole("button", { name: "替换草稿并开始编辑", exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`/resumes/${id}$`)); await expect(dialog).toHaveCount(0); expect(posts).toBe(1);
+      const binding = await getWorkspaceBinding(request);
+      await expect(page).toHaveURL(`/resumes/${id}?mcpWorkspaceBinding=${binding}`); await expect(dialog).toHaveCount(0); expect(posts).toBe(1);
       await expect(page.getByRole("tab", { name: "基本信息", exact: true })).toBeVisible();
       expect((await (await request.get(`${endpoint}/versions`)).json()).versions).toHaveLength(1);
     } finally { await page.goto("/resumes"); expect((await request.delete(endpoint)).status()).toBe(200); }

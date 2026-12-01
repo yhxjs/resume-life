@@ -1,14 +1,20 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { WORKSPACE_BINDING_QUERY } from "../../src/lib/data-generation-contract";
 import { emptySummary } from "../../src/lib/summary";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import { gate } from "./synthetic-api";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 async function get(request: APIRequestContext, url: string) { const response = await request.get(url); expect(response.status(), await response.text()).toBe(200); return response.json(); }
 async function create(request: APIRequestContext, name = "项目删除 <T> &amp; " + "完整名称_".repeat(40)) {
   const response = await request.post("/api/projects", { data: { name } }); expect(response.status()).toBe(201); return (await response.json()).id as number;
 }
-const card = (page: Page, id: number) => page.locator("div.group").filter({ has: page.locator(`a[href="/knowledge/${id}"]`).first() });
+async function projectCard(page: Page, request: APIRequestContext, id: number) {
+  const binding = await getWorkspaceBinding(request);
+  const href = `/knowledge/${id}?${WORKSPACE_BINDING_QUERY}=${binding}`;
+  return page.locator("div.group").filter({ has: page.locator(`a[href="${href}"]`) });
+}
 async function seedCascade(request: APIRequestContext) {
   const id = await create(request); const otherId = await create(request, "另一份项目必须保留");
   for (const title of ["架构设计", "故障复盘"]) expect((await request.post(`/api/projects/${id}/materials`, { data: { title, content: "原始材料 <T> &amp;\n内部  空格" } })).status()).toBe(201);
@@ -41,11 +47,12 @@ for (const width of [390, 1280]) {
     try {
       const id = await create(request); const before = await get(request, `/api/projects/${id}`);
       await page.route(`**/api/projects/${id}`, route => { if (route.request().method() === "DELETE") deletes++; return route.continue(); });
-      await page.setViewportSize({ width, height: 900 }); await page.goto("/knowledge"); await expect(card(page, id)).toBeVisible();
+      const row = await projectCard(page, request, id);
+      await page.setViewportSize({ width, height: 900 }); await page.goto("/knowledge"); await expect(row).toBeVisible();
       await page.locator('a[href="/"]').first().click(); await expect(page).toHaveURL(/\/$/); await page.goBack();
-      await card(page, id).getByRole("button", { name: "删除档案", exact: true }).click(); await expect(page.getByRole("dialog", { name: "删除项目", exact: true })).toBeVisible();
+      await row.getByRole("button", { name: "删除档案", exact: true }).click(); await expect(page.getByRole("dialog", { name: "删除项目", exact: true })).toBeVisible();
       await page.goForward(); await expect(page).toHaveURL(/\/$/); await expect(page.getByRole("dialog")).toHaveCount(0);
-      await page.goBack(); const button = card(page, id).getByRole("button", { name: "删除档案", exact: true }); await button.click();
+      await page.goBack(); const button = row.getByRole("button", { name: "删除档案", exact: true }); await button.click();
       const dialog = page.getByRole("dialog", { name: "删除项目", exact: true }); await expect(dialog).toContainText(`#${id}`); await expect(dialog).toContainText(before.name); await expect(dialog).toContainText("总结历史");
       await page.screenshot({ path: testInfo.outputPath(`project-delete-confirm-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await dialog.getByRole("button", { name: "取消", exact: true }).click(); await expect(button).toBeFocused();
@@ -64,7 +71,8 @@ for (const width of [390, 1280]) {
         if (route.request().method() === "DELETE") { deletes++; if (deletes === 1) return route.fulfill({ json: {} }); const response = await route.fetch(); expect(response.status()).toBe(200); return route.fulfill({ json: { ok: "true" } }); }
         reads++; if (reads === 1) return route.fulfill({ status: 503, json: { error: "合成删除核对失败" } }); if (reads === 2) return route.fulfill({ json: { ...before, id: data.otherId } }); return route.continue();
       });
-      await page.setViewportSize({ width, height: 900 }); await page.goto("/knowledge"); const row = card(page, data.id); const remove = row.getByRole("button", { name: "删除档案", exact: true }); const name = page.getByRole("textbox", { name: "项目名称", exact: true }); await name.fill("保留的新建名称");
+      const row = await projectCard(page, request, data.id);
+      await page.setViewportSize({ width, height: 900 }); await page.goto("/knowledge"); const remove = row.getByRole("button", { name: "删除档案", exact: true }); const name = page.getByRole("textbox", { name: "项目名称", exact: true }); await name.fill("保留的新建名称");
       await remove.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       const dialog = page.getByRole("dialog", { name: "删除项目", exact: true }); for (const text of ["2 份材料", "总结历史", "练习", "复习", "收藏", "简历"]) await expect(dialog).toContainText(text);
       await dialog.getByRole("button", { name: "删除", exact: true }).click(); const error = page.getByRole("alert").filter({ hasText: "删除结果尚未确认" }); await expect(error).toContainText("合成删除核对失败"); await expect(remove).toBeDisabled(); await expect(name).toBeDisabled();
@@ -90,9 +98,10 @@ for (const width of [390, 1280]) {
       const id = await create(request, "原项目必须保留");
       await page.route("**/api/projects", async route => { if (route.request().method() !== "POST") return route.continue(); posts++; const response = await route.fetch(); expect(response.status()).toBe(201); saved.release(); await pending.promise; try { await route.fulfill({ response }); } catch { /* 离页取消本地等待。 */ } finally { delivered.release(); } });
       await page.route(`**/api/projects/${id}`, route => { if (route.request().method() === "DELETE") deletes++; return route.continue(); });
-      await page.setViewportSize({ width, height: 900 }); await page.goto("/knowledge"); await expect(card(page, id)).toBeVisible(); await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("新建项目原稿");
+      const row = await projectCard(page, request, id);
+      await page.setViewportSize({ width, height: 900 }); await page.goto("/knowledge"); await expect(row).toBeVisible(); await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("新建项目原稿");
       await page.getByRole("button", { name: "立即创建", exact: true }).evaluate(node => { (node as HTMLButtonElement).click(); document.querySelectorAll<HTMLButtonElement>("button").forEach(button => { if (button.textContent?.trim() === "删除档案") button.click(); }); (node as HTMLButtonElement).click(); });
-      await saved.promise; expect(posts).toBe(1); expect(deletes).toBe(0); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(card(page, id).getByRole("button", { name: "删除档案", exact: true })).toBeDisabled();
+      await saved.promise; expect(posts).toBe(1); expect(deletes).toBe(0); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(row.getByRole("button", { name: "删除档案", exact: true })).toBeDisabled();
       await page.locator('a[href="/"]').first().click(); await expect(page).toHaveURL(/\/$/); pending.release(); await delivered.promise; await page.getByRole("heading", { level: 1 }).waitFor(); await expect(page).toHaveURL(/\/$/);
       expect((await get(request, "/api/projects")).filter((row: { name: string }) => row.name === "新建项目原稿")).toHaveLength(1); expect(posts).toBe(1); expect(deletes).toBe(0);
     } finally { pending.release(); await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }

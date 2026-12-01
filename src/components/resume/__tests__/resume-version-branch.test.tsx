@@ -5,6 +5,8 @@ import { ConfirmDialogHost, confirmDialog } from "@/components/common/confirm-di
 import { jsonFetch } from "@/lib/fetcher";
 import { getResumeSaveQueue } from "@/lib/resume-save-queue";
 import { ResumeVersionsPage } from "../resume-versions-page";
+import { apiFetch } from "@/lib/api-fetch";
+import { DATA_GENERATION_META, WORKSPACE_BINDING_HEADER, WORKSPACE_BINDING_QUERY } from "@/lib/data-generation-contract";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -13,7 +15,8 @@ vi.mock("@/lib/resume-save-queue", () => ({ getResumeSaveQueue: vi.fn() }));
 vi.mock("../doc", () => ({ ResumeDoc: () => <div>预览</div> }));
 vi.mock("../doc-data", () => ({ prepare: vi.fn() }));
 vi.mock("../resume-version-diff", () => ({ ResumeVersionDiff: () => <div>对照</div> }));
-vi.mock("../publish-version-button", () => ({ PublishVersionButton: () => null }));
+vi.mock("../publish-version-button", () => ({ PublishVersionButton: ({ onPublished }: { onPublished: (version: { id: number }) => void }) =>
+  <button onClick={() => onPublished({ id: 3 })}>发布测试版本</button> }));
 
 const versions = [2, 1].map(id => ({ id, resume_id: 7, version: id, parent_id: null, name: `版本${id}`, description: "", created_at: "2026-11-03" }));
 const post = vi.fn(); const drain = vi.fn();
@@ -26,7 +29,7 @@ beforeEach(() => {
     return (url.endsWith("/versions") ? { versions, base_version_id: null, draft_revision: "a".repeat(64) } : { snapshot: { modules: [] } }) as never;
   });
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
 async function setup() {
   render(<ConfirmDialogHost />);
   const page = render(<ResumeVersionsPage resumeId="7" />);
@@ -37,6 +40,28 @@ const start = () => fireEvent.click(screen.getByRole("button", { name: "从此�
 const accept = () => fireEvent.click(screen.getByRole("button", { name: "替换草稿并开始编辑" }));
 
 describe("版本分支确认归属", () => {
+  it.each(["select", "publish"])("%s 后保留任务链接绑定，刷新文档仍携带原工作区", async action => {
+    const binding = "a".repeat(64);
+    window.history.replaceState(null, "", `/resumes/7/versions?version=2&${WORKSPACE_BINDING_QUERY}=${binding}&view=preview#versions`);
+    const page = await setup();
+    fireEvent.click(screen.getByRole("button", { name: action === "select" ? /v1.*版本1/ : "发布测试版本" }));
+    const url = new URL(window.location.href);
+    expect(url.searchParams.get("version")).toBe(action === "select" ? "1" : "3");
+    expect(url.searchParams.get(WORKSPACE_BINDING_QUERY)).toBe(binding);
+    expect(url.searchParams.get("view")).toBe("preview");
+    expect(url.hash).toBe("#versions");
+    page.unmount();
+
+    const nextDocument = document.implementation.createHTMLDocument();
+    const meta = nextDocument.createElement("meta");
+    meta.name = DATA_GENERATION_META; meta.content = "restored-generation";
+    nextDocument.head.append(meta);
+    vi.stubGlobal("document", nextDocument);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+    await apiFetch("/api/resumes/7/versions");
+    expect(new Headers(vi.mocked(fetch).mock.calls[0]![1]?.headers).get(WORKSPACE_BINDING_HEADER)).toBe(binding);
+    vi.unstubAllGlobals();
+  });
   it("确认阶段离页关闭旧框，不覆盖草稿", async () => {
     const page = await setup(); start(); page.unmount();
     expect(screen.queryByRole("dialog")).toBeNull();

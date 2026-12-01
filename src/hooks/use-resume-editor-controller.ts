@@ -32,7 +32,7 @@ function shouldIgnoreMutationError(error: unknown, mounted: boolean) {
   return !mounted || isAbortError(error);
 }
 
-export function useResumeEditorController(id: string) {
+export function useResumeEditorController(id: string, binding: string) {
   const [modules, setModules] = useState<ModuleData[] | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [template, setTemplate] = useState("classic");
@@ -91,8 +91,13 @@ export function useResumeEditorController(id: string) {
 
   useEffect(() => {
     let cancelled = false;
+    let queue: ResumeSaveQueue;
+    try { queue = getResumeSaveQueue(id, binding); }
+    catch (reason) {
+      queueMicrotask(() => { if (!cancelled) setLoadError(errorMessage(reason)); });
+      return () => { cancelled = true; };
+    }
     mountedRef.current = true;
-    const queue = getResumeSaveQueue(id);
     queueRef.current = queue;
     const session: EditorSession = { id, queue, controller: new AbortController() };
     editorSessionRef.current = session;
@@ -155,9 +160,9 @@ export function useResumeEditorController(id: string) {
       unsubscribe();
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("online", retry);
-      // 队列按简历 ID 在当前标签页共享；站内导航时保留自动保存，让卸载前的防抖草稿排空。
+      // 站内导航后继续向队列原属的工作区保存离页前的草稿。
     };
-  }, [id, resetHistory, loadAttempt]);
+  }, [id, binding, resetHistory, loadAttempt]);
 
   // 自定义模板列表（下拉选项 + 样式解析），加载失败不阻塞编辑，但要在下拉旁提示并可重试
   useEffect(() => {

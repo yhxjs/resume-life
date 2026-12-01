@@ -1,11 +1,16 @@
 /** 跨页面复用的界面小件（见 DESIGN.md） */
 import { btnGhost } from "@/lib/ui";
+import { WORKSPACE_BINDING_CONFLICT_MESSAGE } from "@/lib/data-generation-contract";
+import { WorkspaceRecoveryLinks } from "./workspace-recovery-links";
 
 export function LoadError({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const workspaceChanged = message.includes(WORKSPACE_BINDING_CONFLICT_MESSAGE);
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-danger/30 bg-danger-wash p-4 text-sm text-danger">
       <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">{message}</p>
-      {onRetry && <button type="button" className={btnGhost} onClick={onRetry}>重试加载</button>}
+      {workspaceChanged ? (
+        <WorkspaceRecoveryLinks />
+      ) : onRetry && <button type="button" className={btnGhost} onClick={onRetry}>重试加载</button>}
     </div>
   );
 }

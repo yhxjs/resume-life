@@ -1,11 +1,26 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { Buffer } from "node:buffer";
 import {
   BACKUP_MEDIA_TYPE,
   E2E_BACKUP_PASSWORD,
   encodeBackupPasswordHeader,
+  exportEncryptedBackup,
 } from "./backup-helpers";
 import { gate } from "./synthetic-api";
+import { DATA_GENERATION_HEADER, WORKSPACE_BINDING_HEADER } from "../../src/lib/data-generation-contract";
+
+async function getValidationHeaders(request: APIRequestContext) {
+  const response = await request.get("/api/backup/stats");
+  expect(response.status()).toBe(200);
+  const headers = response.headers();
+  const binding = headers[WORKSPACE_BINDING_HEADER.toLowerCase()] ?? "";
+  const generation = headers[DATA_GENERATION_HEADER.toLowerCase()] ?? "";
+  expect(binding).toMatch(/^[a-f0-9]{64}$/);
+  expect(generation).toBeTruthy();
+  return { [DATA_GENERATION_HEADER]: generation, [WORKSPACE_BINDING_HEADER]: binding };
+}
+
+const emptyStats = { resumes: 0, projects: 0, interviews: 0, drills: 0, bank_entries: 0, notebook_entries: 0, intros: 0, templates: 0, totalRecords: 0, hasAiConfig: false, dbVersion: 17 };
 
 test("备份密码控件不声明登录密码语义", async ({ page }) => {
   await page.goto("/settings");
@@ -16,19 +31,52 @@ test("备份密码控件不声明登录密码语义", async ({ page }) => {
   await expect(page.getByText(/应用自身不持久化密码/)).toBeVisible();
 });
 
-test("导入密码逐键输入只在停顿后验证一次", async ({ page }) => {
+test("首次统计暂时不可用时，同页可重新获取工作区并验证真实加密备份", async ({ page, request }) => {
+  const { response, bytes } = await exportEncryptedBackup(request);
+  expect(response.ok()).toBe(true);
+  await page.route("**/api/backup/stats", route => route.fulfill({
+    status: 503,
+    json: { ok: false },
+  }), { times: 1 });
+
+  const statsFailed = page.waitForResponse(r => r.url().endsWith("/api/backup/stats") && r.status() === 503);
+  await page.goto("/settings");
+  await statsFailed;
+
+  const statsRecovered = page.waitForResponse(r => r.url().endsWith("/api/backup/stats") && r.ok());
+  const validated = page.waitForResponse(r => r.url().endsWith("/api/backup/validate"));
+  await page.getByLabel("导入密码", { exact: true }).fill(E2E_BACKUP_PASSWORD);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "export.rlbackup",
+    mimeType: BACKUP_MEDIA_TYPE,
+    buffer: bytes,
+  });
+  const targetHeaders = (await statsRecovered).headers();
+  const validation = await validated;
+  expect(validation.ok()).toBe(true);
+  const sentHeaders = await validation.request().allHeaders();
+  for (const header of ["x-resume-life-data-generation", "x-resume-life-workspace-binding"]) {
+    expect(targetHeaders[header]).toBeTruthy();
+    expect(sentHeaders[header]).toBe(targetHeaders[header]);
+  }
+  await expect(page.getByText("待恢复备份包详情", { exact: true })).toBeVisible();
+});
+
+test("导入密码逐键输入只在停顿后验证一次", async ({ page, request }) => {
+  const validationHeaders = await getValidationHeaders(request);
   const fixture = Buffer.from([0x52, 0x4c, 0x49, 0x46, 0x45, 0, 1, 0xff, 0x10, 0x00]);
   let validateRequests = 0;
 
   await page.route("**/api/backup/**", async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === "/api/backup/stats") {
-      await route.fulfill({ json: { ok: true, stats: null } });
+      await route.fulfill({ headers: validationHeaders, json: { ok: true, stats: emptyStats } });
       return;
     }
     if (pathname === "/api/backup/validate") {
       validateRequests += 1;
       await route.fulfill({
+        headers: validationHeaders,
         json: {
           ok: true,
           manifest: {
@@ -58,12 +106,14 @@ test("导入密码逐键输入只在停顿后验证一次", async ({ page }) => 
   await expect.poll(() => validateRequests).toBe(1);
 });
 
-test("忽略 signal 的乱序校验响应只保留最新结果", async ({ page }) => {
+test("忽略 signal 的乱序校验响应只保留最新结果", async ({ page, request }) => {
+  const validationHeaders = await getValidationHeaders(request);
   const fixture = Buffer.from([0x52, 0x4c, 0x49, 0x46, 0x45, 0, 1, 0xff, 0x10, 0x00]);
   const oldPassword = "old-validation-password";
   const newPassword = "new-validation-password";
+  await page.route("**/api/backup/stats", route => route.fulfill({ headers: validationHeaders, json: { ok: true, stats: emptyStats } }));
 
-  await page.addInitScript(() => {
+  await page.addInitScript((headers) => {
     const nativeFetch = window.fetch.bind(window);
     const pending: Array<{ password: string; resolve: (response: Response) => void }> = [];
     const seenPasswords: string[] = [];
@@ -91,7 +141,7 @@ test("忽略 signal 的乱序校验响应只保留最新结果", async ({ page }
         totalRecords,
       }), {
         status: 200,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...headers },
       }));
     };
 
@@ -112,7 +162,7 @@ test("忽略 signal 的乱序校验响应只保留最新结果", async ({ page }
         pending.push({ password, resolve });
       });
     };
-  });
+  }, validationHeaders);
 
   await page.goto("/settings");
   await page.locator('input[type="file"]').setInputFiles({
@@ -147,7 +197,8 @@ test("忽略 signal 的乱序校验响应只保留最新结果", async ({ page }
   await expect(page.getByText("共 202 条记录", { exact: true })).toBeVisible();
 });
 
-test("通过可见按钮连续重选同一备份文件仍会再次验证", async ({ page }) => {
+test("通过可见按钮连续重选同一备份文件仍会再次验证", async ({ page, request }) => {
+  const validationHeaders = await getValidationHeaders(request);
   const fixture = Buffer.from([0x52, 0x4c, 0x49, 0x46, 0x45, 0, 1, 0xff, 0x10, 0x00]);
   const backupFile = {
     name: "same-file.rlbackup",
@@ -155,10 +206,12 @@ test("通过可见按钮连续重选同一备份文件仍会再次验证", async
     buffer: fixture,
   };
   let validateRequests = 0;
+  await page.route("**/api/backup/stats", route => route.fulfill({ headers: validationHeaders, json: { ok: true, stats: emptyStats } }));
 
   await page.route("**/api/backup/validate", async (route) => {
     validateRequests += 1;
     await route.fulfill({
+      headers: validationHeaders,
       json: {
         ok: true,
         manifest: {
@@ -239,7 +292,8 @@ test("离开设置页会中止正在进行的导出请求", async ({ page }) => 
   await expect.poll(() => exportAborted).toBe(true);
 });
 
-test("加密备份 UI 遵循导出、验证、恢复与手动刷新合同", async ({ page }) => {
+test("加密备份 UI 遵循导出、验证、恢复与手动刷新合同", async ({ page, request }) => {
+  const validationHeaders = await getValidationHeaders(request);
   const fixture = Buffer.from([0x52, 0x4c, 0x49, 0x46, 0x45, 0, 1, 0xff, 0x10, 0x00]);
   const snapshotPath = "C:\\synthetic-backups\\resume-life.db.pre-restore-fixture";
   const exportRequests: Array<{ method: string; body: unknown }> = [];
@@ -256,6 +310,7 @@ test("加密备份 UI 遵循导出、验证、恢复与手动刷新合同", asyn
     const pathname = new URL(request.url()).pathname;
     if (pathname === "/api/backup/stats") {
       await route.fulfill({
+        headers: validationHeaders,
         json: {
           ok: true,
           stats: {
@@ -295,6 +350,7 @@ test("加密备份 UI 遵循导出、验证、恢复与手动刷新合同", asyn
       if (validationGate) await validationGate.promise;
       try {
         await route.fulfill({
+          headers: validationHeaders,
           json: {
             ok: true,
             manifest: {

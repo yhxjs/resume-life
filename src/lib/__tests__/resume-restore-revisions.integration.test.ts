@@ -3,6 +3,14 @@ import type { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+
+vi.mock("next/server", async original => ({
+  ...await original<typeof import("next/server")>(), connection: async () => {},
+}));
+vi.mock("next/navigation", async original => ({
+  ...await original<typeof import("next/navigation")>(), usePathname: () => "/settings",
+}));
 
 const PREFIX = "resume-life-restore-revisions-";
 let directory: string;
@@ -54,6 +62,91 @@ async function restore() {
 }
 
 describe("简历客户端令牌跨备份恢复", () => {
+  it("无查询参数的打印和备份页面在工作区切换后拒绝同世代的读取、写入和下载", async () => {
+    const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+    const { DATA_GENERATION_META, WORKSPACE_BINDING_CONFLICT_CODE, WORKSPACE_BINDING_META } = await import("../data-generation-contract");
+    const { default: RootLayout } = await import("@/app/layout");
+    const html = renderToStaticMarkup(await RootLayout({ children: null, params: Promise.resolve({}) }));
+    const before = mcpWorkspaceBinding(db);
+    expect(html).toContain(`name="${WORKSPACE_BINDING_META}" content="${before}"`);
+    expect(html).toContain(`name="${DATA_GENERATION_META}" content="initial"`);
+    vi.stubGlobal("window", { location: { search: "" } });
+    vi.stubGlobal("document", { querySelector: (selector: string) =>
+      selector.includes(DATA_GENERATION_META) ? { content: "initial" } : { content: before } });
+    const resume = await import("@/app/api/resumes/[id]/route");
+    const markdown = await import("@/app/api/resumes/[id]/export/route");
+    const pdf = await import("@/app/api/resumes/[id]/export/pdf/route");
+    const stats = await import("@/app/api/backup/stats/route");
+    const backup = await import("@/app/api/backup/export/route");
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const req = new Request(new URL(path, "http://localhost"), init);
+      if (path === "/api/resumes/1/export/pdf") return pdf.POST(req, context);
+      if (path === "/api/resumes/1/export") return markdown.GET(req, context);
+      if (path === "/api/backup/stats") return stats.GET(req);
+      if (path === "/api/backup/export") return backup.POST(req);
+      return req.method === "PATCH" ? resume.PATCH(req, context) : resume.GET(req, context);
+    });
+    const { apiFetch, workspaceHref } = await import("../api-fetch");
+    try {
+      const write = { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ template: "modern", dataGeneration: null }) };
+      expect((await apiFetch("/api/resumes/1")).status).toBe(200);
+      expect((await apiFetch("/api/resumes/1", write)).status).toBe(200);
+      expect((await apiFetch("/api/resumes/1/export")).status).toBe(200);
+      expect((await apiFetch("/api/backup/stats")).status).toBe(200);
+      db.exec("UPDATE mcp_runtime_identity SET instance_id='another-workspace' WHERE id=1");
+      db.exec("UPDATE resumes SET template='classic',title='另一工作区' WHERE id=1");
+      for (const [path, init] of [
+        ["/api/resumes/1"], ["/api/resumes/1", write], ["/api/resumes/1/export"],
+        ["/api/resumes/1/export/pdf", { method: "POST" }], ["/api/backup/export", { method: "POST" }],
+      ] as const) {
+        const response = await apiFetch(path, init);
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ code: WORKSPACE_BINDING_CONFLICT_CODE });
+      }
+      expect(workspaceHref("/resumes/1")).toContain(before);
+      expect(db.prepare("SELECT template FROM resumes WHERE id=1").get()).toEqual({ template: "classic" });
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it("首次登录页可以输出初始世代且不创建数据库", async () => {
+    const empty = path.join(directory, "first-run");
+    vi.stubEnv("RESUME_LIFE_DATA_DIR", empty);
+    vi.resetModules();
+    const { default: RootLayout } = await import("@/app/layout");
+    const { DATA_GENERATION_META, WORKSPACE_BINDING_META } = await import("../data-generation-contract");
+    const html = renderToStaticMarkup(await RootLayout({ children: null, params: Promise.resolve({}) }));
+    expect(html).toContain(`name="${DATA_GENERATION_META}" content="initial"`);
+    expect(html).not.toContain(WORKSPACE_BINDING_META);
+    expect(fs.existsSync(empty)).toBe(false);
+  });
+  it("目录返回的绑定可用于打印页读取及 Markdown 导出，恢复后生成新绑定", async () => {
+    const { GET: list } = await import("@/app/api/resumes/route");
+    const { GET: markdown } = await import("@/app/api/resumes/[id]/export/route");
+    const { GET: detail } = await import("@/app/api/resumes/[id]/route");
+    const { WORKSPACE_BINDING_HEADER } = await import("../data-generation-contract");
+    const getBinding = async () => {
+      const response = await list(new Request("http://localhost/api/resumes"));
+      expect(response.status).toBe(200);
+      const binding = response.headers.get(WORKSPACE_BINDING_HEADER);
+      expect(binding).toMatch(/^[a-f0-9]{64}$/);
+      return binding!;
+    };
+    const readWith = async (binding: string, expected: number) => {
+      const headers = { [WORKSPACE_BINDING_HEADER]: binding };
+      const exported = await markdown(new Request("http://localhost/api/resumes/1/export", { headers }), context);
+      const resume = await detail(new Request("http://localhost/api/resumes/1", { headers }), context);
+      expect(exported.status).toBe(expected);
+      expect(resume.status).toBe(expected);
+      if (expected === 200) expect(await exported.text()).toContain("原内容");
+    };
+    const original = await getBinding();
+    await readWith(original, 200);
+    await restore();
+    const current = await getBinding();
+    expect(current).not.toBe(original);
+    await readWith(original, 409);
+    await readWith(current, 200);
+  });
   it("恢复历史主键后，目录、详情与版本可读，复制草稿获得新的正编号", async () => {
     const { publishResumeVersion } = await import("../resume-versions");
     const published = publishResumeVersion(1, { name: "旧版" });

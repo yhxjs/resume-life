@@ -39,8 +39,8 @@ test("解析草稿并排校对易错字段并从编辑器定位原文", async ({
   await expect(page.getByRole("status", { name: "原文定位状态" })).toContainText("原文未找到");
   await expect(page.getByLabel("导入原文")).toContainText(source);
   await page.getByRole("button", { name: "确认导入", exact: true }).click();
-  await expect(page).toHaveURL(/\/resumes\/\d+$/);
-  const saved = await request.get(`/api/resumes/${page.url().split("/").pop()}`);
+  await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
+  const saved = await request.get(`/api/resumes/${new URL(page.url()).pathname.split("/").pop()}`);
   expect(saved.ok()).toBe(true);
   const result = await saved.json();
   expect(result.modules.find((module: { key: string }) => module.key === "work").content[0].company).toBe("另一家公司");
@@ -65,8 +65,8 @@ test("文件原文在 AI 失败后可编辑并完成真实简历创建", async (
   await summary.fill("项目：可靠的数据恢复");
   await page.getByLabel("简历标题", { exact: true }).fill("E2E 手工导入");
   await page.getByRole("button", { name: "确认导入", exact: true }).click();
-  await expect(page).toHaveURL(/\/resumes\/\d+$/);
-  const id = page.url().split("/").pop();
+  await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
+  const id = new URL(page.url()).pathname.split("/").pop();
   const saved = await request.get(`/api/resumes/${id}`);
   expect(saved.ok()).toBe(true);
   const data = await saved.json();

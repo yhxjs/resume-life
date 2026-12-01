@@ -2,22 +2,25 @@ import { withRouteErrorHandling } from "@/lib/api-route";
 import { parseApiJson } from "@/lib/api-request";
 import { NextResponse } from "next/server";
 import {
-  API_KEY_MASK_PREFIX,
   SETTINGS_FIELDS,
+  API_KEY_MASK_PREFIX,
   maskApiKey,
   readSettings,
   resolveIncomingApiKey,
   writeSettings,
   type SettingsPayload,
 } from "@/lib/settings";
-import { parseMaxOutputTokens, VALID_API_FORMATS, VALID_OCR_MODES, type ApiFormat, type OcrMode } from "@/lib/settings-constants";
-import { assertTrustedSettingsRequest, describePrivateBaseUrl, parseHttpBaseUrl } from "@/lib/settings-request";
-import { normalizeProxyConfig, maskProxyPassword, resolveIncomingProxyPassword } from "@/lib/proxy-config";
-import { SettingsSecretError } from "@/lib/secret-store";
+import { parseMaxOutputTokens, UNREADABLE_CREDENTIAL_CODE, VALID_API_FORMATS, VALID_OCR_MODES, type ApiFormat, type CredentialField, type OcrMode } from "@/lib/settings-constants";
+import { assertModelKeyForTarget, assertTrustedSettingsRequest, describePrivateBaseUrl, parseHttpBaseUrl } from "@/lib/settings-request";
+import { normalizeProxyConfig, maskProxyPassword, PROXY_PASSWORD_MASK_PREFIX, proxyFormPassword, resolveFormProxyConfig } from "@/lib/proxy-config";
+import { SettingsSecretError, UnreadableCredentialError } from "@/lib/secret-store";
 import { logServerError, requestIdFrom } from "@/lib/server-errors";
 
-async function handleGet() {
-  const saved = readSettings();
+async function handleGet(req: Request) {
+  const unreadableFields: CredentialField[] = [];
+  const saved = new URL(req.url).searchParams.get("recover") === "1"
+    ? readSettings({}, unreadableFields)
+    : readSettings();
   // 代理 URL 不回显 userinfo，凭证只通过独立密码字段存储。
   const publicProxy = normalizeProxyConfig({
     enabled: false,
@@ -28,10 +31,11 @@ async function handleGet() {
   // api_key 只回脱敏占位符，完整密钥不出服务端
   return NextResponse.json({
     ...saved,
-    api_key: maskApiKey(saved.api_key),
+    api_key: unreadableFields.includes("api_key") ? API_KEY_MASK_PREFIX : maskApiKey(saved.api_key),
     proxy_url: publicProxy.url,
     proxy_username: publicProxy.username,
-    proxy_password: maskProxyPassword(publicProxy.password),
+    proxy_password: unreadableFields.includes("proxy_password") ? PROXY_PASSWORD_MASK_PREFIX : maskProxyPassword(publicProxy.password),
+    ...(unreadableFields.length ? { unreadableFields } : {}),
   });
 }
 
@@ -61,21 +65,26 @@ async function handlePut(req: Request) {
       return NextResponse.json({ error: "最大输出 token 限制必须为正整数" }, { status: 400 });
     }
   }
+  const proxyPassword = proxyFormPassword(
+    typeof o.proxy_url === "string" ? o.proxy_url : undefined,
+    typeof o.proxy_password === "string" ? o.proxy_password : undefined,
+  );
   const saved = readSettings({
     api_key: typeof o.api_key === "string" ? o.api_key.trim() : undefined,
-    proxy_password: typeof o.proxy_password === "string" ? o.proxy_password.trim() : undefined,
+    proxy_password: proxyPassword,
   });
   const values = {} as SettingsPayload;
   for (const f of SETTINGS_FIELDS) {
     const isProxyField = f === "proxy_url" || f === "proxy_username" || f === "proxy_password";
+    const input = o[f];
     if (f === "max_output_tokens") {
       values[f] = parsedMaxOutputTokens !== undefined
         ? String(parsedMaxOutputTokens)
         : (saved[f] ?? "8192");
+    } else if (typeof input === "string") {
+      values[f] = f === "proxy_username" || f === "proxy_password" ? input : input.trim();
     } else {
-      values[f] = typeof o[f] === "string"
-        ? (o[f] as string).trim()
-        : isProxyField ? (saved[f] ?? "") : "";
+      values[f] = isProxyField ? (saved[f] ?? "") : "";
     }
   }
   if (Object.hasOwn(o, "proxy_enabled") && typeof o.proxy_enabled !== "boolean") {
@@ -83,37 +92,29 @@ async function handlePut(req: Request) {
   }
   values.proxy_enabled = typeof o.proxy_enabled === "boolean" ? o.proxy_enabled : Boolean(saved.proxy_enabled);
   let incomingBaseUrl: URL;
-  let savedTarget = "";
   try {
     incomingBaseUrl = parseHttpBaseUrl(values.base_url);
-    if (saved.base_url) savedTarget = parseHttpBaseUrl(saved.base_url).href.replace(/\/+$/u, "");
+    assertModelKeyForTarget(values.base_url, saved.base_url, values.api_key);
   } catch (error) {
     return NextResponse.json({
       error: error instanceof Error ? error.message : "Base URL 必须是有效的 HTTP 或 HTTPS 地址",
     }, { status: 400 });
   }
-  const targetChanged = Boolean(savedTarget) && incomingBaseUrl.href.replace(/\/+$/u, "") !== savedTarget;
-  if (targetChanged && (!values.api_key || values.api_key.startsWith(API_KEY_MASK_PREFIX))) {
-    return NextResponse.json({ error: "更换 Base URL 时必须重新填写 API Key" }, { status: 400 });
-  }
   values.api_key = resolveIncomingApiKey(values.api_key, saved.api_key);
-  values.proxy_password = resolveIncomingProxyPassword(values.proxy_password ?? "", saved.proxy_password ?? "");
-  if (values.proxy_enabled || values.proxy_url) {
-    try {
-      const normalized = normalizeProxyConfig({
-        enabled: values.proxy_enabled,
-        url: values.proxy_url,
-        username: values.proxy_username,
-        password: values.proxy_password,
-      });
-      values.proxy_url = normalized.url;
-      values.proxy_username = normalized.username;
-      values.proxy_password = normalized.password;
-    } catch (error) {
-      return NextResponse.json({
-        error: error instanceof Error ? error.message : "代理配置无效",
-      }, { status: 400 });
-    }
+  try {
+    const normalized = resolveFormProxyConfig({
+      enabled: values.proxy_enabled,
+      url: values.proxy_url,
+      username: values.proxy_username,
+      password: proxyPassword,
+    }, saved);
+    values.proxy_url = normalized.url;
+    values.proxy_username = normalized.username;
+    values.proxy_password = normalized.password;
+  } catch (error) {
+    return NextResponse.json({
+      error: error instanceof Error ? error.message : "代理配置无效",
+    }, { status: 400 });
   }
   writeSettings(values);
   const updated = readSettings();
@@ -131,9 +132,10 @@ async function handleSettingsRequest(req: Request, handler: () => Promise<Respon
   } catch (error) {
     if (!(error instanceof SettingsSecretError)) throw error;
     const requestId = logServerError(`${req.method} /api/settings`, error, { requestId: requestIdFrom(req), status: 500 });
-    return NextResponse.json({ error: error.message, requestId }, { status: 500 });
+    const code = req.method === "GET" && error instanceof UnreadableCredentialError ? UNREADABLE_CREDENTIAL_CODE : undefined;
+    return NextResponse.json({ error: error.message, requestId, code }, { status: 500 });
   }
 }
 
-export const GET = withRouteErrorHandling("GET /api/settings", (req) => handleSettingsRequest(req, handleGet));
+export const GET = withRouteErrorHandling("GET /api/settings", (req) => handleSettingsRequest(req, () => handleGet(req)));
 export const PUT = withRouteErrorHandling("PUT /api/settings", (req) => handleSettingsRequest(req, () => handlePut(req)));

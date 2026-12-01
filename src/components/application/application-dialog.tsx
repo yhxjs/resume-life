@@ -152,9 +152,11 @@ function ApplicationDialogContent({
         role: role.trim(),
         salary_range: salaryRange.trim(),
         stage,
-        batch_name: batchName.trim(),
+        ...(batchName !== initialData?.batch_name && { batch_name: batchName.trim() }),
         hiring_stage: hiringStage || (stage === "applied" ? "resume_screening" : null),
-        ...(requireTermination ? { terminal_stage: terminalStage as ApplicationTerminalStage, terminal_reason: terminalReason.trim() } : {}),
+        ...(requireTermination && { terminal_stage: terminalStage as ApplicationTerminalStage }),
+        ...(requireTermination && (initialData?.stage !== "rejected" || terminalReason !== initialData.terminal_reason)
+          && { terminal_reason: terminalReason.trim() }),
         resume_id: resumeId ? Number(resumeId) : null,
         resume_version_id: resumeId && resumeVersionId ? resumeVersionId : null,
         jd: jd.trim(),

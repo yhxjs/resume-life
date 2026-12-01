@@ -4,7 +4,10 @@ import { McpServer, type CallToolResult, type ServerContext, type ToolAnnotation
 import * as z from "zod/v4";
 import { assertOperationActive, isSqliteBusy, OperationTimeoutError, withOperationLimits, withSqliteLockBudget, withoutWaitingForLock } from "@/lib/operation-deadline";
 import { assertDataGeneration, withDataGenerationScope } from "@/lib/data-generation";
-import { dataGeneration, getDb } from "@/lib/db";
+import { dataGeneration, getDb, inTransaction, withReadSnapshot } from "@/lib/db";
+import { mcpWorkspaceBinding } from "@/lib/mcp-runtime";
+import { WORKFLOW_BINDING_META, WORKFLOW_RECEIPT_ONLY_META, WORKFLOW_WRITE_TOOLS } from "./workflow-binding.mjs";
+import { withMcpReceiptReplay } from "@/lib/mcp-receipt-replay";
 import { McpOperationError, classifyMcpError, type McpErrorCode } from "@/lib/mcp-errors";
 import { recordMcpOperation } from "@/lib/mcp-state";
 import { awaitFileExtraction } from "@/lib/mcp-file-extraction-state";
@@ -14,27 +17,13 @@ import { maintainMcpState } from "@/lib/mcp-generation";
 import { startMcpJob } from "@/lib/mcp-jobs";
 import { maintainMcpCache } from "@/lib/mcp-cache";
 import { MCP_JOB_OPERATIONS, recoverJobResult } from "./job-tools";
+import { inputWithinBudget, MCP_INPUT_MAX_CHARS } from "@/lib/mcp-input-budget";
+import { toolInputWithinBudget } from "@/lib/mcp-rebase-types";
+import { jobRequiredTools } from "./job-policy.mjs";
 
 type ToolConfig<T extends z.ZodType> = { title: string; description: string; inputSchema: T; annotations: ToolAnnotations };
 const schemaJson = (schema: ReturnType<typeof toolOutputSchema>) => z.toJSONSchema(schema);
 type Entry = { schema: z.ZodType; output: ReturnType<typeof toolOutputSchema>; outputJson: ReturnType<typeof schemaJson>; run: (input: unknown, ctx: ServerContext) => Promise<CallToolResult>; enabled: boolean; readOnly: boolean };
-
-function inputWithinBudget(input: unknown): boolean {
-  const pending: unknown[] = [input];
-  let count = 0;
-  while (pending.length) {
-    const value = pending.pop();
-    if (++count > 1_000) return false;
-    if (value && typeof value === "object") {
-      for (const item of Object.values(value)) {
-        pending.push(item);
-        if (pending.length + count > 1_000) return false;
-      }
-    }
-    if (pending.length + count > 1_000) return false;
-  }
-  return JSON.stringify(input).length <= 128_000;
-}
 
 /** Keep SDK discovery/transport; own tools/call so validation failures have the same machine contract. */
 export class McpTools {
@@ -66,10 +55,25 @@ export class McpTools {
   }
   serverModelsEnabled(): boolean { return this.config.llmEnabled; }
 
+  async replayReceipt(name: string, args: Record<string, unknown>, ctx: ServerContext) {
+    const entry = this.entries.get(name);
+    if (!entry?.enabled) throw new McpOperationError("FORBIDDEN", "原请求工具未获授权");
+    if (!WORKFLOW_WRITE_TOOLS.includes(name)) {
+      throw new McpOperationError("INVALID_ARGUMENT", "只支持查询业务写入工具的回执");
+    }
+    if (!toolInputWithinBudget(name, args)) throw new McpOperationError("INVALID_ARGUMENT", "原请求参数超过大小或结构上限");
+    const parsed = entry.schema.safeParse(args);
+    if (!parsed.success) throw new McpOperationError("INVALID_ARGUMENT", "原请求参数无效");
+    const result = await withMcpReceiptReplay(name, args, () => entry.run(parsed.data, ctx));
+    if (result.isError) throw new McpOperationError("INVALID_ARGUMENT", result.content.find(item => item.type === "text")?.text ?? "操作失败");
+    const text = result.content.find(item => item.type === "text");
+    const data: unknown = text?.type === "text" ? JSON.parse(text.text) : {};
+    return entry.output.parse({ ok: true, data, meta: { requestId: randomUUID(), durationMs: 0 } }).data;
+  }
+
   startJob(input: { operation: keyof typeof MCP_JOB_OPERATIONS; arguments: Record<string, unknown>; timeoutMs?: number }, ctx: ServerContext) {
     const entry = this.entries.get(input.operation);
-    const requiredTools: (keyof typeof toolAccess)[] = [...MCP_JOB_OPERATIONS[input.operation]];
-    if (input.operation === "capture_project_repository" && input.arguments.baselineCaptureKey !== undefined) requiredTools.push("get_repository_capture");
+    const requiredTools = jobRequiredTools(input.operation, input.arguments);
     if (input.operation === "extract_uploaded_file" && input.arguments.ocrMode === "vision" && !this.config.llmEnabled) throw new McpOperationError("FORBIDDEN", "视觉 OCR 需要显式启用服务端模型");
     if (!entry?.enabled || !requiredTools.every(name => this.permits(name))) throw new McpOperationError("FORBIDDEN", "任务操作或来源工具未获授权");
     if (!inputWithinBudget(input.arguments)) throw new McpOperationError("INVALID_ARGUMENT", "任务参数超过上限");
@@ -106,18 +110,34 @@ export class McpTools {
       const entry = this.entries.get(request.params.name);
       let errorCode: McpErrorCode | undefined;
       let databaseUsed = false;
+      let verifiedBinding: string | undefined;
       const timeout = new AbortController();
       const signal = AbortSignal.any([ctx.mcpReq.signal, timeout.signal]);
       const timer = setTimeout(() => timeout.abort(new OperationTimeoutError()), this.config.timeoutMs);
       timer.unref();
-      const meta = () => ({ requestId, durationMs: Math.max(0, Math.round(performance.now() - started)) });
+      const meta = () => ({ requestId, durationMs: Math.max(0, Math.round(performance.now() - started)),
+        ...(verifiedBinding ? { workspaceBinding: verifiedBinding } : {}) });
       const args = request.params.arguments ?? {};
+      const receiptOnly = request.params._meta?.[WORKFLOW_RECEIPT_ONLY_META];
+      const receiptProbe = request.params.name === "get_mcp_status" && args.requireReceiptReplay === true;
+      const replayMeta = receiptOnly === true ? { _meta: { [WORKFLOW_RECEIPT_ONLY_META]: true } } : {};
       const requestedTarget = args.applicationId ?? args.id ?? args.resumeId ?? args.draftId ?? args.parentId ?? args.questionId ?? args.interviewId ?? args.introId ?? args.projectId;
       let targetId = typeof requestedTarget === "number" && Number.isSafeInteger(requestedTarget) && requestedTarget > 0 ? requestedTarget : null;
       try {
         if (!entry) throw new McpOperationError("NOT_FOUND", "工具不存在");
         if (!entry.enabled) throw new McpOperationError("FORBIDDEN", "工具未获授权，请检查能力开关和工具白名单");
-        if (!inputWithinBudget(args)) throw new McpOperationError("INVALID_ARGUMENT", "工具参数超过大小或结构上限");
+        const expectedBinding = request.params._meta?.[WORKFLOW_BINDING_META];
+        if (expectedBinding !== undefined && (typeof expectedBinding !== "string" || !/^[a-f0-9]{64}$/.test(expectedBinding))) {
+          throw new McpOperationError("INVALID_ARGUMENT", "工作流绑定无效");
+        }
+        if (receiptOnly !== undefined && (receiptOnly !== true || entry.readOnly && !receiptProbe || expectedBinding === undefined)) {
+          throw new McpOperationError("INVALID_ARGUMENT", "回执恢复仅适用于绑定工作区的写入请求");
+        }
+        // The lookup wrapper adds four fields to an otherwise valid original request.
+        const withinBudget = receiptProbe && args.receiptLookup !== undefined
+          ? inputWithinBudget(args, 1005, MCP_INPUT_MAX_CHARS + 256)
+          : toolInputWithinBudget(request.params.name, args);
+        if (!withinBudget) throw new McpOperationError("INVALID_ARGUMENT", "工具参数超过大小或结构上限");
         const parsed = entry.schema.safeParse(args);
         if (!parsed.success) throw new McpOperationError("INVALID_ARGUMENT", "工具参数无效，请按工具 inputSchema 检查字段、类型和范围");
         const result = await withOperationLimits({ deadline: started + this.config.timeoutMs, signal }, async () => {
@@ -128,9 +148,18 @@ export class McpTools {
             // Cover the initial generation read and synchronous handler work even in rollback-journal mode.
             // Restore busy_timeout as soon as the handler yields; later async writes obtain a fresh budget.
             return await withSqliteLockBudget(db, () => withDataGenerationScope(async () => {
-              const value = await entry.run(parsed.data, { ...ctx, mcpReq: { ...ctx.mcpReq, signal } });
+              if (expectedBinding !== undefined) {
+                // Reads must not acquire the writer lock. Their identity and generation
+                // come from one snapshot; the scope also checks generation after awaits.
+                // Mutations retain the lock and validate again in each committing transaction.
+                const binding = entry.readOnly || receiptOnly ? withReadSnapshot(mcpWorkspaceBinding) : inTransaction(mcpWorkspaceBinding);
+                if (binding !== expectedBinding) throw new McpOperationError("CONFLICT", "工作流所属数据库实例或恢复世代已变化；请核对原记录");
+                verifiedBinding = expectedBinding;
+              }
+              const run = () => entry.run(parsed.data, { ...ctx, mcpReq: { ...ctx.mcpReq, signal } });
+              const value = await (receiptOnly && !receiptProbe ? withMcpReceiptReplay(request.params.name, args, run) : run());
               // Mutations validate in the committing transaction. Never retroactively time out a commit.
-              if (entry.readOnly) { assertDataGeneration(); assertOperationActive(); }
+              if (entry.readOnly || receiptOnly) { assertDataGeneration(); assertOperationActive(); }
               return value;
             }, dataGeneration(db)));
           } catch (error) {
@@ -144,7 +173,7 @@ export class McpTools {
         const data: unknown = text?.type === "text" ? JSON.parse(text.text) : {};
         if (data && typeof data === "object" && "id" in data && typeof data.id === "number" && Number.isSafeInteger(data.id)) targetId = data.id;
         const structuredContent = entry.output.parse({ ok: true, data, meta: meta() });
-        return this.server.server.projectCallToolResult({ ...result, structuredContent }, entry.outputJson);
+        return this.server.server.projectCallToolResult({ ...result, ...replayMeta, structuredContent }, entry.outputJson);
       } catch (error) {
         const retryable = error instanceof McpOperationError ? error.retryable : undefined;
         const failure = signal.aborted && retryable === undefined ? { code: timeout.signal.aborted ? "TIMEOUT" as const : "CANCELLED" as const,
@@ -152,7 +181,7 @@ export class McpTools {
         errorCode = failure.code;
         if (failure.code === "INTERNAL") logServerError("mcp.tool", error, { requestId });
         const structuredContent = { ok: false, error: { ...failure, retryable: retryable ?? (failure.code === "TIMEOUT" || failure.code === "BUSY") }, meta: meta() };
-        return this.server.server.projectCallToolResult({ isError: true, content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent }, entry?.outputJson);
+        return this.server.server.projectCallToolResult({ isError: true, content: [{ type: "text", text: JSON.stringify(structuredContent) }], ...replayMeta, structuredContent }, entry?.outputJson);
       } finally {
         clearTimeout(timer);
         // Unknown names are caller-controlled and must never become log text.

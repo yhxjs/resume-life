@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { logServerEvent } from "@/lib/server-errors";
@@ -62,6 +63,7 @@ if (process.env.RESUME_LIFE_DATA_DIR) {
 const DB_PATH = path.join(DATA_DIR, "resume-life.db");
 
 let db: DatabaseSync | null = null;
+const readOnlyScope = new AsyncLocalStorage<DatabaseSync>();
 
 function tightenPrivateDirectory(directory: string): void {
   if (process.platform !== "win32") fs.chmodSync(directory, 0o700);
@@ -121,8 +123,9 @@ function announceDataDirectory(opened: DatabaseSync, isNewDatabase: boolean): vo
 
 export function getDb(): DatabaseSync {
   if (db) {
+    // Generation checks must observe restores even while a handler reads an older snapshot.
     trackDataGeneration(db);
-    return db;
+    return readOnlyScope.getStore() ?? db;
   }
   if (process.env.NODE_ENV === "test" && !process.env.RESUME_LIFE_DATA_DIR) {
     throw new Error("测试进程必须显式设置 RESUME_LIFE_DATA_DIR 数据目录");
@@ -191,6 +194,8 @@ export function openReadOnlyDatabase(): DatabaseSync {
 
 /** 固定读取同一个 WAL 快照。关闭只读连接也会结束快照，包含异常退出的情况。 */
 export function withReadSnapshot<T>(read: (database: DatabaseSync) => T): T {
+  const current = readOnlyScope.getStore();
+  if (current) return read(current);
   const database = openReadOnlyDatabase();
   try {
     database.exec("BEGIN");
@@ -200,6 +205,26 @@ export function withReadSnapshot<T>(read: (database: DatabaseSync) => T): T {
   } finally {
     database.close();
   }
+}
+
+/** Run an entire async handler, including nested domain transactions, on one read-only WAL snapshot. */
+export async function withReadOnlyDbScope<T>(read: () => Promise<T>): Promise<T> {
+  const database = openReadOnlyDatabase();
+  try {
+    database.function("interview_epoch_ms", { directOnly: true }, interviewEpochMs);
+    database.exec("BEGIN");
+    const result = await readOnlyScope.run(database, read);
+    assertDataGeneration();
+    return result;
+  } finally {
+    database.close();
+  }
+}
+
+/** A nested read must also see its caller's uncommitted edits. */
+export function withCurrentReadSnapshot<T>(read: (database: DatabaseSync) => T): T {
+  const database = getDb();
+  return database.isTransaction ? read(database) : withReadSnapshot(read);
 }
 
 let txDepth = 0;
@@ -218,6 +243,10 @@ export function acquireCommandLock(key: string): (() => void) | null {
 /** 把多条写语句包进同一事务：任一步失败整体回滚，避免留下中间态；支持安全嵌套 */
 export function inTransaction<T>(fn: () => T): T {
   const database = getDb();
+  if (readOnlyScope.getStore()) {
+    assertOperationActive();
+    return fn();
+  }
   const isOuter = txDepth === 0;
   if (isOuter) {
     // IMMEDIATE 而非 deferred：事务内「先读后写」需要把共享锁升级为写锁，
@@ -257,10 +286,16 @@ export function dataGeneration(database: DatabaseSync = getDb()): string | null 
   return row?.data_generation ?? null;
 }
 
+/** Inspect an existing workspace without creating runtime data on an initial page request. */
+export function getExistingDb(): DatabaseSync | null {
+  if (process.env.NODE_ENV === "test" && !process.env.RESUME_LIFE_DATA_DIR) return null;
+  return db || fs.existsSync(DB_PATH) ? getDb() : null;
+}
+
 /** handler 等待请求体前冻结世代；尚无数据库时记录初始空世代，不创建运行数据。 */
 export function requestDataGeneration(): string | null {
-  if (process.env.NODE_ENV === "test" && !process.env.RESUME_LIFE_DATA_DIR) return null;
-  return db || fs.existsSync(DB_PATH) ? dataGeneration(getDb()) : null;
+  const database = getExistingDb();
+  return database ? dataGeneration(database) : null;
 }
 
 /** 转义 LIKE 通配符（配合 SQL 里的 ESCAPE '\' 使用），避免用户输入的 % _ 被当成通配符 */

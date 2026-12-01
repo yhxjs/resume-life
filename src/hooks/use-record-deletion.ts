@@ -22,7 +22,7 @@ export type DeletionPolicy = {
   readExisting: (id: number, signal: AbortSignal) => Promise<boolean>;
   validateExisting?: never;
 });
-type Command = Target & { controller: AbortController; policy: DeletionPolicy; checking: boolean; uncertain: boolean };
+type Command = Target & { controller: AbortController; policy: DeletionPolicy; headers?: HeadersInit; checking: boolean; uncertain: boolean };
 
 /** 删除串行执行；每次命令固定对象及协议，未确认结果只能只读核对。 */
 export function useRecordDeletion(policy: DeletionPolicy, onDeleted: (id: number) => void) {
@@ -77,7 +77,9 @@ export function useRecordDeletion(policy: DeletionPolicy, onDeleted: (id: number
       if (command.policy.readExisting) {
         exists = await command.policy.readExisting(command.id, command.controller.signal);
       } else {
-        const value = await jsonFetch<unknown>(`${command.policy.baseUrl}/${command.id}`, { signal: command.controller.signal, cache: "no-store" });
+        const value = await jsonFetch<unknown>(`${command.policy.baseUrl}/${command.id}`, {
+          signal: command.controller.signal, cache: "no-store", headers: command.headers,
+        });
         if (!isCurrent(command)) return;
         command.policy.validateExisting(value, command.id);
         exists = true;
@@ -99,9 +101,9 @@ export function useRecordDeletion(policy: DeletionPolicy, onDeleted: (id: number
     }
   }
 
-  async function remove(id: number, title: string) {
+  async function remove(id: number, title: string, headers?: HeadersInit) {
     if (!mounted.current || current.current || removed.current.has(id) || !Number.isSafeInteger(id) || id <= 0) return;
-    const command: Command = { id, title, policy, controller: new AbortController(), checking: false, uncertain: false };
+    const command: Command = { id, title, headers, policy, controller: new AbortController(), checking: false, uncertain: false };
     current.current = command;
     setTarget({ id, title });
     setPhase("confirming");
@@ -113,7 +115,9 @@ export function useRecordDeletion(policy: DeletionPolicy, onDeleted: (id: number
     if (!confirmed) { release(); return; }
     setPhase("deleting");
     try {
-      const result = await jsonFetch<unknown>(`${command.policy.baseUrl}/${id}`, { method: "DELETE", signal: command.controller.signal });
+      const result = await jsonFetch<unknown>(`${command.policy.baseUrl}/${id}`, {
+        method: "DELETE", signal: command.controller.signal, headers: command.headers,
+      });
       if (!isCurrent(command)) return;
       if (!result || typeof result !== "object" || Array.isArray(result) || (result as { ok?: unknown }).ok !== true) throw new Error("删除响应不完整");
       complete(command);

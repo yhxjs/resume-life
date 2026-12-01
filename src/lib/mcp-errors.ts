@@ -54,8 +54,10 @@ export function classifyMcpError(error: unknown): { code: McpErrorCode; message:
   if (error instanceof LlmInvalidJsonError) return { code: "MODEL_OUTPUT", message: "模型返回的内容不是有效 JSON，未保存业务资料" };
   if (error instanceof LlmResponseError && error.code !== "provider") return { code: "MODEL_OUTPUT", message: "模型没有返回完整可用的结果，未保存业务资料" };
   if (error instanceof LlmBusyError || (error instanceof LlmHttpError && error.status === 429)) return { code: "BUSY", message: "模型服务繁忙，请稍后重试" };
+  if (error instanceof LlmHttpError && error.status === 503) return { code: "BUSY", message: "模型服务暂不可用（HTTP 503），请稍后重试" };
   if (error instanceof LlmTimeoutError || (error instanceof LlmHttpError && (error.status === 408 || error.status === 504))) return { code: "TIMEOUT", message: "模型请求超时，请稍后重试" };
   if (error instanceof LlmHttpError && (error.status === 401 || error.status === 403)) return { code: "CONFIGURATION", message: "模型服务拒绝授权，请检查模型凭证与访问权限" };
+  if (error instanceof LlmHttpError && error.status === 404) return { code: "CONFIGURATION", message: "模型服务返回 HTTP 404，请核对模型设置中的 Base URL、API 格式和模型名称" };
   if (error instanceof SettingsSecretError) return { code: "CONFIGURATION", message: "无法读取模型凭证，请核对 MCP 与网页端的 RESUME_LIFE_SETTINGS_KEY" };
   if (error instanceof LlmConfigError) return { code: "CONFIGURATION", message: error.message };
   if (error instanceof ResumeNotFoundError || error instanceof ProjectNotFoundError) return { code: "NOT_FOUND", message: error.message };

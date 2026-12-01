@@ -1,8 +1,9 @@
-import { dropMcpRuntimeV14 } from "./mcp-runtime-fixture";
+import { dropMcpRuntimeV14, dropMcpRuntimeV17, dropMcpRuntimeV18 } from "./mcp-runtime-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CURRENT_DB_VERSION, initializeDatabase, validateDatabaseSchema } from "../db-schema";
 import { AUTOINCREMENT_TABLES, TABLES_CLEAR_ORDER } from "../backup";
+import { DEFAULT_CACHE_TTL_HOURS, readMcpCachePolicy } from "@/mcp/cache-config.mjs";
 
 let database: DatabaseSync;
 
@@ -13,10 +14,78 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   database.close();
 });
 
 describe("当前版本数据库契约", () => {
+  it("upgrades v17 and indexes interleaved generations without changing prior jobs", () => {
+    initializeDatabase(database);
+    dropMcpRuntimeV18(database);
+    database.exec(`PRAGMA user_version=17;
+      INSERT INTO runtime_state VALUES(1,'live');
+      INSERT INTO mcp_jobs(job_id,operation,request_key,input_hash,generation,required_tools,status,owner_token,owner_pid,lease_expires_at,deadline_at,created_at,updated_at)
+      SELECT column1,'export_resume',column1,'hash',column2,'[]','cancelled','owner',-1,'','','',''
+      FROM (VALUES ('one','old'),('two','live'),('three','older'))`);
+    initializeDatabase(database);
+    expect(database.prepare("SELECT job_id, invalidated FROM mcp_jobs ORDER BY rowid").all()).toEqual([
+      { job_id: "one", invalidated: 1 }, { job_id: "two", invalidated: 0 }, { job_id: "three", invalidated: 1 },
+    ]);
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: CURRENT_DB_VERSION });
+  });
+
+  it("upgrades v16 with chunk storage and preserves the last recorded job heartbeat", () => {
+    initializeDatabase(database);
+    dropMcpRuntimeV17(database);
+    database.exec(`PRAGMA user_version=16;
+      INSERT INTO mcp_creation_receipts VALUES ('rebase-base:resume','old-base','hash','initial',1,'2026-11-28T00:00:00.000Z');
+      INSERT INTO mcp_operation_results VALUES ('rebase-base:resume','old-base','{"id":1}');
+      INSERT INTO mcp_jobs(job_id,operation,request_key,input_hash,generation,required_tools,status,owner_token,owner_pid,lease_expires_at,deadline_at,created_at,updated_at)
+      VALUES('old-job','export_resume','old-job-key','hash','initial','[]','running','owner',-1,'2026-11-28T00:10:00.000Z','2026-11-28T01:00:00.000Z','2026-11-28T00:00:00.000Z','2026-11-28T00:05:00.000Z');`);
+    const result = database.prepare("SELECT * FROM mcp_operation_results").all();
+    expect(() => validateDatabaseSchema(database, 16)).not.toThrow();
+    initializeDatabase(database);
+    expect(() => validateDatabaseSchema(database)).not.toThrow();
+    expect(database.prepare("SELECT last_heartbeat_at FROM mcp_jobs").get()).toEqual({ last_heartbeat_at: "2026-11-28T00:05:00.000Z" });
+    expect(database.prepare("SELECT * FROM mcp_operation_results").all()).toEqual(result);
+    database.prepare("INSERT INTO mcp_operation_result_chunks VALUES ('rebase-base:resume','old-base',0,?)").run(Buffer.from("chunk"));
+    database.exec("DELETE FROM mcp_operation_results");
+    expect(database.prepare("SELECT * FROM mcp_operation_result_chunks").all()).toEqual([]);
+  });
+
+  it("rolls back all v17 additions when an existing database migration fails", () => {
+    initializeDatabase(database);
+    dropMcpRuntimeV17(database);
+    database.exec("PRAGMA user_version=16");
+    const before = database.prepare("SELECT * FROM sqlite_master ORDER BY name").all();
+    const execute = database.exec.bind(database);
+    vi.spyOn(database, "exec").mockImplementation(sql => {
+      if (sql === `PRAGMA user_version = ${CURRENT_DB_VERSION}`) throw new Error("v17 migration failed");
+      execute(sql);
+    });
+    expect(() => initializeDatabase(database)).toThrow("v17 migration failed");
+    expect(database.prepare("SELECT * FROM sqlite_master ORDER BY name").all()).toEqual(before);
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+  });
+
+  it.each([0, 15, 16, 17, 18])("opens v%s for Web use when optional MCP retention configuration is invalid", version => {
+    if (version > 0) {
+      initializeDatabase(database);
+      database.exec("INSERT INTO resumes(title,created_at,updated_at) VALUES ('保留草稿','','')");
+      if (version < 17) { dropMcpRuntimeV17(database); database.exec(`PRAGMA user_version=${version}`); }
+      if (version === 17) { dropMcpRuntimeV18(database); database.exec("PRAGMA user_version=17"); }
+      if (version === 15) database.exec("DROP TABLE mcp_cache_retention; PRAGMA user_version=15");
+      else database.exec("DELETE FROM mcp_cache_retention");
+    }
+    vi.stubEnv("RESUME_LIFE_MCP_CACHE_TTL_HOURS", "168h");
+    expect(() => initializeDatabase(database)).not.toThrow();
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: CURRENT_DB_VERSION });
+    expect(database.prepare("SELECT ttl_hours FROM mcp_cache_retention WHERE scope='legacy-policy'").get())
+      .toEqual({ ttl_hours: DEFAULT_CACHE_TTL_HOURS });
+    if (version > 0) expect(database.prepare("SELECT title FROM resumes").get()).toEqual({ title: "保留草稿" });
+    expect(() => readMcpCachePolicy()).toThrow("RESUME_LIFE_MCP_CACHE_TTL_HOURS");
+  });
+
   it("v13 upgrades atomically, preserves receipts and initializes a stable local identity and search epochs", () => {
     initializeDatabase(database);
     dropMcpRuntimeV14(database);
@@ -33,14 +102,14 @@ describe("当前版本数据库契约", () => {
     expect(database.prepare("SELECT revision FROM mcp_search_epochs WHERE domain='resume'").get()).toEqual({ revision: 1 });
     initializeDatabase(database);
     expect(database.prepare("SELECT instance_id FROM mcp_runtime_identity").get()).toEqual(identity);
-    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: CURRENT_DB_VERSION });
   });
 
   it("rolls back v13 migration completely on failure", () => {
     initializeDatabase(database); dropMcpRuntimeV14(database); database.exec("PRAGMA user_version=13");
     const before = database.prepare("SELECT * FROM sqlite_master ORDER BY name").all();
     const exec = database.exec.bind(database);
-    vi.spyOn(database, "exec").mockImplementation(sql => { if (sql === "PRAGMA user_version = 14") throw new Error("migration failed"); exec(sql); });
+    vi.spyOn(database, "exec").mockImplementation(sql => { if (sql === `PRAGMA user_version = ${CURRENT_DB_VERSION}`) throw new Error("migration failed"); exec(sql); });
     expect(() => initializeDatabase(database)).toThrow("migration failed");
     expect(database.prepare("SELECT * FROM sqlite_master ORDER BY name").all()).toEqual(before);
     expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
@@ -249,8 +318,18 @@ describe("当前版本数据库契约", () => {
     expect(database.prepare("SELECT * FROM sqlite_master ORDER BY name").all()).toEqual(before);
   });
 
-  it("创建完整 v14 结构并可重复打开，不回填或修改业务数据", () => {
-    expect(CURRENT_DB_VERSION).toBe(14);
+  it("从 v14 升级时不推测历史任务关联", () => {
+    initializeDatabase(database);
+    dropMcpRuntimeV17(database);
+    database.exec("DROP TABLE mcp_cache_retention; DROP TABLE mcp_job_record_links; PRAGMA user_version=14");
+    validateDatabaseSchema(database, 14);
+    initializeDatabase(database);
+    expect(database.prepare("SELECT * FROM mcp_job_record_links").all()).toEqual([]);
+    validateDatabaseSchema(database);
+  });
+
+  it("创建完整 v18 结构并可重复打开，不回填或修改业务数据", () => {
+    expect(CURRENT_DB_VERSION).toBe(18);
     initializeDatabase(database);
     database.exec("INSERT INTO resumes (id, title, created_at, updated_at) VALUES (1, '演示简历', '', '')");
     const before = database.prepare("SELECT * FROM resumes").all();

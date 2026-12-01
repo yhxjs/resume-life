@@ -4,6 +4,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_KEY_MASK_PREFIX } from "@/lib/settings";
+import { PROXY_PASSWORD_MASK_PREFIX } from "@/lib/proxy-config";
+import { UNREADABLE_CREDENTIAL_CODE, type CredentialField } from "@/lib/settings-constants";
 
 /**
  * API Key 在本地 SQLite 中加密存储；本用例守住读取解密后的出口脱敏。
@@ -69,11 +71,48 @@ describe("GET /api/settings 的密钥出口脱敏", () => {
   it("未配置密钥时返回空串，不会回退成任何形式的明文", async () => {
     expect((await callGetSettings()).api_key).toBe("");
   });
+
+  it("短凭证只返回可保留旧值的掩码", async () => {
+    const { writeSettings } = await import("@/lib/settings");
+    writeSettings({ api_key: "Ab12", proxy_password: "123" });
+    expect(await callGetSettings()).toMatchObject({ api_key: API_KEY_MASK_PREFIX, proxy_password: PROXY_PASSWORD_MASK_PREFIX });
+  });
 });
 
 describe("设置读取故障", () => {
+  it.each(["api_key", "proxy_password"] as const)("恢复表单仅标出失效的 %s，保存时保留其他字段", async (field: CredentialField) => {
+    const { GET, PUT } = await import("@/app/api/settings/route");
+    const { writeSettings, readSettings } = await import("@/lib/settings");
+    const { createSession, SESSION_COOKIE_NAME } = await import("@/lib/auth");
+    const endpoint = "http://127.0.0.1/api/settings";
+    writeSettings({ base_url: "https://model.invalid/v1", api_key: LIVE_KEY, proxy_password: "synthetic-password",
+      model_parse: "custom-parser", max_output_tokens: "1536", proxy_username: "custom-user" });
+    const initial = readSettings();
+    db!.prepare(`UPDATE settings SET ${field} = ? WHERE id = 1`).run("enc:v1:broken");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failure = await GET(new Request(endpoint));
+      expect(failure.status).toBe(500);
+      expect(await failure.json()).toMatchObject({ code: UNREADABLE_CREDENTIAL_CODE });
+      const response = await GET(new Request(`${endpoint}?recover=1`));
+      expect(response.status).toBe(200);
+      const { unreadableFields, ...form } = await response.json();
+      expect(unreadableFields).toEqual([field]);
+      expect(JSON.stringify(form)).not.toMatch(/enc:v1:|synthetic-password|sk-live-/);
+      const headers = { cookie: `${SESSION_COOKIE_NAME}=${createSession().token}`, "content-type": "application/json" };
+      const save = (body: unknown) => PUT(new Request(endpoint, { method: "PUT", headers, body: JSON.stringify(body) }));
+      expect((await save(form)).status).toBe(500);
+      const replacement = field === "api_key" ? "synthetic-new-key" : "";
+      expect((await save({ ...form, [field]: replacement })).status).toBe(200);
+      expect(readSettings()).toEqual({ ...initial, [field]: replacement });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it.each([
     ["/api/settings", "@/app/api/settings/route"],
+    ["/api/settings?recover=1", "@/app/api/settings/route"],
     ["/api/settings/configured", "@/app/api/settings/configured/route"],
   ])("%s 的数据库故障返回可关联的 500", async (pathname, modulePath) => {
     const originalPrepare = DatabaseSync.prototype.prepare;

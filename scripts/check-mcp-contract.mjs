@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { MCP_SERVER_VERSION, mcpPresets, toolAccess } from "../src/mcp/config.mjs";
 import { readContext } from "../examples/mcp/helpers.mjs";
+import { workflowToolDependencies } from "../src/mcp/workflow-permissions.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const destination = path.join(root, "docs/MCP-TOOLS.md");
@@ -37,13 +38,37 @@ try {
   // Check literal dependencies, including helper functions shared by tool handlers.
   for (const filename of fs.readdirSync(path.join(root, "src/mcp")).filter(name => name.endsWith(".ts") && !name.includes(".test."))) {
     const source = ts.createSourceFile(filename, fs.readFileSync(path.join(root, "src/mcp", filename), "utf8"), ts.ScriptTarget.Latest, true);
+    const helpers = new Map(), registrations = [];
     const visit = node => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) helpers.set(node.name.text, node.initializer);
+      if (ts.isFunctionDeclaration(node) && node.name) helpers.set(node.name.text, node);
+      if (ts.isCallExpression(node) && node.expression.getText(source) === "tools.register" && ts.isStringLiteral(node.arguments[0])) registrations.push(node);
       if (ts.isCallExpression(node) && node.expression.getText(source) === "requireReads") {
         for (const arg of node.arguments.slice(1)) if (ts.isStringLiteral(arg)) assert.equal(toolAccess[arg.text], "read", filename + " invalid read dependency " + arg.text);
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
+    // Prevent the CLI's preflight policy from silently lagging behind handler guards.
+    for (const registration of registrations) {
+      const actual = new Set(), inspected = new Set();
+      const collect = node => {
+        if (inspected.has(node)) return;
+        inspected.add(node);
+        if (ts.isCallExpression(node)) {
+          if (node.expression.getText(source) === "requireReads") {
+            const literals = arg => { if (ts.isStringLiteral(arg) && Object.hasOwn(toolAccess, arg.text)) actual.add(arg.text); ts.forEachChild(arg, literals); };
+            node.arguments.slice(1).forEach(literals);
+          } else if (ts.isIdentifier(node.expression) && helpers.has(node.expression.text)) collect(helpers.get(node.expression.text));
+        }
+        ts.forEachChild(node, collect);
+      };
+      collect(registration.arguments.at(-1));
+      const name = registration.arguments[0].text, unknown = Symbol("later workflow output");
+      const declared = new Set(workflowToolDependencies(name, { source: { kind: unknown, mode: unknown, material: { type: unknown } },
+        baselineCaptureKey: unknown, notebookId: unknown, uploadId: unknown, kind: unknown, workflowKind: unknown }));
+      for (const dependency of actual) assert.ok(dependency === name || declared.has(dependency), filename + ":" + name + " missing preflight dependency " + dependency);
+    }
   }
   const call = async (name, args) => {
     const response = await client.callTool({ name, arguments: args });
@@ -60,6 +85,9 @@ try {
       const schema = tools.find(tool => tool.name === step.tool).inputSchema;
       for (const required of schema.required ?? []) assert.ok(Object.hasOwn(step.inputs, required), flow.id + ":" + step.tool + ":" + required);
       for (const input of Object.keys(step.inputs)) assert.ok(Object.hasOwn(schema.properties ?? {}, input), flow.id + " unknown argument " + input);
+      for (const input of step.optionalInputs ?? []) {
+        assert.ok(Object.hasOwn(step.inputs, input) && !(schema.required ?? []).includes(input), flow.id + " invalid optional input " + input);
+      }
     }
   }
   const counts = Object.values(toolAccess).reduce((all, access) => ({ ...all, [access]: (all[access] ?? 0) + 1 }), {});

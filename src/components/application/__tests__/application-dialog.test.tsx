@@ -117,6 +117,22 @@ describe("ApplicationDialog 新建/编辑投递卡片", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("只改备注时不提交历史终止原因和批次", async () => {
+    const original: Application = { ...savedApplication, stage: "rejected", flow_status: "terminated", hiring_stage: "resume_screening",
+      terminal_stage: "resume_screening", terminal_reason: " archived reason\u00a0", batch_name: " historic batch " };
+    const updated = { ...original, notes: "new notes" };
+    const fallback = vi.mocked(jsonFetch).getMockImplementation()!;
+    vi.mocked(jsonFetch).mockImplementation(async (url, init) => init?.method === "PATCH" ? updated as never : fallback(url, init));
+    const { onSuccess } = renderDialog({ initialData: original });
+    fireEvent.change(screen.getByLabelText(/投递备注/), { target: { value: updated.notes } });
+    submit();
+    const patch = vi.mocked(jsonFetch).mock.calls.find(([, init]) => init?.method === "PATCH");
+    const fields = JSON.parse(String(patch?.[1]?.body));
+    expect(fields).not.toHaveProperty("terminal_reason");
+    expect(fields).not.toHaveProperty("batch_name");
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledExactlyOnceWith(updated));
+  });
+
   it("编辑态渲染既有数据与关闭按钮回调 onClose", async () => {
     const { onClose } = renderDialog({
       initialData: { id: 7, company: "阿里", role: "前端", stage: "interested" } as Application,

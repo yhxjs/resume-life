@@ -14,7 +14,7 @@ import { InlineError } from "@/components/common/inline-error";
 import { Loading, LoadError } from "@/components/common/ui-bits";
 import { LoadingOverlay } from "@/components/common/loading-overlay";
 import { jsonFetch } from "@/lib/fetcher";
-import { apiFetch } from "@/lib/api-fetch";
+import { apiFetch, workspaceHref } from "@/lib/api-fetch";
 import { btnGhost, btnPrimary } from "@/lib/ui";
 import type { ModuleData } from "@/lib/modules";
 import { errorMessage } from "@/lib/error-message";
@@ -67,7 +67,7 @@ export default function PrintPage() {
     if (issue.entryIndex !== undefined) target.set("entry", String(issue.entryIndex));
     if (issue.entryId) target.set("item", issue.entryId);
     if (issue.field) target.set("field", issue.field);
-    router.push(`/resumes/${params.id}#${target}`);
+    router.push(workspaceHref(`/resumes/${params.id}#${target}`));
   }
 
   useEffect(() => {
@@ -274,7 +274,7 @@ export default function PrintPage() {
       `}</style>
 
       <div className="no-print mb-4 flex flex-wrap items-center gap-2">
-        <Link href={`/resumes/${params.id}`} className={btnGhost}>
+        <Link href={workspaceHref(`/resumes/${params.id}`)} className={btnGhost}>
           ← 返回编辑
         </Link>
         <TemplatePicker value={template} customs={customs} onChange={switchTemplate} />

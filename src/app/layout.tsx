@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { requestDataGeneration } from "@/lib/db";
-import { DATA_GENERATION_META, INITIAL_DATA_GENERATION } from "@/lib/data-generation-contract";
+import { getExistingDb } from "@/lib/db";
+import { readWorkspaceIdentity } from "@/lib/mcp-runtime";
+import { DATA_GENERATION_META, INITIAL_DATA_GENERATION, WORKSPACE_BINDING_META } from "@/lib/data-generation-contract";
 // Geist 走本地 fontsource 包，中文使用系统字体，构建期不依赖在线下载
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
@@ -23,10 +24,14 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   await connection();
-  const generation = requestDataGeneration() ?? INITIAL_DATA_GENERATION;
+  const database = getExistingDb();
+  const workspace = database ? readWorkspaceIdentity(database) : null;
   return (
     <html lang="zh-CN" className="h-full antialiased">
-      <head><meta name={DATA_GENERATION_META} content={generation} /></head>
+      <head>
+        <meta name={DATA_GENERATION_META} content={workspace?.generation ?? INITIAL_DATA_GENERATION} />
+        {workspace && <meta name={WORKSPACE_BINDING_META} content={workspace.binding} />}
+      </head>
       <body className="flex min-h-full flex-col">
         <SiteNav />
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 sm:py-10 lg:py-12">

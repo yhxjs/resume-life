@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { openWorkflowStore } from "../../examples/mcp/workflow-store.mjs";
 import { runWorkflow, WORKFLOW_WRITE_TOOLS } from "../../examples/mcp/workflow-runner.mjs";
 import { toolAccess } from "./config.mjs";
@@ -45,7 +46,11 @@ it("executes prototype-named steps and resumes their persisted results without r
     expect(calls.mock.calls.some(([name]) => name === "create_application")).toBe(false);
     calls.mockClear();
     expect(await runWorkflow(calls, flow, { store })).toEqual(result);
-    expect(calls.mock.calls.map(([name]) => name)).toEqual(["get_mcp_status"]);
+    expect(calls.mock.calls).toEqual([
+      ["get_mcp_status"],
+      ["get_mcp_status", { requireWorkspaceBinding: true }, { workspaceBinding: store.get(flow.id)!.journal.binding }],
+      ["get_mcp_status", { requireWorkspaceBinding: true }, { workspaceBinding: store.get(flow.id)!.journal.binding }],
+    ]);
     expect((await client.call("list_applications")).items).toHaveLength(1);
   } finally { store.close(); await client.close(); }
 }, 30_000);
@@ -58,7 +63,7 @@ it("restarts an independent Agent after the server committed but before the resu
     import {runWorkflow} from ${JSON.stringify(pathToFileURL(path.resolve("examples/mcp/workflow-runner.mjs")).href)};
     const client=await ResumeLifeClient.connect(${JSON.stringify({ dataDirectory, preset: "collaboration" })});
     const store=openWorkflowStore(${JSON.stringify(journal)});
-    await runWorkflow(async(name,args)=>{const value=await client.call(name,args);if(name==='create_application')process.exit(73);return value;},${JSON.stringify(plan())},{store});`);
+    await runWorkflow(async(name,args,options)=>{const value=await client.call(name,args,options);if(name==='create_application')process.exit(73);return value;},${JSON.stringify(plan())},{store});`);
   const process = spawn(globalThis.process.execPath, [worker], { stdio: "ignore", windowsHide: true });
   expect((await once(process, "exit"))[0]).toBe(73);
   const client = await ResumeLifeClient.connect({ dataDirectory, preset: "collaboration" });
@@ -97,7 +102,7 @@ it.each([undefined, "4db8637d-47c7-4c63-b99e-30a0b30bfcd7"])("recovers a review 
       import {runWorkflow} from ${JSON.stringify(pathToFileURL(path.resolve("examples/mcp/workflow-runner.mjs")).href)};
       const client=await ResumeLifeClient.connect(${JSON.stringify({ dataDirectory, preset: "training" })});
       const store=openWorkflowStore(${JSON.stringify(journal)});
-      await runWorkflow(async(name,args)=>{const result=await client.call(name,args);if(name==='submit_review')process.exit(73);return result;},${JSON.stringify(flow)},{store});`);
+      await runWorkflow(async(name,args,options)=>{const result=await client.call(name,args,options);if(name==='submit_review')process.exit(73);return result;},${JSON.stringify(flow)},{store});`);
     const workerProcess = spawn(process.execPath, [worker], { stdio: "ignore", windowsHide: true });
     expect((await once(workerProcess, "exit"))[0]).toBe(73);
     store = openWorkflowStore(journal);
@@ -144,13 +149,81 @@ it("keeps immutable inputs and result references through preview/save interrupti
   } finally { await client.close(); store.close(); }
 }, 30_000);
 
+it.each([1, 2, 3])("preserves a successful journal when resume handshake %s fails", async failedHandshake => {
+  const client = await ResumeLifeClient.connect({ dataDirectory: path.join(directory, "data"), preset: "collaboration" });
+  const store = openWorkflowStore(path.join(directory, "journal.db"));
+  const flow = plan();
+  try {
+    const outcome = await client.runWorkflow(flow, { store });
+    const original = store.get(flow.id)!.journal;
+    let handshakes = 0;
+    const call = vi.fn<typeof client.call>(async (name, args, options) => {
+      if (name === "get_mcp_status" && ++handshakes === failedHandshake) {
+        throw Object.assign(new Error("disconnected during completed resume"), { code: "TRANSPORT" });
+      }
+      return client.call(name, args, options);
+    });
+    await expect(runWorkflow(call, flow, { store, resume: true, requireExplicitRetry: true })).rejects.toMatchObject({ code: "TRANSPORT" });
+    expect(store.get(flow.id)!.journal).toEqual(original);
+    expect(call.mock.calls.every(([name]) => name === "get_mcp_status")).toBe(true);
+    expect(await client.runWorkflow(flow, { store, resume: true, requireExplicitRetry: true })).toEqual(outcome);
+    expect(store.get(flow.id)!.journal).toEqual(original);
+    expect((await client.call("list_applications")).items).toHaveLength(1);
+  } finally { await client.close(); store.close(); }
+}, 30_000);
+
+it("preserves completion when the final checkpoint observer throws", async () => {
+  const client = await ResumeLifeClient.connect({ dataDirectory: path.join(directory, "data"), preset: "collaboration" });
+  const store = openWorkflowStore(path.join(directory, "journal.db"));
+  const flow = plan();
+  try {
+    await expect(client.runWorkflow(flow, { store, onCheckpoint: () => {
+      if (store.get(flow.id)!.journal.status === "succeeded") throw new Error("completion observer failed");
+    } })).rejects.toThrow("completion observer failed");
+    const completed = store.get(flow.id)!.journal;
+    expect(completed.status).toBe("succeeded");
+    expect(completed).not.toHaveProperty("error");
+    for (const step of Object.values(completed.steps)) expect(step).toMatchObject({ status: "succeeded" });
+    expect((await client.runWorkflow(flow, { store, resume: true, requireExplicitRetry: true })).status).toBe("succeeded");
+    expect(store.get(flow.id)!.journal).toEqual(completed);
+    expect((await client.call("list_applications")).items).toHaveLength(1);
+  } finally { await client.close(); store.close(); }
+}, 30_000);
+
+it.each(["missing-binding", "configuration-error"])("records resume discovery failure while preserving completed writes (%s)", async scenario => {
+  const client = await ResumeLifeClient.connect({ dataDirectory: path.join(directory, "data"), preset: "collaboration" });
+  const store = openWorkflowStore(path.join(directory, "journal.db"));
+  const flow = plan();
+  try {
+    expect((await client.runWorkflow(flow, { store, pauseAfter: "created" })).status).toBe("paused");
+    const original = store.get(flow.id)!.journal;
+    const discovery = vi.fn(async () => {
+      if (scenario === "configuration-error") throw Object.assign(new Error("discovery configuration failed"), { code: "CONFIGURATION" });
+      return {};
+    });
+    await expect(runWorkflow(discovery, flow, { store, resume: true, requireExplicitRetry: true })).rejects.toMatchObject({ code: "CONFIGURATION" });
+    expect(discovery).toHaveBeenCalledExactlyOnceWith("get_mcp_status");
+    expect(store.get(flow.id)).toMatchObject({ active: false, journal: {
+      binding: original.binding, status: "needs_attention", currentStep: null, error: { code: "CONFIGURATION", stepId: null }, steps: original.steps,
+    } });
+    const call = vi.fn(client.call.bind(client));
+    await expect(runWorkflow(call, flow, { store, resume: true, requireExplicitRetry: true })).rejects.toMatchObject({ code: "NEEDS_ATTENTION" });
+    expect(call).not.toHaveBeenCalled();
+    const result = await runWorkflow(call, flow, { store, resume: true, requireExplicitRetry: true, retryAttention: true });
+    expect(result.status).toBe("succeeded");
+    expect(store.get(flow.id)!.journal.steps.created).toEqual(original.steps.created);
+    expect(call.mock.calls.some(([name]) => name === "create_application")).toBe(false);
+    expect((await client.call("list_applications")).items).toHaveLength(1);
+  } finally { await client.close(); store.close(); }
+}, 30_000);
+
 it("checks the workspace binding after automatic reconnect before replaying a write", async () => {
   const first = await ResumeLifeClient.connect({ dataDirectory: path.join(directory, "first"), preset: "collaboration" });
   const second = await ResumeLifeClient.connect({ dataDirectory: path.join(directory, "second"), preset: "collaboration" });
   const store = openWorkflowStore(path.join(directory, "journal.db"));
   let current = first, disconnected = false;
-  const call = async (name: string, args?: object) => {
-    const result = await current.call(name, args);
+  const call: ResumeLifeClient["call"] = async (name, args, options) => {
+    const result = await current.call(name, args, options);
     if (name === "create_application" && !disconnected) {
       disconnected = true;
       throw Object.assign(new Error("lost response after commit"), { code: "ECONNRESET" });
@@ -168,14 +241,14 @@ it("checks the workspace binding after automatic reconnect before replaying a wr
   } finally { await first.close(); await second.close(); store.close(); }
 }, 30_000);
 
-it("marks argument binding failures as needs_attention while preserving completed writes", async () => {
+it("marks runtime result binding failures as needs_attention while preserving completed writes", async () => {
   const client = await ResumeLifeClient.connect({ dataDirectory: path.join(directory, "data"), preset: "collaboration" });
   const store = openWorkflowStore(path.join(directory, "journal.db"));
-  const flow = { ...plan(), steps: [...plan().steps, { id: "project", kind: "write", tool: "create_project", arguments: { name: "$input.missing" } }] };
+  const flow = { ...plan(), steps: [...plan().steps, { id: "project", kind: "write", tool: "create_project", arguments: { name: "$steps.created.missing" } }] };
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(client.runWorkflow(flow, { store })).rejects.toThrow("工作流变量未提供");
-      expect(store.list()).toMatchObject([{ status: "needs_attention" }]);
+      await expect(client.runWorkflow(flow, { store })).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: expect.stringContaining("工作流变量未提供") });
+      expect(store.get(flow.id)?.journal).toMatchObject({ status: "needs_attention", error: { code: "INVALID_ARGUMENT" } });
       expect((await client.call("list_applications")).items).toHaveLength(1);
       expect((await client.call("list_projects")).items).toHaveLength(0);
     }
@@ -221,8 +294,8 @@ it("resumes upload, completed extraction job and committed import across three c
     const client = await ResumeLifeClient.connect({ dataDirectory, preset: "collaboration" }), store = openWorkflowStore(filename);
     let interrupted = false;
     try {
-      await expect(runWorkflow(async (name, args) => {
-        const result = await client.call(name, args);
+      await expect(runWorkflow(async (name, args, options) => {
+        const result = await client.call(name, args, options);
         if (name === tool && !interrupted) { interrupted = true; throw Object.assign(new Error("lost client after server response"), { code: "FORBIDDEN", retryable: false }); }
         return result;
       }, flow, { store, pollMs: 20 })).rejects.toThrow("lost client");
@@ -241,6 +314,44 @@ it("resumes upload, completed extraction job and committed import across three c
     finally { journal.release(); }
   } finally { await client.close(); store.close(); }
 }, 40_000);
+
+it("revalidates a completed legacy export with its durable arguments before reading its result", async () => {
+  const dataDirectory = path.join(directory, "legacy-export");
+  const client = await ResumeLifeClient.connect({ dataDirectory, preset: "collaboration" });
+  const store = openWorkflowStore(path.join(directory, "legacy-export.db"));
+  const flow = { id: "legacy-export-recovery", steps: [
+    { id: "created", kind: "write", tool: "create_resume_draft", arguments: { title: "历史任务恢复" } },
+    { id: "source", kind: "context", tool: "get_resume_export_context", arguments: { source: { resumeId: "$steps.created.id" } } },
+    { id: "exported", kind: "job", tool: "export_resume", arguments: { source: { resumeId: "$steps.created.id" }, format: "markdown", expectedRevision: "$steps.source.revision" } },
+  ] };
+  try {
+    await expect(runWorkflow(client.call.bind(client), flow, { store, onCheckpoint: checkpoint => {
+      if ((checkpoint.steps.exported as { jobId?: string } | undefined)?.jobId) throw new Error("exit after durable job ID");
+    } })).rejects.toThrow("exit after durable job ID");
+    const saved = store.get(flow.id)!.journal.steps.exported;
+    const completed = await client.waitForJob(saved.jobId, { intervalMs: 20 });
+    expect(completed.job.status).toBe("succeeded");
+    const db = new DatabaseSync(path.join(dataDirectory, "resume-life.db"));
+    try {
+      expect(db.prepare("SELECT payload_json FROM mcp_jobs WHERE job_id=?").get(saved.jobId)).toEqual({ payload_json: null });
+      db.prepare("UPDATE mcp_jobs SET input_hash=? WHERE job_id=?")
+        .run(createHash("sha256").update(JSON.stringify(saved.arguments)).digest("hex"), saved.jobId);
+      expect(await client.call("get_mcp_job", { jobId: saved.jobId })).toMatchObject({
+        status: "succeeded", resultAvailable: false, resultUnavailableReason: "original_arguments_required",
+      });
+      const calls = vi.fn(client.call.bind(client));
+      const recovered = await runWorkflow(calls, flow, { store, resume: true });
+      expect(recovered.status).toBe("succeeded");
+      expect(recovered.results.exported).toEqual(completed.result);
+      expect(calls.mock.calls.filter(([name]) => name === "start_mcp_job")).toEqual([
+        ["start_mcp_job", { operation: "export_resume", arguments: saved.arguments }, { workspaceBinding: store.get(flow.id)!.journal.binding }],
+      ]);
+      expect(db.prepare("SELECT COUNT(*) AS count FROM mcp_jobs").get()).toEqual({ count: 1 });
+      expect(db.prepare("SELECT COUNT(*) AS count FROM mcp_creation_receipts WHERE tool='export_resume'").get()).toEqual({ count: 1 });
+      expect(fs.readdirSync(path.join(dataDirectory, "mcp-artifacts")).filter(file => file.endsWith(".json"))).toHaveLength(1);
+    } finally { db.close(); }
+  } finally { store.close(); await client.close(); }
+}, 30_000);
 
 it("retains conflicting preview inputs and never labels a stale save completed", async () => {
   const dataDirectory = path.join(directory, "data"), client = await ResumeLifeClient.connect({ dataDirectory, preset: "collaboration" });

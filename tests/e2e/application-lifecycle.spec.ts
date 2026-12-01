@@ -68,9 +68,10 @@ test("真实投递：批次筛选、终止表单、履历与重开口径一致",
 });
 
 test("已终止记录编辑批次和备注时保留当前归因", async ({ page }) => {
+  const historicalReason = " 岗位关闭 ";
   const terminated: Application = {
     id: 9001, company: "历史投递", role: "工程师", stage: "rejected", flow_status: "terminated",
-    batch_name: "", hiring_stage: "hr_interview", stage_changed_at: "2026-09-01T00:00:00.000Z", terminal_stage: "hr_interview", terminal_reason: "岗位关闭", terminal_at: "2026-09-01T00:00:00.000Z",
+    batch_name: "", hiring_stage: "hr_interview", stage_changed_at: "2026-09-01T00:00:00.000Z", terminal_stage: "hr_interview", terminal_reason: historicalReason, terminal_at: "2026-09-01T00:00:00.000Z",
     salary_range: "", resume_id: null, jd: "", interview_id: null, interview_series_id: null,
     next_interview_at: "", notes: "", created_at: "2026-09-01T00:00:00Z", updated_at: "2026-09-01T00:00:00Z",
     interviews: [], stage_history: [], preparation_tasks: [],
@@ -87,6 +88,6 @@ test("已终止记录编辑批次和备注时保留当前归因", async ({ page 
   await expect(dialog).toBeHidden();
   expect(api.applicationWrites).toHaveLength(1);
   expect(api.applicationWrites[0]).toMatchObject({ batch_name: "历史春招", notes: "保持终止归因" });
-  expect(api.applicationWrites[0]).toMatchObject({ terminal_stage: "hr_interview", terminal_reason: "岗位关闭" });
-  expect(api.applications()[0]).toMatchObject({ terminal_stage: "hr_interview", terminal_reason: "岗位关闭", stage_changed_at: "2026-09-01T00:00:00.000Z" });
+  expect(api.applicationWrites[0]).not.toHaveProperty("terminal_reason");
+  expect(api.applications()[0]).toMatchObject({ terminal_stage: "hr_interview", terminal_reason: historicalReason, stage_changed_at: "2026-09-01T00:00:00.000Z" });
 });

@@ -61,7 +61,7 @@ async function handlePost(req: Request) {
 
   let result: ReturnType<typeof validateGeneratedJdPortrait> = null;
   try {
-    result = validateGeneratedJdPortrait(JSON.parse(raw));
+    result = validateGeneratedJdPortrait(JSON.parse(raw), "required");
   } catch {
     // 无效 JSON 或结构不完整时由下方统一返回 502。
   }

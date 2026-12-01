@@ -1,12 +1,11 @@
 import { validateMutationOrigin } from "./api-origin";
 import { API_KEY_MASK_PREFIX, readSettings, type ApiFormat } from "./settings";
 import { VALID_API_FORMATS } from "./settings-constants";
-import { parseHttpBaseUrl } from "./model-base-url";
+import { normalizeBaseUrl, parseHttpBaseUrl } from "./model-base-url";
 export { parseHttpBaseUrl } from "./model-base-url";
 import {
-  normalizeProxyConfig,
-  resolveIncomingProxyPassword,
-  type ProxyConfig,
+  proxyFormPassword,
+  resolveFormProxyConfig,
 } from "./proxy-config";
 
 /** 浏览器可触发的设置写入口只接受同源 JSON；无 Origin 的本地脚本仍可使用。 */
@@ -14,11 +13,12 @@ export function assertTrustedSettingsRequest(request: Request): void {
   if (!validateMutationOrigin(request).ok) throw new Error("拒绝跨站设置请求");
 }
 
-function normalizedTarget(value: string): string {
-  const url = parseHttpBaseUrl(value);
-  url.hash = "";
-  url.search = "";
-  return url.href.replace(/\/+$/u, "");
+/** 表单探测和保存共用实际请求目标，换目标时须显式提供密钥。 */
+export function assertModelKeyForTarget(baseUrl: string, savedBaseUrl: string, incomingKey: string): void {
+  if (!savedBaseUrl || (incomingKey && !incomingKey.startsWith(API_KEY_MASK_PREFIX))) return;
+  if (normalizeBaseUrl(baseUrl) !== normalizeBaseUrl(savedBaseUrl)) {
+    throw new Error("更换 Base URL 时必须重新填写 API Key");
+  }
 }
 
 const PRIVATE_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".lan"];
@@ -71,26 +71,25 @@ export function readModelSettingsRequest(body: unknown) {
     if (typeof value !== "boolean") throw new Error("proxy_enabled 必须是布尔值");
     proxyEnabled = value;
   }
-  if (fields.api_format && !VALID_API_FORMATS.has(fields.api_format as ApiFormat)) {
+  const incomingFormat = fields.api_format?.trim() as ApiFormat | undefined;
+  if (incomingFormat !== undefined && !VALID_API_FORMATS.has(incomingFormat)) {
     throw new Error("api_format 不受支持");
   }
-  const saved = readSettings();
-  const baseUrl = (fields.base_url || saved.base_url).trim();
-  const incomingKey = (fields.api_key || "").trim();
-  const changedTarget = Boolean(fields.base_url && saved.base_url) && normalizedTarget(baseUrl) !== normalizedTarget(saved.base_url);
-  if (changedTarget && (!incomingKey || incomingKey.startsWith(API_KEY_MASK_PREFIX))) {
-    throw new Error("更换 Base URL 时必须重新填写 API Key");
-  }
-  const apiKey = (incomingKey && !incomingKey.startsWith(API_KEY_MASK_PREFIX) ? incomingKey : saved.api_key).trim();
+  const incomingKey = fields.api_key?.trim();
+  const proxyPassword = proxyFormPassword(fields.proxy_url, fields.proxy_password);
+  const saved = readSettings({ api_key: incomingKey, proxy_password: proxyPassword });
+  const baseUrl = (fields.base_url ?? saved.base_url).trim();
+  const apiKey = incomingKey === undefined || incomingKey.startsWith(API_KEY_MASK_PREFIX) ? saved.api_key.trim() : incomingKey;
   if (!baseUrl || !apiKey) throw new Error("请先填写 Base URL 和 API Key");
   parseHttpBaseUrl(baseUrl);
-  const format = (fields.api_format || saved.api_format || "openai_chat") as ApiFormat;
-  const model = (fields.model || "").trim() || saved.model_parse || saved.model_summary || saved.model_question || saved.model_evaluate;
-  const proxy: ProxyConfig = normalizeProxyConfig({
+  if (fields.base_url !== undefined) assertModelKeyForTarget(baseUrl, saved.base_url, incomingKey ?? "");
+  const format = incomingFormat ?? (saved.api_format || "openai_chat") as ApiFormat;
+  const model = fields.model?.trim() ?? (saved.model_parse || saved.model_summary || saved.model_question || saved.model_evaluate);
+  const proxy = resolveFormProxyConfig({
     enabled: proxyEnabled ?? Boolean(saved.proxy_enabled),
     url: fields.proxy_url ?? saved.proxy_url ?? "",
     username: fields.proxy_username ?? saved.proxy_username ?? "",
-    password: resolveIncomingProxyPassword(fields.proxy_password ?? "", saved.proxy_password ?? ""),
-  });
+    password: proxyPassword,
+  }, saved);
   return { baseUrl, apiKey, format, model, proxy };
 }

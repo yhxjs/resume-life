@@ -15,7 +15,7 @@ for (const width of [390, 1280]) {
     let providerCalls = 0;
     const report = {
       role: "合成前端开发",
-      must_skills: [{ name: "React", weight: 9, why: "岗位要求" }, { name: "TypeScript", weight: 8, why: "岗位要求" }, { name: "测试", weight: 7, why: "岗位要求" }],
+      must_skills: [{ name: "React", weight: 9, why: "核心职责：岗位要求" }, { name: "TypeScript", weight: 8, why: "相关能力：岗位多次提及" }, { name: "测试", weight: 7, why: "相关能力：岗位多次提及" }],
       followups: [{ topic: "组件设计", questions: ["如何划分组件职责？"] }],
       company_style: { style: "工程导向", signals: ["要求自动化测试"] },
     };

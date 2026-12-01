@@ -1,4 +1,4 @@
-import { RESUME_IMPORT_SESSION_KEY, SALARY_CREATION_STORAGE_KEY } from "./browser-draft-keys";
+import { RESUME_IMPORT_SESSION_KEY, RESUME_IMPORT_WORKSPACE_PREFIX, SALARY_CREATION_STORAGE_KEY } from "./browser-draft-keys";
 import { clearResumeDrafts, hasPendingResumeDrafts } from "./resume-save-queue-registry";
 import { clearStoredRepoPaths } from "./project-repo-paths-storage";
 import { CUSTOM_CLI_PROFILES_KEY } from "./custom-cli-storage";
@@ -10,7 +10,7 @@ function draftKeys(): string[] {
   const keys: string[] = [];
   for (let index = 0; index < sessionStorage.length; index++) {
     const key = sessionStorage.key(index);
-    if (key?.startsWith(DRAFT_PREFIX) || key === RESUME_IMPORT_SESSION_KEY || key === SALARY_CREATION_STORAGE_KEY) {
+    if (key?.startsWith(DRAFT_PREFIX) || key?.startsWith(RESUME_IMPORT_WORKSPACE_PREFIX) || key === RESUME_IMPORT_SESSION_KEY || key === SALARY_CREATION_STORAGE_KEY) {
       keys.push(key);
     }
   }

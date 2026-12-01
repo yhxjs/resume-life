@@ -9,22 +9,25 @@ import { useRouter } from "next/navigation";
 import { jsonFetch } from "@/lib/fetcher";
 import { btnGhost, btnPrimary, inputCls } from "@/lib/ui";
 import { errorMessage } from "@/lib/error-message";
-import { readResumeList, type ResumeListItem } from "@/lib/resume-history";
+import { readResumeList, readResumeListBinding, type ResumeListItem } from "@/lib/resume-history";
 import { useResumeDeletion } from "@/hooks/use-resume-deletion";
+import { workspaceHref } from "@/lib/api-fetch";
+import { WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
+import { downloadDirectoryMarkdown } from "@/lib/resume-export-client";
 
 export default function ResumesPage() {
   const router = useRouter();
-  const [items, setItems] = useState<ResumeListItem[] | null>(null);
+  const [directory, setDirectory] = useState<{ items: ResumeListItem[]; binding: string } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [copyingId, setCopyingId] = useState<number | null>(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadRequest, setLoadRequest] = useState<{ binding?: string }>({});
   const titleRef = useRef(title);
   const pageSession = useRef<AbortController | null>(null);
   const mutation = useRef<"create" | "copy" | null>(null);
   const deletion = useResumeDeletion(retryLoad);
-  const visibleItems = items?.filter(item => !deletion.deletedIds.has(item.id)) ?? null;
+  const visibleItems = directory?.items.filter(item => !deletion.deletedIds.has(item.id)) ?? [];
   const locked = creating || copyingId !== null || deletion.busy;
 
   useLayoutEffect(() => {
@@ -36,15 +39,22 @@ export default function ResumesPage() {
   function retryLoad() {
     if (!pageSession.current || pageSession.current.signal.aborted) return;
     setLoadError("");
-    setLoadAttempt((attempt) => attempt + 1);
+    setLoadRequest({ binding: directory?.binding });
   }
 
   useEffect(() => {
     const controller = new AbortController();
-    jsonFetch<unknown>("/api/resumes", { signal: controller.signal, cache: "no-store" })
+    let binding: string;
+    jsonFetch<unknown>("/api/resumes", {
+      signal: controller.signal, cache: "no-store",
+      headers: loadRequest.binding ? { [WORKSPACE_BINDING_HEADER]: loadRequest.binding } : undefined,
+    }, headers => {
+      binding = readResumeListBinding(headers);
+      if (loadRequest.binding && binding !== loadRequest.binding) throw new Error("简历目录所属工作区已改变，请重新打开目录");
+    })
       .then((data) => {
         if (!controller.signal.aborted) {
-          setItems(readResumeList(data));
+          setDirectory({ items: readResumeList(data), binding });
           setLoadError("");
         }
       })
@@ -54,22 +64,22 @@ export default function ResumesPage() {
     return () => {
       controller.abort();
     };
-  }, [loadAttempt]);
+  }, [loadRequest]);
 
   async function create() {
     const session = pageSession.current; const name = titleRef.current.trim();
-    if (!session || !isCurrent(session) || mutation.current || !deletion.canStart() || !name) return;
+    if (!directory || !session || !isCurrent(session) || mutation.current || !deletion.canStart() || !name) return;
     mutation.current = "create";
     setCreating(true);
     try {
       const data = await jsonFetch<{ id: number }>("/api/resumes", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", [WORKSPACE_BINDING_HEADER]: directory.binding },
         body: JSON.stringify({ title: name }), signal: session.signal,
       });
       if (!isCurrent(session)) return;
       if (!data || !Number.isSafeInteger(data.id) || data.id <= 0) throw new Error("创建简历响应不完整，请先核对简历目录再决定是否重新创建");
-      router.push(`/resumes/${data.id}`);
+      router.push(workspaceHref(`/resumes/${data.id}`, directory.binding));
     } catch (err) {
       if (!isCurrent(session)) return;
       await alertDialog({ title: "创建失败", message: errorMessage(err), signal: session.signal });
@@ -81,11 +91,13 @@ export default function ResumesPage() {
 
   async function copyResume(id: number) {
     const session = pageSession.current;
-    if (!session || !isCurrent(session) || mutation.current || !deletion.canStart() || !visibleItems?.some(item => item.id === id)) return;
+    if (!directory || !session || !isCurrent(session) || mutation.current || !deletion.canStart() || !visibleItems.some(item => item.id === id)) return;
     mutation.current = "copy";
     setCopyingId(id);
     try {
-      const data = await jsonFetch<{ id: number }>(`/api/resumes/${id}/copy`, { method: "POST", signal: session.signal });
+      const data = await jsonFetch<{ id: number }>(`/api/resumes/${id}/copy`, {
+        method: "POST", signal: session.signal, headers: { [WORKSPACE_BINDING_HEADER]: directory.binding },
+      });
       if (!isCurrent(session)) return;
       if (!data || !Number.isSafeInteger(data.id) || data.id <= 0 || data.id === id) throw new Error("复制简历响应不完整，请先核对简历目录再决定是否重新复制");
       retryLoad();
@@ -97,10 +109,20 @@ export default function ResumesPage() {
     }
   }
 
+  async function downloadMarkdown(id: number) {
+    const session = pageSession.current;
+    if (!directory || !session || !isCurrent(session)) return;
+    try {
+      await downloadDirectoryMarkdown(id, directory.binding, session.signal);
+    } catch (err) {
+      if (isCurrent(session)) await alertDialog({ title: "导出失败", message: errorMessage(err), signal: session.signal });
+    }
+  }
+
   function remove(id: number) {
-    if (mutation.current || !deletion.canStart()) return;
-    const item = visibleItems?.find(item => item.id === id);
-    if (item) void deletion.remove(item);
+    if (!directory || mutation.current || !deletion.canStart()) return;
+    const item = visibleItems.find(item => item.id === id);
+    if (item) void deletion.remove(item, directory.binding);
   }
 
   return (
@@ -112,8 +134,8 @@ export default function ResumesPage() {
             针对不同目标岗位并存多份定制简历；六大模块结构化维护，支持 PDF/Word 智能解析与打印级导出。
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <Link href="/resumes/import" className={btnGhost}>
+        {directory && (
+          <Link href={workspaceHref("/resumes/import", directory.binding)} className={btnGhost}>
             <svg
               viewBox="0 0 20 20"
               fill="currentColor"
@@ -125,7 +147,7 @@ export default function ResumesPage() {
             </svg>
             <span>导入已有简历 (PDF/Word)</span>
           </Link>
-        </div>
+        )}
       </div>
 
       {/* 快速新建简历横幅 */}
@@ -150,7 +172,7 @@ export default function ResumesPage() {
           <button
             className={btnPrimary}
             onClick={create}
-            disabled={locked || !title.trim()}
+            disabled={locked || !directory || !title.trim()}
           >
             {creating ? "创建中…" : "立即创建"}
           </button>
@@ -159,12 +181,12 @@ export default function ResumesPage() {
 
       {loadError && <LoadError message={`简历列表加载失败：${loadError}`} onRetry={retryLoad} />}
       <ToolHistoryDeletionFeedback deletion={deletion} deletingLabel="正在删除简历及关联记录…" />
-      {visibleItems === null ? (
+      {directory === null ? (
         !loadError && <Loading label="加载简历列表中…" />
       ) : visibleItems.length === 0 ? (
         <Empty
           action={
-            <Link href="/resumes/import" className={btnPrimary}>
+            <Link href={workspaceHref("/resumes/import", directory.binding)} className={btnPrimary}>
               导入 PDF / Word 简历
             </Link>
           }
@@ -188,7 +210,7 @@ export default function ResumesPage() {
                   <button type="button" className={btnGhost} disabled={locked} onClick={() => copyResume(item.id)}>
                     {copyingId === item.id ? "复制中…" : "复制当前草稿"}
                   </button>
-                  {!!item.versions?.length && <Link href={`/resumes/${item.id}/versions`} className="text-sm text-primary underline">查看历史版本（{item.versions.length}）</Link>}
+                  {!!item.versions?.length && <Link href={workspaceHref(`/resumes/${item.id}/versions`, directory.binding)} className="text-sm text-primary underline">查看历史版本（{item.versions.length}）</Link>}
                 </div>
               </article>
             ) : (
@@ -207,7 +229,7 @@ export default function ResumesPage() {
                   <div className="flex items-start justify-between pr-14">
                     <div>
                       <Link
-                        href={`/resumes/${item.id}`}
+                        href={workspaceHref(`/resumes/${item.id}`, directory.binding)}
                         className="font-serif text-base sm:text-lg font-bold text-ink hover:text-primary transition-colors line-clamp-1"
                       >
                         {item.title}
@@ -215,7 +237,7 @@ export default function ResumesPage() {
                       <p className="mt-1 font-mono text-[11px] text-faint">
                         最后修改：{new Date(item.updated_at).toLocaleString()}
                       </p>
-                      <Link className="mt-2 inline-block text-xs text-primary underline underline-offset-4" href={`/resumes/${item.id}/versions`}>
+                      <Link className="mt-2 inline-block text-xs text-primary underline underline-offset-4" href={workspaceHref(`/resumes/${item.id}/versions`, directory.binding)}>
                         {item.versions?.length ? `版本树 · ${item.versions.length} 个已发布版本` : "版本树 · 尚未发布"}
                       </Link>
                     </div>
@@ -254,21 +276,21 @@ export default function ResumesPage() {
                       {copyingId === item.id ? "复制中…" : "复制"}
                     </button>
                     <Link
-                      href={`/resumes/${item.id}/print`}
+                      href={workspaceHref(`/resumes/${item.id}/print`, directory.binding)}
                       target="_blank"
                       className="text-muted hover:text-ink font-medium px-2 py-1 rounded hover:bg-surface transition-colors"
                       title="打开打印与 PDF 导出视图"
                     >
                       导出 PDF
                     </Link>
-                    <a
-                      href={`/api/resumes/${item.id}/export`}
-                      download
+                    <button
+                      type="button"
+                      onClick={() => void downloadMarkdown(item.id)}
                       className="text-muted hover:text-ink font-medium px-2 py-1 rounded hover:bg-surface transition-colors"
                       title="导出为 Markdown (.md) 文件"
                     >
                       导出 MD
-                    </a>
+                    </button>
                     <button
                       type="button"
                       onClick={() => remove(item.id)}
@@ -281,7 +303,7 @@ export default function ResumesPage() {
                   </div>
 
                   <Link
-                    href={`/resumes/${item.id}`}
+                    href={workspaceHref(`/resumes/${item.id}`, directory.binding)}
                     className="inline-flex items-center gap-1 font-serif font-bold text-primary hover:underline"
                   >
                     <span>进入工作台精修</span>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { DatabaseSync } from "node:sqlite";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -58,6 +59,90 @@ async function finished(id: string) {
   return job!;
 }
 
+const receiptOperations = ["export_resume", "export_portfolio", "capture_project_repository"] as const;
+
+it("reads live and completed jobs and completed results while another connection writes", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const args = await exportInput("read-under-write-lock");
+  const completed = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: args });
+  expect((await finished(completed.jobId)).status).toBe("succeeded");
+  const result = await ok("get_mcp_job_result", { jobId: completed.jobId });
+  const liveId = "f".repeat(64), time = new Date().toISOString(), future = new Date(Date.now() + 120_000).toISOString();
+  db.prepare(`INSERT INTO mcp_jobs(job_id,operation,request_key,input_hash,generation,payload_json,required_tools,status,owner_token,owner_pid,lease_expires_at,deadline_at,created_at,updated_at)
+    VALUES(?,'export_resume','uncommitted-live-job','uncommitted','initial','{}','["get_resume","get_resume_export_context"]','running','live-owner',?,?,?,?,?)`)
+    .run(liveId, process.pid, future, future, time, time);
+  const writer = new DatabaseSync(path.join(directory, "resume-life.db"));
+  db.exec("PRAGMA busy_timeout=1");
+  writer.exec("BEGIN IMMEDIATE");
+  try {
+    expect(await ok("get_mcp_job", { jobId: liveId })).toMatchObject({ status: "running", resultAvailable: false });
+    expect(await ok("get_mcp_job", { jobId: completed.jobId })).toMatchObject({ status: "succeeded", resultAvailable: true });
+    const listed = await ok<{ items: Job[] }>("list_mcp_jobs");
+    expect(listed.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ jobId: liveId, status: "running" }),
+      expect.objectContaining({ jobId: completed.jobId, status: "succeeded" }),
+    ]));
+    expect(await ok("get_mcp_job_result", { jobId: completed.jobId })).toEqual(result);
+    await connect(new Set(["get_mcp_job", "get_mcp_job_result", "list_mcp_jobs", "get_resume"]), false);
+    await fails("get_mcp_job", { jobId: liveId }, "FORBIDDEN");
+    await fails("get_mcp_job_result", { jobId: completed.jobId }, "FORBIDDEN");
+    expect(await ok("list_mcp_jobs")).toMatchObject({ items: [] });
+  } finally { writer.exec("ROLLBACK"); writer.close(); }
+});
+
+async function receiptOperationInput(operation: typeof receiptOperations[number], key: string): Promise<Bag> {
+  if (operation === "export_resume") {
+    const input = await exportInput(key);
+    return { source: input.source, format: input.format, expectedRevision: input.expectedRevision, idempotencyKey: key };
+  }
+  if (operation === "export_portfolio") {
+    const options = { resumeId: 1, selectedProjects: [] };
+    return { options, expectedRevision: (await ok<{ revision: string }>("get_portfolio_context", { options })).revision, idempotencyKey: key };
+  }
+  const repo = path.join(directory, "terminal-job-repo");
+  fs.mkdirSync(repo); fs.writeFileSync(path.join(repo, "package.json"), '{"name":"terminal-job-fixture"}');
+  vi.stubEnv("RESUME_LIFE_MCP_REPO_ROOTS", JSON.stringify([repo]));
+  db.exec("INSERT INTO projects(id,name,created_at,updated_at) VALUES(1,'任务仓库','','')");
+  return { projectId: 1, repositoryIndex: 0,
+    expectedCatalogRevision: (await ok<{ revision: string }>("get_repository_catalog")).revision,
+    expectedProjectRevision: (await ok<{ revision: string }>("get_project_material_context", { projectId: 1 })).revision, idempotencyKey: key };
+}
+
+it.each(receiptOperations)("does not restart %s from a terminal or abandoned job key", async operation => {
+  const { startMcpJob, cancelMcpJob } = await import("@/lib/mcp-jobs");
+  const input = await receiptOperationInput(operation, "terminal-job-fixture");
+  const work = vi.spyOn(await import("@/lib/mcp-work-leases"), "withMcpWorkLease");
+  const run = vi.fn(async () => ({ id: 1 }));
+  for (const state of ["cancelled", "failed", "interrupted", "succeeded", "deadline", "lease", "owner"]) {
+    const args = { ...input, idempotencyKey: `${operation}-${state}` };
+    const job = startMcpJob({ operation, payload: args, requiredTools: [], timeoutMs: 30_000 }, run);
+    cancelMcpJob(job.jobId, allowed);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    db.prepare("UPDATE mcp_jobs SET status=?,deadline_at=?,lease_expires_at=?,owner_pid=? WHERE job_id=?")
+      .run(["deadline", "lease", "owner"].includes(state) ? "running" : state,
+        state === "deadline" ? "2000-01-01" : "2099-01-01", state === "lease" ? "2000-01-01" : "2099-01-01", state === "owner" ? -1 : process.pid, job.jobId);
+    expect((await client.callTool({ name: operation, arguments: args })).structuredContent)
+      .toMatchObject({ ok: false, error: { code: "CONFLICT", retryable: false } });
+  }
+  expect(work).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_creation_receipts").get()).toEqual({ n: 0 });
+});
+
+it.each(receiptOperations)("executes %s in a running job and replays its receipt across terminal states", async operation => {
+  const input = await receiptOperationInput(operation, "terminal-job-replay");
+  const job = await ok<Job>("start_mcp_job", { operation, arguments: input });
+  expect(await finished(job.jobId)).toMatchObject({ status: "succeeded", resultAvailable: true });
+  const result = JSON.parse((await ok<{ text: string }>("get_mcp_job_result", { jobId: job.jobId })).text);
+  const work = vi.spyOn(await import("@/lib/mcp-work-leases"), "withMcpWorkLease");
+  for (const status of ["cancelled", "failed", "interrupted", "succeeded"]) {
+    db.prepare("UPDATE mcp_jobs SET status=?,payload_json=NULL,result_json=NULL,lease_expires_at='2000-01-01' WHERE job_id=?").run(status, job.jobId);
+    expect(await ok(operation, input)).toEqual(result);
+  }
+  expect(work).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_creation_receipts").get()).toEqual({ n: 1 });
+});
+
 it("reconnects to one persisted export and reads its exact result without relaunching it", async () => {
   const input = await exportInput();
   const first = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input });
@@ -104,6 +189,23 @@ it("checks the original synchronous receipt before recovering a new asynchronous
   expect(await ok("start_mcp_job", { operation: "export_resume", arguments: input })).toMatchObject({ status: "succeeded", resultAvailable: true });
 });
 
+it("returns a synchronous commit without dispatching its worker when caching its job descriptor is busy", async () => {
+  const input = await exportInput(), exported = await ok("export_resume", input);
+  const exporter = await import("@/lib/mcp-resume-export");
+  const cache = await import("@/lib/mcp-cache"), { McpOperationError } = await import("@/lib/mcp-errors");
+  const checkCapacity = cache.assertMcpCacheCapacity;
+  vi.spyOn(cache, "assertMcpCacheCapacity").mockImplementation((...args) => {
+    if (args[1] === 0) throw new McpOperationError("BUSY", "temporary cache pressure");
+    checkCapacity(...args);
+  });
+  const run = vi.spyOn(exporter, "exportMcpResume");
+  const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input });
+  expect(job).toMatchObject({ status: "succeeded", resultAvailable: true });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(run).not.toHaveBeenCalled();
+  expect(JSON.parse((await ok<{ text: string }>("get_mcp_job_result", { jobId: job.jobId })).text)).toEqual(exported);
+});
+
 it("enforces operation and source permissions on submission, lookup, result and cancellation", async () => {
   const input = await exportInput();
   const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input }); await finished(job.jobId);
@@ -115,6 +217,76 @@ it("enforces operation and source permissions on submission, lookup, result and 
   await connect(new Set(["get_mcp_job", "get_mcp_job_result", "cancel_mcp_job", "get_resume", "get_resume_export_context"]));
   expect(await ok("get_mcp_job", { jobId: job.jobId })).toMatchObject({ status: "succeeded" });
   await fails("cancel_mcp_job", { jobId: job.jobId }, "FORBIDDEN");
+});
+
+it("settles authorized jobs before reading every visible progress row from one snapshot", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const writer = new DatabaseSync(path.join(directory, "resume-life.db"));
+  const time = "2020-01-01T00:00:00.000Z";
+  const insert = db.prepare(`INSERT INTO mcp_jobs(job_id,operation,request_key,input_hash,generation,required_tools,status,owner_token,owner_pid,lease_expires_at,deadline_at,created_at,updated_at)
+    VALUES(?,'export_resume',?,'unused','initial',?,?,'owner',?,'2099-01-01',?,?,?)`);
+  const ids = ["1", "2", "3", "4"].map(n => n.repeat(64));
+  for (const [index, id] of ids.entries()) {
+    insert.run(id, `page-job-${index}`, index === 0 ? '["get_resume"]' : '[]', index < 2 ? "running" : "cancelled", process.pid, time, time, time);
+    db.prepare("INSERT INTO mcp_job_progress(job_id,phase,completed,total,unit,updated_at) VALUES(?,'rendering',0,1,'bytes',?)").run(id, time);
+  }
+  await connect(new Set(["list_mcp_jobs"]));
+  const readers = new Set<DatabaseSync>();
+  const original = DatabaseSync.prototype.prepare;
+  vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
+    if (sql.includes("FROM mcp_job_progress WHERE job_id=?") && this !== db && this !== writer) {
+      if (readers.size === 0) writer.exec("UPDATE mcp_job_progress SET completed=1");
+      readers.add(this);
+    }
+    return original.call(this, sql);
+  });
+  try {
+    const page = await ok<{ items: (Job & { progress: { completed: number } })[] }>("list_mcp_jobs");
+    expect(page.items.map(job => [job.jobId, job.status, job.progress.completed])).toEqual([
+      [ids[3], "cancelled", 0], [ids[2], "cancelled", 0], [ids[1], "failed", 0],
+    ]);
+    expect(readers.size).toBe(1);
+    expect(db.prepare("SELECT status FROM mcp_jobs ORDER BY rowid LIMIT 2").all()).toEqual([{ status: "running" }, { status: "failed" }]);
+    expect(db.prepare("SELECT MIN(completed) AS completed FROM mcp_job_progress").get()).toEqual({ completed: 1 });
+  } finally { writer.close(); }
+});
+
+it("pages every job within the transport budget and advances past unauthorized scans", async () => {
+  const expected: string[] = [];
+  for (let index = 0; index < 50; index++) {
+    const input = await exportInput(`page-${String(index).padStart(59, "0")}`);
+    const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input });
+    await finished(job.jobId);
+    expected.unshift(job.jobId);
+  }
+  type JobPage = { items: Job[]; nextCursor: string | null };
+  const first = await ok<JobPage>("list_mcp_jobs", { limit: 50 });
+  expect(first.items.length).toBeGreaterThan(20);
+  expect(first.items.length).toBeLessThan(50);
+  expect(first.nextCursor).not.toBeNull();
+  expect(JSON.stringify(first).length).toBeLessThan(24_000);
+  const collected = first.items.map(job => job.jobId);
+  let cursor: string | null = first.nextCursor;
+  while (cursor) {
+    const page: JobPage = await ok<JobPage>("list_mcp_jobs", { limit: 50, cursor });
+    expect(page.nextCursor).not.toBe(cursor);
+    collected.push(...page.items.map(job => job.jobId));
+    cursor = page.nextCursor;
+  }
+  expect(collected).toEqual(expected);
+
+  db.exec("UPDATE mcp_jobs SET required_tools=CASE WHEN rowid>40 THEN '[\"get_resume\"]' ELSE '[]' END");
+  await connect(new Set(["list_mcp_jobs"]));
+  expect(await ok<JobPage>("list_mcp_jobs", { limit: 10 })).toEqual({ items: [], nextCursor: "41" });
+  const visible: string[] = [];
+  cursor = "41";
+  while (cursor) {
+    const page: JobPage = await ok<JobPage>("list_mcp_jobs", { limit: 50, cursor });
+    expect(page.nextCursor).not.toBe(cursor);
+    visible.push(...page.items.map(job => job.jobId));
+    cursor = page.nextCursor;
+  }
+  expect(visible).toEqual(expected.slice(10));
 });
 
 it("cancels before commit even when the worker ignores the abort signal", async () => {
@@ -134,6 +306,35 @@ it("cancels before commit even when the worker ignores the abort signal", async 
   expect(getMcpJob(job.jobId, allowed).status).toBe("cancelled");
 });
 
+it.each(["deadline", "owner exit", "long job owner exit", "receipt"])("releases a concurrency slot after %s before a worker finalizes", async state => {
+  const { startMcpJob } = await import("@/lib/mcp-jobs");
+  const { getMcpStatus } = await import("@/lib/mcp-status");
+  const run = vi.fn(async () => ({ id: 1 }));
+  const start = (index: number) => startMcpJob({ operation: "export_resume", requiredTools: [], timeoutMs: state === "long job owner exit" ? 600_000 : 30_000,
+    payload: { idempotencyKey: `admission-job-${index}` } }, run);
+  const { jobId } = start(0);
+  for (let index = 1; index < 8; index++) start(index);
+  expect(() => start(8)).toThrow(expect.objectContaining({ code: "BUSY" }));
+  if (state === "deadline") db.prepare("UPDATE mcp_jobs SET deadline_at='2000-01-01' WHERE job_id=?").run(jobId);
+  else if (state.endsWith("owner exit")) db.prepare("UPDATE mcp_jobs SET owner_pid=-1 WHERE job_id=?").run(jobId);
+  else {
+    db.prepare(`INSERT INTO mcp_creation_receipts(tool,request_key,input_hash,generation,target_id,created_at)
+      SELECT operation,request_key,'different',generation,1,created_at FROM mcp_jobs WHERE job_id=?`).run(jobId);
+    expect(() => start(8)).toThrow(expect.objectContaining({ code: "BUSY" }));
+    db.prepare("UPDATE mcp_creation_receipts SET input_hash=? WHERE request_key='admission-job-0'")
+      .run(createHash("sha256").update("{}").digest("hex"));
+  }
+  expect(start(8).status).toBe("running");
+  if (state.endsWith("owner exit")) {
+    expect(db.prepare("SELECT status,error_code FROM mcp_jobs WHERE job_id=?").get(jobId)).toEqual({ status: "interrupted", error_code: "CANCELLED" });
+    // A recycled PID appears alive before either timestamp has passed.
+    db.prepare("UPDATE mcp_jobs SET owner_pid=? WHERE job_id=?").run(process.pid, jobId);
+  }
+  expect(getMcpStatus().jobs.running).toBe(8);
+  expect(() => start(9)).toThrow(expect.objectContaining({ code: "BUSY" }));
+  expect(run).not.toHaveBeenCalled();
+});
+
 it("records timeout without committing late changes", async () => {
   const { startMcpJob, getMcpJob } = await import("@/lib/mcp-jobs");
   const { inTransaction } = await import("@/lib/db");
@@ -146,14 +347,156 @@ it("records timeout without committing late changes", async () => {
 });
 
 it("reports TIMEOUT when polling wins the race with the worker timer", async () => {
-  const { startMcpJob, getMcpJob } = await import("@/lib/mcp-jobs");
+  const { startMcpJob, getMcpJob, getMcpJobResult } = await import("@/lib/mcp-jobs");
   const run = vi.fn(async () => ({ id: 1 }));
   const job = startMcpJob({ operation: "export_resume", payload: { idempotencyKey: "poll-before-timeout" }, requiredTools: [], timeoutMs: 5000 }, run);
   db.prepare("UPDATE mcp_jobs SET deadline_at='2000-01-01' WHERE job_id=?").run(job.jobId);
   expect((await import("@/lib/mcp-status")).getMcpStatus().jobs).toMatchObject({ failed: 1, interrupted: 0 });
+  expect(() => getMcpJobResult(job.jobId, {}, allowed)).toThrowError(expect.objectContaining({ code: "NOT_FOUND" }));
+  expect(db.prepare("SELECT status,error_code FROM mcp_jobs WHERE job_id=?").get(job.jobId)).toEqual({ status: "failed", error_code: "TIMEOUT" });
   expect(getMcpJob(job.jobId, allowed)).toMatchObject({ status: "failed", errorCode: "TIMEOUT" });
   await new Promise<void>(resolve => setImmediate(resolve));
   expect(run).not.toHaveBeenCalled();
+});
+
+it("keeps a lost lease interrupted when the worker eventually rejects", async () => {
+  const { startMcpJob, getMcpJob } = await import("@/lib/mcp-jobs");
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const job = startMcpJob({ operation: "export_resume", payload: { idempotencyKey: "late-failure-after-lease" }, requiredTools: [], timeoutMs: 5000 }, async () => {
+    started.resolve();
+    await release.promise;
+    throw new Error("worker failed after lease loss");
+  });
+  await started.promise;
+  try {
+    db.prepare("UPDATE mcp_jobs SET lease_expires_at='2000-01-01' WHERE job_id=?").run(job.jobId);
+    expect(getMcpJob(job.jobId, allowed)).toMatchObject({ status: "interrupted", errorCode: "CANCELLED" });
+  } finally {
+    release.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  expect(getMcpJob(job.jobId, allowed)).toMatchObject({ status: "interrupted", errorCode: "CANCELLED" });
+});
+
+it("reserves the original arguments across synchronous exports and queued jobs", async () => {
+  const { startMcpJob } = await import("@/lib/mcp-jobs");
+  const input = await exportInput("job-before-sync-collision");
+  // Queued input has already passed the tool schema, which orders its object fields.
+  const original = { source: input.source, format: "docx", expectedRevision: input.expectedRevision, idempotencyKey: input.idempotencyKey };
+  const reordered = { idempotencyKey: original.idempotencyKey, expectedRevision: original.expectedRevision, format: original.format, source: original.source };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { jobId } = startMcpJob({ operation: "export_resume", payload: original, requiredTools: [], timeoutMs: 30_000 },
+    async () => { await gate; throw new Error("simulated owner exit"); });
+  try {
+    await fails("export_resume", input, "CONFLICT");
+    expect(db.prepare("SELECT COUNT(*) n FROM mcp_creation_receipts").get()).toEqual({ n: 0 });
+    // A pre-upgrade job hashes the complete payload, including the idempotency key.
+    db.prepare("UPDATE mcp_jobs SET input_hash=? WHERE job_id=?")
+      .run(createHash("sha256").update(JSON.stringify(original)).digest("hex"), jobId);
+    await fails("export_resume", input, "CONFLICT");
+    expect(await ok("export_resume", reordered)).toHaveProperty("artifactId");
+    expect(await ok("get_mcp_job", { jobId })).toMatchObject({ status: "succeeded" });
+    expect(await ok("start_mcp_job", { operation: "export_resume", arguments: reordered })).toMatchObject({ jobId, status: "succeeded" });
+    await fails("start_mcp_job", { operation: "export_resume", arguments: input }, "CONFLICT");
+  } finally { release(); await new Promise<void>(resolve => setImmediate(resolve)); }
+  const direct = await exportInput("sync-before-job-collision");
+  await ok("export_resume", direct);
+  await fails("start_mcp_job", { operation: "export_resume", arguments: { ...direct, format: "docx" } }, "CONFLICT");
+});
+
+it.each(["missing", "corrupt"])("recovers the same committed job after its manifest is temporarily %s", async mode => {
+  const input = await exportInput(`recover-manifest-${mode}`);
+  const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input });
+  await finished(job.jobId);
+  const page = await ok<{ text: string }>("get_mcp_job_result", { jobId: job.jobId });
+  const descriptor = JSON.parse(page.text);
+  const manifestPath = path.join(directory, "mcp-artifacts", `${descriptor.artifactId}.json`);
+  const manifest = fs.readFileSync(manifestPath);
+  db.prepare("UPDATE mcp_jobs SET status='interrupted',payload_json=?,result_json=NULL WHERE job_id=?").run(JSON.stringify(input), job.jobId);
+  if (mode === "missing") fs.unlinkSync(manifestPath);
+  else fs.writeFileSync(manifestPath, "{");
+  expect(await ok("get_mcp_job", { jobId: job.jobId })).toMatchObject({ status: "succeeded", resultAvailable: false });
+  expect(db.prepare("SELECT payload_json,result_json FROM mcp_jobs WHERE job_id=?").get(job.jobId))
+    .toEqual({ payload_json: JSON.stringify(input), result_json: null });
+  fs.writeFileSync(manifestPath, manifest);
+  expect(await ok("get_mcp_job", { jobId: job.jobId })).toMatchObject({ status: "succeeded", resultAvailable: true });
+  expect(JSON.parse((await ok<{ text: string }>("get_mcp_job_result", { jobId: job.jobId })).text)).toEqual(descriptor);
+  expect(db.prepare("SELECT count(*) n FROM mcp_jobs").get()).toEqual({ n: 1 });
+});
+
+it.each(["unavailable", "capacity"])("retains recovery arguments while a committed result is %s", async mode => {
+  const input = await exportInput(`recover-result-${mode}`);
+  const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input });
+  await finished(job.jobId);
+  db.prepare("UPDATE mcp_jobs SET status='interrupted',payload_json=?,result_json=NULL WHERE job_id=?").run(JSON.stringify(input), job.jobId);
+  const { getMcpJob } = await import("@/lib/mcp-jobs");
+  const { recoverJobResult } = await import("@/lib/mcp-job-recovery");
+  const cache = await import("@/lib/mcp-cache"), { McpOperationError } = await import("@/lib/mcp-errors");
+  const capacity = vi.spyOn(cache, "assertMcpCacheCapacity");
+  if (mode === "capacity") capacity.mockImplementation(() => { throw new McpOperationError("BUSY", "temporary cache pressure"); });
+  expect(getMcpJob(job.jobId, allowed, mode === "unavailable" ? () => undefined : recoverJobResult))
+    .toMatchObject({ status: "succeeded", resultAvailable: mode === "capacity" });
+  if (mode === "capacity") {
+    const args = { jobId: job.jobId };
+    expect(await ok("start_mcp_job", { operation: "export_resume", arguments: input })).toMatchObject({ ...args, status: "succeeded", resultAvailable: true });
+    expect(await ok("list_mcp_jobs")).toMatchObject({ items: [{ ...args, resultAvailable: true }] });
+    const page = await ok<{ text: string }>("get_mcp_job_result", args);
+    expect(JSON.parse(page.text)).toMatchObject({ artifactId: expect.any(String) });
+    expect(db.prepare("SELECT count(*) n FROM mcp_creation_receipts WHERE tool='export_resume'").get()).toEqual({ n: 1 });
+  }
+  expect(db.prepare("SELECT payload_json,result_json FROM mcp_jobs WHERE job_id=?").get(job.jobId))
+    .toEqual({ payload_json: JSON.stringify(input), result_json: null });
+  capacity.mockRestore();
+  expect(getMcpJob(job.jobId, allowed, recoverJobResult)).toMatchObject({ status: "succeeded", resultAvailable: true });
+  expect(db.prepare("SELECT payload_json,result_json FROM mcp_jobs WHERE job_id=?").get(job.jobId))
+    .toEqual({ payload_json: null, result_json: expect.any(String) });
+});
+
+it.each([true, false])("requires the original arguments to verify a cleaned legacy job (matching receipt: %s)", async matching => {
+  const input = await exportInput();
+  const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: input });
+  await finished(job.jobId);
+  const legacy = { source: input.source, format: matching ? input.format : "docx", expectedRevision: input.expectedRevision, idempotencyKey: input.idempotencyKey };
+  const legacyHash = createHash("sha256").update(JSON.stringify(legacy)).digest("hex");
+  db.prepare("UPDATE mcp_jobs SET status='interrupted',error_code='CANCELLED',input_hash=?,payload_json=NULL,result_json=NULL WHERE job_id=?")
+    .run(legacyHash, job.jobId);
+  expect(await ok("get_mcp_status")).toMatchObject({ jobs: { succeeded: 0, interrupted: 1 } });
+  expect(await ok("get_mcp_job", { jobId: job.jobId })).toMatchObject({ status: "interrupted", resultAvailable: false });
+  const submitted = { idempotencyKey: legacy.idempotencyKey, expectedRevision: legacy.expectedRevision, format: legacy.format, source: legacy.source };
+  if (matching) {
+    await fails("start_mcp_job", { operation: "export_resume", arguments: { ...submitted, format: "docx" } }, "CONFLICT");
+    expect(await ok("start_mcp_job", { operation: "export_resume", arguments: submitted })).toMatchObject({ jobId: job.jobId, status: "succeeded", resultAvailable: false });
+  } else {
+    await fails("start_mcp_job", { operation: "export_resume", arguments: submitted }, "CONFLICT");
+    await fails("start_mcp_job", { operation: "export_resume", arguments: input }, "CONFLICT");
+    expect(await ok("get_mcp_status")).toMatchObject({ jobs: { succeeded: 0, interrupted: 1 } });
+  }
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_creation_receipts").get()).toEqual({ n: 1 });
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_jobs").get()).toEqual({ n: 1 });
+});
+
+it("verifies a completed legacy export before exposing its cached result or download", async () => {
+  const input = await exportInput("legacy-success-verification");
+  const args = { source: input.source, format: input.format, expectedRevision: input.expectedRevision, idempotencyKey: input.idempotencyKey };
+  const job = await ok<Job>("start_mcp_job", { operation: "export_resume", arguments: args });
+  await finished(job.jobId);
+  db.prepare("UPDATE mcp_jobs SET input_hash=? WHERE job_id=?")
+    .run(createHash("sha256").update(JSON.stringify(args)).digest("hex"), job.jobId);
+  const { managementJobDetail, managementJobDownload } = await import("@/lib/mcp-management");
+  expect(await ok("get_mcp_job", { jobId: job.jobId })).toMatchObject({ status: "succeeded", resultAvailable: false });
+  await fails("get_mcp_job_result", { jobId: job.jobId }, "NOT_FOUND");
+  const unknown = managementJobDetail(job.jobId);
+  expect(unknown.job.resultState).toBe("unavailable");
+  expect(unknown.download).toBeNull();
+  expect(() => managementJobDownload(job.jobId, unknown.binding)).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+
+  expect(await ok("start_mcp_job", { operation: "export_resume", arguments: args })).toMatchObject({ jobId: job.jobId, resultAvailable: true });
+  expect(await ok("get_mcp_job_result", { jobId: job.jobId })).toHaveProperty("text");
+  expect(managementJobDetail(job.jobId).download).not.toBeNull();
+  expect(managementJobDownload(job.jobId, unknown.binding).bytes.length).toBeGreaterThan(0);
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_jobs").get()).toEqual({ n: 1 });
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_creation_receipts").get()).toEqual({ n: 1 });
 });
 
 it("recovers committed work after owner loss and identifies interrupted work without restarting", async () => {

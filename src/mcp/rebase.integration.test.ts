@@ -8,6 +8,9 @@ import os from "node:os";
 import * as z from "zod/v4";
 import type { RebaseRegistrar } from "./rebase-tools";
 import type { McpTools } from "./tools";
+import { bindInputs } from "../../examples/mcp/helpers.mjs";
+import { ResumeLifeClient } from "../../examples/mcp/client.mjs";
+import { openWorkflowStore } from "../../examples/mcp/workflow-store.mjs";
 
 // Integration fixtures deliberately inspect arbitrary decoded JSON contracts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -155,6 +158,103 @@ it("merges application fields and recovers save after reconnect without altering
   expect(db.prepare("SELECT count(*) n FROM mcp_creation_receipts WHERE tool='save_application_edit'").get()!.n).toBe(1);
 });
 
+it.each(["omitted", "echoed", "peer edit"])("preserves a historical termination reason and batch when editing independent text (%s)", async mode => {
+  await webApplication({ stage: "rejected", terminal_stage: "resume_screening", terminal_reason: "reason" });
+  const originalReason = " archived reason ";
+  const batch = " archived batch ";
+  db.prepare("UPDATE applications SET terminal_reason=?, batch_name=? WHERE id=?").run(originalReason, batch, appId);
+  const base = await appBase();
+  const currentReason = mode === "peer edit" ? "peer changed the reason" : originalReason;
+  if (mode === "peer edit") await webApplication({ terminal_reason: currentReason });
+  const history = db.prepare("SELECT * FROM application_stage_history WHERE application_id=? ORDER BY id");
+  const before = history.all(appId);
+  const proposed = { notes: " new notes ", jd: " new JD ", ...(mode !== "omitted" && { terminal_reason: originalReason }) };
+  const ready = (await full("preview_application_rebase", { mode: "rebase", applicationId: appId, baseToken: base.baseToken, proposed })).value;
+  expect(ready).toMatchObject({ unresolved: 0, blockers: [], safeBlockers: [], proposed: { lifecycle: { terminal_reason: originalReason } } });
+  expect(ready.prepared.arguments.fields).toEqual({ notes: "new notes", jd: "new JD" });
+  const preview = await full(ready.prepared.tool, ready.prepared.arguments);
+  await ok("save_application_edit", { ...ready.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "normalize-direct-text" });
+  expect(db.prepare("SELECT terminal_reason,batch_name,notes,jd FROM applications WHERE id=?").get(appId))
+    .toEqual({ terminal_reason: currentReason, batch_name: batch, notes: "new notes", jd: "new JD" });
+  expect(history.all(appId)).toEqual(before);
+});
+
+it("normalizes a genuinely edited termination reason through comparison, preview and save", async () => {
+  await webApplication({ stage: "rejected", terminal_stage: "resume_screening", terminal_reason: "original" });
+  const base = await appBase();
+  const input = { mode: "rebase", applicationId: appId, baseToken: base.baseToken };
+  const ready = (await full("preview_application_rebase", { ...input, proposed: { terminal_reason: "  revised reason\n" } })).value;
+  expect(ready).toMatchObject({ unresolved: 0, blockers: [], prepared: { arguments: { fields: { terminal_reason: "revised reason" } } } });
+  const preview = await full(ready.prepared.tool, ready.prepared.arguments);
+  await ok("save_application_edit", { ...ready.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "edit-reason-explicitly" });
+  expect(db.prepare("SELECT terminal_reason FROM applications WHERE id=?").get(appId)!.terminal_reason).toBe("revised reason");
+  expect(db.prepare("SELECT reason FROM application_stage_history WHERE application_id=? ORDER BY id DESC LIMIT 1").get(appId)!.reason).toBe("revised reason");
+});
+
+it.each([false, true])("preserves echoed historical application text when a peer edit is %s", async (peerEdit) => {
+  const original = { notes: "    Markdown code\n", jd: "  original JD\n" };
+  db.prepare("UPDATE applications SET notes=?,jd=? WHERE id=?").run(original.notes, original.jd, appId);
+  const base = await appBase();
+  const current = peerEdit ? { notes: "peer notes", jd: "peer JD" } : original;
+  if (peerEdit) await webApplication(current);
+  const input = { mode: "rebase", applicationId: appId, baseToken: base.baseToken, proposed: original };
+  const unchanged = (await full("preview_application_rebase", input)).value;
+  expect(unchanged).toMatchObject({ unresolved: 0, blockers: [], noChanges: true });
+  expect(unchanged.safeProposal.fields).toEqual({});
+  const stageEdit = (await full("preview_application_rebase", { ...input, proposed: { ...original, stage: "interviewing" } })).value;
+  expect(stageEdit).toMatchObject({ unresolved: 0, blockers: [], noChanges: false });
+  expect(stageEdit.prepared.arguments.fields).toEqual({ stage: "interviewing" });
+  const preview = await full(stageEdit.prepared.tool, stageEdit.prepared.arguments);
+  await ok("save_application_edit", { ...stageEdit.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "preserve-echoed-text" });
+  expect(db.prepare("SELECT notes,jd,stage FROM applications WHERE id=?").get(appId)).toEqual({ ...current, stage: "interviewing" });
+});
+
+it("keeps historical module labels unchanged or blocks edits that would silently rename them", async () => {
+  db.prepare("UPDATE resume_modules SET label=? WHERE module_key='basic'").run(" 基本 ");
+  const base = await resumeBase(), old = base.original.modules[0];
+  const input = { mode: "rebase", resumeId: 1, baseToken: base.baseToken, proposed: { modules: [old] } };
+  const unchanged = (await full("preview_resume_draft_rebase", input)).value;
+  expect(unchanged).toMatchObject({ unresolved: 0, blockers: [], prepared: { arguments: { modules: [] } } });
+  const bodyEdit = { ...old, content: { ...old.content, name: "mine" } };
+  const blocked = (await full("preview_resume_draft_rebase", { ...input, proposed: { modules: [bodyEdit] } })).value;
+  expect(blocked).toMatchObject({ unresolved: 0, prepared: null });
+  expect(blocked.blockers.join()).toContain("名称会被正式编辑工具改写");
+  expect(blocked.proposed.modules[0].label).toBe(old.label);
+  expect(db.prepare("SELECT label FROM resume_modules WHERE module_key='basic'").get()!.label).toBe(old.label);
+  const renamed = (await full("preview_resume_draft_rebase", { ...input, proposed: { modules: [{ ...bodyEdit, label: " 新名称 " }] } })).value;
+  expect(renamed).toMatchObject({ unresolved: 0, blockers: [] });
+  const preview = await full(renamed.prepared.tool, renamed.prepared.arguments);
+  await ok("save_resume_draft_edit", { ...renamed.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "explicit-module-rename" });
+  expect(db.prepare("SELECT label FROM resume_modules WHERE module_key='basic'").get()!.label).toBe("新名称");
+  expect(JSON.parse(String(db.prepare("SELECT content FROM resume_modules WHERE module_key='basic'").get()!.content)).name).toBe("mine");
+});
+
+it("merges an echoed historical module label with a peer rename", async () => {
+  db.prepare("UPDATE resume_modules SET label=? WHERE module_key='basic'").run(" 基本 ");
+  const base = await resumeBase(), old = base.original.modules[0];
+  db.prepare("UPDATE resume_modules SET label=? WHERE module_key='basic'").run("Peer name");
+  const result = (await full("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: base.baseToken,
+    proposed: { modules: [{ ...old, content: { ...old.content, name: "mine" } }] } })).value;
+  expect(result).toMatchObject({ unresolved: 0, blockers: [] });
+  const preview = await full(result.prepared.tool, result.prepared.arguments);
+  await ok("save_resume_draft_edit", { ...result.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "peer-module-rename" });
+  expect(db.prepare("SELECT label FROM resume_modules WHERE module_key='basic'").get()!.label).toBe("Peer name");
+});
+
+it("blocks a base choice when formal application editing would change its exact text", async () => {
+  db.prepare("UPDATE applications SET notes=?,jd=? WHERE id=?").run(" old notes ", " old JD ", appId);
+  const base = await appBase();
+  await webApplication({ notes: "web notes", jd: "web JD" });
+  const input = { mode: "rebase", applicationId: appId, baseToken: base.baseToken, proposed: { notes: "mine", jd: "mine" } };
+  const compared = (await full("preview_application_rebase", input)).value;
+  expect(compared.unresolved).toBe(2);
+  const resolved = (await full("preview_application_rebase", { ...input, expectedRevision: compared.currentRevision,
+    choices: compared.conflicts.map((entry: Bag) => ({ path: entry.path, take: "base" })) })).value;
+  expect(resolved).toMatchObject({ unresolved: 0, prepared: null, safeBlockers: [] });
+  expect(resolved.blockers.length).toBeGreaterThan(0);
+  expect(db.prepare("SELECT notes,jd FROM applications WHERE id=?").get(appId)).toEqual({ notes: "web notes", jd: "web JD" });
+});
+
 it("reports application same-field and lifecycle coupling conflicts and requires new preview", async () => {
   const base = await appBase(); await webApplication({ notes: "web", stage: "interviewing" });
   const input = { mode: "rebase", applicationId: appId, baseToken: base.baseToken, proposed: { notes: "mine", stage: "rejected", terminal_stage: "resume_screening", terminal_reason: "reason" } };
@@ -201,6 +301,154 @@ it("pages large Unicode comparisons losslessly, rejecting a cursor when source c
   await fail("preview_application_rebase", { ...input, page: { offset: first.nextOffset, expectedRevision: first.revision } }, "CONFLICT");
 });
 
+it("continues chunked captures and comparisons under a writer lock, and invalidates expired or reclaimed bases", async () => {
+  const { previewResumeDraftRebase } = await import("@/lib/mcp-rebase");
+  const { captureResumeDraft } = await import("@/lib/mcp-resume-draft");
+  const { mcpContextRevision } = await import("@/lib/mcp-context");
+  const { DatabaseSync } = await import("node:sqlite");
+  const description = "履历😀".repeat(3000);
+  const content = JSON.stringify(Array.from({ length: 50 }, (_, i) => ({ id: String(i), school: "", degree: "", field: "", start: "", end: "", description })));
+  const insert = db.prepare("INSERT INTO resume_modules(resume_id,module_key,type,label,sort,content,updated_at) VALUES(1,?,'education',?,?,?,'')");
+  for (let i = 1; i <= 2; i++) insert.run("education-" + i, "Education " + i, i, content);
+  const source = mcpContextRevision(captureResumeDraft(1));
+  const capture = { mode: "capture" as const, choices: [], resumeId: 1, expectedRevision: source };
+  const first = previewResumeDraftRebase(capture);
+  expect(first.totalLength).toBeGreaterThan(1_000_000);
+  const token = db.prepare("SELECT request_key FROM mcp_creation_receipts WHERE tool='rebase-base:resume'").get()!.request_key as string;
+  expect(db.prepare("SELECT COUNT(*) n FROM mcp_operation_result_chunks WHERE request_key=?").get(token)!.n).toBeGreaterThan(1);
+  const comparison = { mode: "rebase" as const, choices: [], resumeId: 1, baseToken: token, proposed: { title: "Updated", modules: [] } };
+  const compared = previewResumeDraftRebase(comparison);
+  // This changes the domain epoch without changing the captured draft fields.
+  db.exec("UPDATE resume_modules SET updated_at='new module timestamp' WHERE resume_id=1");
+  const writer = new DatabaseSync(path.join(directory, "resume-life.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=1");
+    writer.exec("BEGIN IMMEDIATE");
+    for (const [input, initial] of [[capture, first], [comparison, compared]] as const) {
+      const next = { offset: initial.nextOffset!, expectedRevision: initial.revision };
+      expect(previewResumeDraftRebase({ ...input, page: next })).toMatchObject({ offset: next.offset, revision: initial.revision });
+      expect(() => previewResumeDraftRebase({ ...input, page: { ...next, expectedRevision: "0".repeat(64) } })).toThrow("修订令牌");
+      const selected = { ...input, expectedRevision: source,
+        detail: { path: ["original", "modules", "1", "content", "0", "description"], offset: 4000 } };
+      const part = previewResumeDraftRebase(selected);
+      const tail = previewResumeDraftRebase({ ...selected, page: { offset: part.nextOffset!, expectedRevision: part.revision } });
+      expect(JSON.parse(part.text + tail.text).text).toBe(description.slice(4000, 8000));
+    }
+    writer.exec("ROLLBACK");
+    writer.exec("UPDATE resumes SET title='concurrent draft' WHERE id=1");
+    expect(() => previewResumeDraftRebase(capture)).toThrow("草稿已变化");
+    expect(() => previewResumeDraftRebase({ ...comparison, page: { offset: 4000, expectedRevision: compared.revision } })).toThrow("修订令牌");
+    previewResumeDraftRebase(comparison);
+    const receipt = db.prepare("SELECT created_at FROM mcp_creation_receipts WHERE request_key=?").get(token) as { created_at: string };
+    writer.prepare("UPDATE mcp_creation_receipts SET created_at='2000-01-01' WHERE request_key=?").run(token);
+    expect(() => previewResumeDraftRebase(comparison)).toThrow("过期");
+    writer.prepare("UPDATE mcp_creation_receipts SET created_at=? WHERE request_key=?").run(receipt.created_at, token);
+    writer.prepare("DELETE FROM mcp_operation_result_chunks WHERE request_key=? AND chunk_index=0").run(token);
+    expect(() => previewResumeDraftRebase(comparison)).toThrow("缓存结果不完整");
+  } finally { if (writer.isTransaction) writer.exec("ROLLBACK"); writer.close(); }
+});
+
+it("reads an oversized formal draft preview and its details on a WAL snapshot while a writer is active", async () => {
+  const { captureResumeDraft, getResumeDraftContext, previewResumeDraftEdit } = await import("@/lib/mcp-resume-draft");
+  const { mcpContextRevision } = await import("@/lib/mcp-context");
+  const { DatabaseSync } = await import("node:sqlite");
+  const description = "a😀" + "学".repeat(19_490);
+  const rows = Array.from({ length: 50 }, (_, i) => ({ id: String(i), school: "", degree: "", field: "", start: "", end: "", description }));
+  const content = JSON.stringify(rows);
+  const insert = db.prepare("INSERT INTO resume_modules(resume_id,module_key,type,label,sort,content,updated_at) VALUES(1,?,'education',?,?,?,'')");
+  const modules = Array.from({ length: 12 }, (_, i) => {
+    const key = "education-" + i, label = "Education " + i;
+    insert.run(key, label, i + 1, content);
+    return { key, type: "education" as const, label, content: [] };
+  });
+  expect(Buffer.byteLength(content) * modules.length).toBeGreaterThan(32 * 1024 * 1024);
+  const source = mcpContextRevision(captureResumeDraft(1));
+  const input = { resumeId: 1, expectedRevision: source, modules };
+  const detail = { path: ["changes", 0, "before", "content", 0, "description"] };
+  const writer = new DatabaseSync(path.join(directory, "resume-life.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=1");
+    writer.exec("BEGIN IMMEDIATE");
+    writer.exec("UPDATE resumes SET title='pending concurrent title' WHERE id=1");
+    expect(JSON.parse(getResumeDraftContext(1, {}, true).text).sourceRevision).toBe(source);
+    const first = previewResumeDraftEdit(input, {});
+    expect(JSON.parse(first.text).representation).toBe("references");
+    expect(previewResumeDraftEdit(input, { length: 50 }, { ...detail, offset: 3 }).previewToken).toBe(first.previewToken);
+    expect(() => previewResumeDraftEdit(input, {}, { ...detail, offset: 2 })).toThrowError(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
+    writer.exec("COMMIT");
+    expect(() => previewResumeDraftEdit(input, {}, detail)).toThrowError(expect.objectContaining({ code: "CONFLICT" }));
+  } finally { if (writer.isTransaction) writer.exec("ROLLBACK"); writer.close(); }
+});
+
+it("persists oversized comparisons through the normal client and reads pinned conflict details", async () => {
+  const rows = (size: number) => Array.from({ length: 50 }, (_, i) => ({ id: `row-${i}`, school: "school", degree: "", field: "", start: "", end: "", description: "a".repeat(size) }));
+  for (let i = 0; i < 3; i++) db.prepare("INSERT INTO resume_modules(resume_id,module_key,type,label,sort,content,updated_at) VALUES(1,?,'education','Education',?,?, '')")
+    .run(`education-${i}`, i + 1, JSON.stringify(rows(11_000)));
+  const context = (await import("@/lib/mcp-resume-draft")).captureResumeDraft(1);
+  const original = { title: context.resume.title, modules: context.modules.map(({ key, type, label, content }) => ({ key, type, label, content })),
+    metadata: { template: context.resume.template, style_overrides: context.resume.style_overrides, base_version_id: context.resume.base_version_id,
+      moduleOrder: context.modules.map(({ key, sort }) => ({ key, sort })), templateDefinition: context.template } };
+  const { asJson, captureBase } = await import("@/lib/mcp-rebase");
+  const captured = captureBase("resume", 1, (await import("@/lib/mcp-context")).mcpContextRevision(context), asJson(original));
+  db.prepare("UPDATE resume_modules SET content=? WHERE type='education'").run(JSON.stringify(rows(19_000)));
+  const longKey = "historical-" + "x".repeat(302);
+  const legacyText = "unknown data 😀".repeat(600);
+  let nested: unknown = legacyText;
+  for (let i = 0; i < 35; i++) nested = { [longKey]: nested };
+  db.prepare("UPDATE resume_modules SET content=? WHERE module_key='basic'").run(JSON.stringify({ name: "base", [longKey]: nested }));
+  const server = (await import("./server")).createResumeLifeMcpServer({ writeEnabled: true, llmEnabled: false, allowlist: null, timeoutMs: 120_000 });
+  const transportClient = new Client({ name: "large-rebase-client", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair(); await server.connect(b); await transportClient.connect(a);
+  connections.push({ client: transportClient, server });
+  const api = new ResumeLifeClient(transportClient);
+  const store = openWorkflowStore(path.join(directory, "large-comparison.db"));
+  const args = { mode: "rebase", resumeId: 1, baseToken: captured.baseToken,
+    proposed: { modules: Array.from({ length: 3 }, (_, i) => ({ key: `education-${i}`, type: "education", label: "Education", content: [] })) } };
+  try {
+    const flow = { id: "oversized-rebase-report", steps: [{ id: "comparison", kind: "preview", tool: "preview_resume_draft_rebase", arguments: args }] };
+    const result = await api.runWorkflow(flow, { store });
+    expect(result.status).toBe("succeeded");
+    const report = store.get(flow.id)!.journal.steps.comparison.result.value;
+    expect(report).toMatchObject({ representation: "references", unresolved: 150, conflicts: { count: 150 }, prepared: null });
+    const detailArgs = { ...args, expectedRevision: report.currentRevision, detail: report.conflicts.detail };
+    const first = (await api.readContext("preview_resume_draft_rebase", detailArgs, true)).value;
+    expect(first).toMatchObject({ type: "array", totalLength: 150, nextOffset: 50 });
+    expect(first.items).toHaveLength(50);
+    const conflict = (await api.readContext("preview_resume_draft_rebase", { ...detailArgs, detail: first.items[0].detail }, true)).value;
+    expect(conflict.items.find((item: Bag) => item.key === "path").value).toEqual(["modules", "@key:education-0", "content", "@id:row-0"]);
+    const textArgs = { ...detailArgs, detail: { path: ["conflicts", "0", "current", "value", "description"] } };
+    let text = "", offset = 0;
+    for (;;) {
+      const section = (await api.readContext("preview_resume_draft_rebase", { ...textArgs, detail: { ...textArgs.detail, offset } }, true)).value;
+      text += section.text;
+      if (section.nextOffset === null) break;
+      offset = section.nextOffset;
+    }
+    expect(text).toBe("a".repeat(19_000));
+    let detail = { path: ["current", "modules", "0", "content"] as (string | number)[] };
+    let legacy = (await api.readContext("preview_resume_draft_rebase", { ...detailArgs, detail }, true)).value;
+    let visited = 0;
+    while (legacy.type === "object") {
+      const field = legacy.items.find((item: Bag) => item.key === longKey);
+      expect(field?.detail).toBeDefined();
+      detail = field.detail;
+      expect(typeof detail.path.at(-1)).toBe("number");
+      legacy = (await api.readContext("preview_resume_draft_rebase", { ...detailArgs, detail }, true)).value;
+      visited++;
+    }
+    expect(visited).toBe(36);
+    let legacyResult = legacy.text;
+    while (legacy.nextOffset !== null) {
+      legacy = (await api.readContext("preview_resume_draft_rebase", { ...detailArgs, detail: { ...detail, offset: legacy.nextOffset } }, true)).value;
+      legacyResult += legacy.text;
+    }
+    expect(legacyResult).toBe(legacyText);
+    await expect(api.readContext("preview_resume_draft_rebase", { ...args, detail: report.conflicts.detail }, true)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    db.prepare("UPDATE resumes SET title='changed' WHERE id=1").run();
+    await expect(api.readContext("preview_resume_draft_rebase", detailArgs, true)).rejects.toMatchObject({ code: "CONFLICT" });
+  } finally { store.close(); }
+}, 60_000);
+
 it("does not drop unknown current metadata, silently change module types or accept spoofed base", async () => {
   const base = await resumeBase(), old = base.original.modules[0];
   db.prepare("UPDATE resumes SET style_overrides=? WHERE id=1").run('{"fontSize":13}');
@@ -218,6 +466,291 @@ it("does not drop unknown current metadata, silently change module types or acce
   expect(JSON.stringify(unknown.current)).toContain("futureMetadata");
   const spoof = await call("preview_resume_draft_rebase", { ...input, base: base.original });
   expect(spoof.result.isError).toBe(true);
+});
+
+it.each(["resume", "module", "template", "zero-padded-template"])("invalidates a paged formal preview after a %s change", async kind => {
+  db.exec("INSERT INTO resume_templates(id,name,style,created_at,updated_at) VALUES(1,'template','{}','',''); UPDATE resumes SET template='custom:1' WHERE id=1");
+  if (kind === "zero-padded-template") db.exec("UPDATE resumes SET template='custom:01' WHERE id=1");
+  const { previewResumeDraftEdit, captureResumeDraft } = await import("@/lib/mcp-resume-draft");
+  const { mcpContextRevision } = await import("@/lib/mcp-context");
+  const input = { resumeId: 1, expectedRevision: mcpContextRevision(captureResumeDraft(1)), modules: [] };
+  const first = previewResumeDraftEdit(input, {});
+  expect(previewResumeDraftEdit(input, {})).toEqual(first);
+  if (kind === "resume") db.exec("UPDATE resumes SET title='changed' WHERE id=1");
+  if (kind === "module") db.exec("UPDATE resume_modules SET label='changed' WHERE resume_id=1");
+  if (kind === "template" || kind === "zero-padded-template") db.exec("UPDATE resume_templates SET style='{\"fontSize\":16}' WHERE id=1");
+  expect(() => previewResumeDraftEdit(input, {})).toThrow(/变化/);
+});
+
+it("does not retain a formal preview built inside a rolled back transaction", async () => {
+  const { previewResumeDraftEdit, captureResumeDraft } = await import("@/lib/mcp-resume-draft");
+  const { mcpContextRevision } = await import("@/lib/mcp-context");
+  const { inTransaction } = await import("@/lib/db");
+  const original = { resumeId: 1, expectedRevision: mcpContextRevision(captureResumeDraft(1)), modules: [] };
+  const first = previewResumeDraftEdit(original, {});
+  let changed = original;
+  expect(() => inTransaction(() => {
+    db.exec("UPDATE resumes SET title='uncommitted' WHERE id=1");
+    changed = { ...original, expectedRevision: mcpContextRevision(captureResumeDraft(1)) };
+    previewResumeDraftEdit(changed, {});
+    throw new Error("roll back");
+  })).toThrow("roll back");
+  expect(() => previewResumeDraftEdit(changed, {})).toThrow(/变化/);
+  expect(previewResumeDraftEdit(original, {})).toEqual(first);
+});
+
+it("captures and edits a large valid resume through the default client without loading the full draft", async () => {
+  const description = "中文😀".repeat(4500);
+  const insert = db.prepare("INSERT INTO resume_modules(resume_id,module_key,type,label,sort,content,updated_at) VALUES(1,?,'education',?,?,?,'')");
+  for (let i = 0; i < 10; i++) {
+    const content = Array.from({ length: 49 }, (_, row) => ({ id: `row-${row}`, school: "School", degree: "", field: "", start: "", end: "", description }));
+    insert.run(`education-${i}`, `Education ${i}`, i + 1, JSON.stringify(content));
+  }
+  const context = (await import("@/lib/mcp-resume-draft")).captureResumeDraft(1);
+  expect(JSON.stringify(context).length).toBeGreaterThan(8 * 1024 * 1024);
+  const server = (await import("./server")).createResumeLifeMcpServer({ writeEnabled: true, llmEnabled: false, allowlist: null, timeoutMs: 120_000 });
+  const transportClient = new Client({ name: "large-base-client", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair(); await server.connect(b); await transportClient.connect(a);
+  connections.push({ client: transportClient, server });
+  const api = new ResumeLifeClient(transportClient);
+  const basis = await api.readContext("get_resume_draft_context", { resumeId: 1, revisionOnly: true });
+  expect(basis.value.sourceRevision).toBe((await import("@/lib/mcp-context")).mcpContextRevision(context));
+  const captureArgs = { mode: "capture", resumeId: 1, expectedRevision: basis.value.sourceRevision };
+  const captured = (await api.readContext("preview_resume_draft_rebase", captureArgs, true)).value;
+  expect(captured).toMatchObject({ representation: "references", original: { detail: { path: ["original"] } } });
+  expect((await api.readContext("preview_resume_draft_rebase", captureArgs, true)).value).toEqual(captured);
+  expect(db.prepare("SELECT count(*) n FROM mcp_operation_result_chunks").get()!.n).toBeGreaterThan(2);
+  let text = "", offset = 0;
+  for (;;) {
+    const detail = (await api.readContext("preview_resume_draft_rebase", { ...captureArgs,
+      detail: { path: ["original", "modules", "1", "content", "0", "description"], offset } }, true)).value;
+    text += detail.text;
+    if (detail.nextOffset === null) break;
+    offset = detail.nextOffset;
+  }
+  expect(text).toBe(description);
+  const compared = (await api.readContext("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: captured.baseToken,
+    proposed: { title: "Large resume 😀", modules: [] } }, true)).value;
+  expect(compared).toMatchObject({ representation: "references", unresolved: 0, blockers: [] });
+  const preview = await api.readContext(compared.prepared.tool, compared.prepared.arguments, true);
+  await api.call("save_resume_draft_edit", { ...compared.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "large-resume-save" });
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "Large resume 😀" });
+  expect(db.prepare("SELECT content FROM resume_modules WHERE module_key='education-0'").get()!.content)
+    .toBe(JSON.stringify(context.modules[1]!.content));
+  await expect(api.readContext("preview_resume_draft_rebase", { ...captureArgs, detail: { path: ["original"] } }, true)).rejects.toMatchObject({ code: "CONFLICT" });
+  const clearedModules = context.modules.filter(module => module.type === "education")
+    .map(({ key, type, label }) => ({ key, type, label, content: [] }));
+  const clearing = (await api.readContext("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: captured.baseToken,
+    proposed: { modules: clearedModules } }, true)).value;
+  expect(clearing).toMatchObject({ blockers: [], unresolved: 0 });
+  const clearPreview = await api.readContext(clearing.prepared.tool, clearing.prepared.arguments, true);
+  expect(clearPreview.value).toMatchObject({ representation: "references", changes: { detail: { path: ["changes"] } } });
+  const changeList = await api.readContext(clearing.prepared.tool, {
+    ...clearing.prepared.arguments, detail: clearPreview.value.changes.detail,
+  }, true);
+  expect(changeList.previewToken).toBe(clearPreview.previewToken);
+  expect(changeList.value).toMatchObject({ type: "array", totalLength: 10, nextOffset: null });
+  expect(changeList.value.items).toHaveLength(10);
+  let beforeText = "", beforeOffset = 0;
+  for (;;) {
+    const part = await api.readContext(clearing.prepared.tool, { ...clearing.prepared.arguments,
+      detail: { path: ["changes", "0", "before", "content", "0", "description"], offset: beforeOffset } }, true);
+    expect(part.previewToken).toBe(clearPreview.previewToken);
+    beforeText += part.value.text;
+    if (part.value.nextOffset === null) break;
+    beforeOffset = part.value.nextOffset;
+  }
+  expect(beforeText).toBe(description);
+  const finalChange = await api.readContext(clearing.prepared.tool, { ...clearing.prepared.arguments,
+    detail: { path: ["changes", "9", "after"] } }, true);
+  expect(finalChange.value.value.content).toEqual([]);
+  const workflowStore = openWorkflowStore(path.join(directory, "large-clear-workflow.sqlite"));
+  try {
+    const flow = { id: "large-resume-clear-workflow", steps: [
+      { id: "preview", kind: "preview", tool: clearing.prepared.tool, arguments: clearing.prepared.arguments },
+      { id: "saved", kind: "write", tool: "save_resume_draft_edit", arguments: { ...clearing.prepared.arguments,
+        previewToken: "$steps.preview.previewToken" } },
+    ] };
+    const paused = await api.runWorkflow(flow, { store: workflowStore, pauseAfter: "preview" });
+    expect(paused.status).toBe("paused");
+    expect(paused.results.preview.value.changes).toHaveLength(10);
+    expect(paused.results.preview.value.changes[0].before.content[0].description).toBe(description);
+    expect(paused.results.preview.value.changes[9].after.content).toEqual([]);
+    expect(db.prepare("SELECT content FROM resume_modules WHERE module_key='education-0'").get()!.content)
+      .toBe(JSON.stringify(context.modules[1]!.content));
+    expect((await api.runWorkflow(flow, { store: workflowStore, resume: true })).status).toBe("succeeded");
+  } finally { workflowStore.close(); }
+  expect(db.prepare("SELECT content FROM resume_modules WHERE type='education'").all()).toEqual(Array.from({ length: 10 }, () => ({ content: "[]" })));
+  await expect(api.readContext(clearing.prepared.tool, { ...clearing.prepared.arguments,
+    detail: clearPreview.value.changes.detail }, true)).rejects.toMatchObject({ code: "CONFLICT" });
+}, 180_000);
+
+it.each(["\uD83D", "\uDC00"])("rejects malformed Unicode names before preview or save (%j)", async malformed => {
+  const base = await resumeBase();
+  const revision = (await full("get_resume_draft_context", { resumeId: 1 })).revision;
+  for (const edit of [{ title: `Title${malformed}`, modules: [] },
+    { modules: [{ ...base.original.modules[0], label: `Name${malformed}` }] }]) {
+    expect((await call("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: base.baseToken, proposed: edit })).result.isError).toBe(true);
+    expect((await call("preview_resume_draft_edit", { resumeId: 1, expectedRevision: revision, ...edit })).result.isError).toBe(true);
+  }
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "resume" });
+});
+
+it("preserves complete emoji in rebase titles and module labels through SQLite", async () => {
+  const base = await resumeBase();
+  const compared = (await full("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: base.baseToken,
+    proposed: { title: "Resume 😀", modules: [{ ...base.original.modules[0], label: "基本 😀" }] } })).value;
+  expect(compared.blockers).toEqual([]);
+  const preview = await full(compared.prepared.tool, compared.prepared.arguments);
+  await ok("save_resume_draft_edit", { ...compared.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "unicode-resume-save" });
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "Resume 😀" });
+  expect(db.prepare("SELECT label FROM resume_modules WHERE module_key='basic'").get()).toEqual({ label: "基本 😀" });
+});
+
+it.each([false, true])("preserves an unchanged raw title while editing content (concurrent rename=%s)", async concurrent => {
+  const title = " old title ", currentTitle = concurrent ? " peer title " : title;
+  db.prepare("UPDATE resumes SET title=? WHERE id=1").run(title);
+  const base = await resumeBase(), old = base.original.modules[0];
+  if (concurrent) db.prepare("UPDATE resumes SET title=? WHERE id=1").run(currentTitle);
+  const resolved = (await full("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: base.baseToken,
+    proposed: { title, modules: [{ ...old, content: { ...old.content, name: "changed" } }] } })).value;
+  expect(resolved).toMatchObject({ unresolved: 0, blockers: [], safeBlockers: [], proposed: { title } });
+  expect(resolved.prepared.arguments).not.toHaveProperty("title");
+  expect(resolved.safeProposal).toEqual(resolved.prepared.arguments);
+  const preview = await full(resolved.prepared.tool, resolved.prepared.arguments);
+  await ok("save_resume_draft_edit", { ...resolved.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "unchanged-raw-title" });
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()!.title).toBe(currentTitle);
+  expect(JSON.parse(String(db.prepare("SELECT content FROM resume_modules WHERE module_key='basic'").get()!.content)).name).toBe("changed");
+});
+
+it("normalizes an explicit title rename while preserving the peer's content edit", async () => {
+  db.prepare("UPDATE resumes SET title=? WHERE id=1").run(" old title ");
+  const base = await resumeBase(), old = base.original.modules[0];
+  await webResume({ ...old.content, phone: "peer phone" });
+  const resolved = (await full("preview_resume_draft_rebase", { mode: "rebase", resumeId: 1, baseToken: base.baseToken,
+    proposed: { title: " new title " } })).value;
+  expect(resolved).toMatchObject({ unresolved: 0, blockers: [], safeBlockers: [], proposed: { title: "new title" } });
+  expect(resolved.prepared.arguments).toMatchObject({ title: "new title", modules: [] });
+  expect(resolved.safeProposal).toEqual(resolved.prepared.arguments);
+  const preview = await full(resolved.prepared.tool, resolved.prepared.arguments);
+  await ok("save_resume_draft_edit", { ...resolved.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "explicit-raw-title-rename" });
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()!.title).toBe("new title");
+  expect(JSON.parse(String(db.prepare("SELECT content FROM resume_modules WHERE module_key='basic'").get()!.content)).phone).toBe("peer phone");
+});
+
+it("saves a module edit near the request limit without spending budget on an unchanged title", async () => {
+  const title = "T".repeat(200);
+  db.prepare("UPDATE resumes SET title=? WHERE id=1").run(title);
+  const base = await resumeBase();
+  const skills = { key: "skills", type: "skills", label: "Skills", content: { items: [...Array<string>(6).fill("x".repeat(20_000)), ""] } };
+  const input = { mode: "rebase", resumeId: 1, baseToken: base.baseToken, proposed: { modules: [skills] } };
+  const saveEnvelope = { resumeId: 1, expectedRevision: base.sourceRevision, modules: [skills], previewToken: "0".repeat(64), idempotencyKey: "k".repeat(128) };
+  skills.content.items[6] = "y".repeat(127_950 - JSON.stringify(saveEnvelope).length);
+  const { inputWithinBudget } = await import("@/lib/mcp-input-budget");
+  expect(inputWithinBudget(input)).toBe(true);
+  const resolved = (await full("preview_resume_draft_rebase", input)).value;
+  expect(resolved).toMatchObject({ unresolved: 0, blockers: [], safeBlockers: [] });
+  expect(resolved.prepared.arguments).not.toHaveProperty("title");
+  const preview = await full(resolved.prepared.tool, resolved.prepared.arguments);
+  const save = { ...resolved.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "k".repeat(128) };
+  expect(inputWithinBudget(save)).toBe(true);
+  expect(inputWithinBudget({ ...save, title })).toBe(false);
+  await ok("save_resume_draft_edit", save);
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()!.title).toBe(title);
+  expect(JSON.parse(String(db.prepare("SELECT content FROM resume_modules WHERE module_key='skills'").get()!.content))).toEqual(skills.content);
+});
+
+it("rebases a near-limit module proposal whose preview has a separate paging budget", async () => {
+  const base = await resumeBase();
+  const modules = Array.from({ length: 10 }, (_, index) => ({
+    key: `skills-${index}`, type: "skills", label: `Skills ${index}`,
+    content: { items: Array<string>(index === 0 ? 96 : 93).fill("TypeScript") },
+  }));
+  const input = { mode: "rebase", resumeId: 1, baseToken: base.baseToken, proposed: { modules } };
+  const { toolInputWithinBudget } = await import("@/lib/mcp-rebase-types");
+  const { inputWithinBudget } = await import("@/lib/mcp-input-budget");
+  expect(toolInputWithinBudget("preview_resume_draft_rebase", input)).toBe(true);
+  const resolved = (await full("preview_resume_draft_rebase", input)).value;
+  expect(resolved).toMatchObject({ unresolved: 0, blockers: [], safeBlockers: [] });
+  const args = { ...resolved.prepared.arguments, page: { offset: 0, length: 4000, expectedRevision: "0".repeat(64) } };
+  expect(inputWithinBudget(args)).toBe(false);
+  expect(toolInputWithinBudget("preview_resume_draft_edit", args)).toBe(true);
+  const preview = await full(resolved.prepared.tool, resolved.prepared.arguments);
+  const save = { ...resolved.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "k".repeat(128) };
+  expect(toolInputWithinBudget("save_resume_draft_edit", save)).toBe(true);
+  await ok("save_resume_draft_edit", save);
+  for (const skillModule of modules) {
+    expect(JSON.parse(String(db.prepare("SELECT content FROM resume_modules WHERE module_key=?").get(skillModule.key)!.content))).toEqual(skillModule.content);
+  }
+});
+
+it("preserves a legacy title through the catalog preview and save and blocks restoring it over a different title", async () => {
+  const title = "旧".repeat(201);
+  db.prepare("UPDATE resumes SET title=? WHERE id=1").run(title);
+  const base = await resumeBase(), old = base.original.modules[0];
+  const input = { mode: "rebase", resumeId: 1, baseToken: base.baseToken, proposed: { modules: [{ ...old, content: { ...old.content, name: "changed" } }] } };
+  const resolved = (await full("preview_resume_draft_rebase", input)).value;
+  expect(resolved).toMatchObject({ unresolved: 0, blockers: [], safeBlockers: [] });
+  expect(resolved.prepared.arguments).not.toHaveProperty("title");
+  expect(resolved.safeProposal).toEqual(resolved.prepared.arguments);
+  const catalog = (await import("./runtime-workflow-catalog")).MCP_RUNTIME_WORKFLOWS;
+  const [previewStep, saveStep] = catalog.find(f => f.id === "resume-conflict-resolution")!.steps.slice(-2);
+  const variables = { resumeId: 1, resolved, persisted: { saveKey: "legacy-title-save" } };
+  const previewArgs = bindInputs(previewStep!.inputs, variables, previewStep!.optionalInputs);
+  expect(previewArgs).toEqual(resolved.prepared.arguments);
+  const preview = await full(previewStep!.tool, previewArgs);
+  await ok(saveStep!.tool, bindInputs(saveStep!.inputs, { ...variables, preview }, saveStep!.optionalInputs));
+  expect(db.prepare("SELECT title FROM resumes WHERE id=1").get()!.title).toBe(title);
+  expect(JSON.parse(String(db.prepare("SELECT content FROM resume_modules WHERE module_key='basic'").get()!.content)).name).toBe("changed");
+
+  db.prepare("UPDATE resumes SET title='web' WHERE id=1").run();
+  const change = { ...input, proposed: { title: "agent" } };
+  const conflict = (await full("preview_resume_draft_rebase", change)).value;
+  const restored = (await full("preview_resume_draft_rebase", { ...change, expectedRevision: conflict.currentRevision, choices: [{ path: ["title"], take: "base" }] })).value;
+  expect(restored).toMatchObject({ unresolved: 0, prepared: null, safeBlockers: [] });
+  expect(restored.safeProposal).not.toHaveProperty("title");
+  expect(restored.blockers.join()).toContain("标题");
+});
+
+it("preserves the peer's exact module label when previewing another edit", async () => {
+  const base = await resumeBase(), old = base.original.modules[0], label = " edited on peer ";
+  db.prepare("UPDATE resume_modules SET label=? WHERE module_key='basic'").run(label);
+  const input = { mode: "rebase", resumeId: 1, baseToken: base.baseToken, proposed: { modules: [{ ...old, content: { ...old.content, name: "mine" } }] } };
+  const result = (await full("preview_resume_draft_rebase", input)).value;
+  expect(result).toMatchObject({ unresolved: 0, prepared: null, safeProposal: null });
+  expect(result.blockers.join()).toContain("名称");
+  expect(result.safeBlockers).toEqual(result.blockers);
+  const independent = (await full("preview_resume_draft_rebase", { ...input, proposed: { title: "independent" } })).value;
+  expect(independent.prepared.arguments.modules).toEqual([]);
+  const preview = await full(independent.prepared.tool, independent.prepared.arguments);
+  await ok("save_resume_draft_edit", { ...independent.prepared.arguments, previewToken: preview.previewToken, idempotencyKey: "independent-label-check" });
+  expect(db.prepare("SELECT label FROM resume_modules WHERE module_key='basic'").get()!.label).toBe(label);
+});
+
+it("blocks application and resume base choices that cannot fit a formal request", async () => {
+  const large = "\u0001".repeat(11_000);
+  await webApplication({ jd: large, notes: large });
+  const application = await appBase();
+  await webApplication({ jd: "web", notes: "web" });
+  const appInput = { mode: "rebase", applicationId: appId, baseToken: application.baseToken, proposed: { notes: "agent", jd: "agent" } };
+  const firstApp = (await full("preview_application_rebase", appInput)).value;
+  const restoredApp = (await full("preview_application_rebase", { ...appInput, expectedRevision: firstApp.currentRevision,
+    choices: ["jd", "notes"].map(field => ({ path: [field], take: "base" })) })).value;
+  expect(restoredApp.unresolved).toBe(0);
+  expect(restoredApp.prepared === null).toBe(true);
+  expect(restoredApp.blockers).toContain("合并后的投递修改超过 MCP 请求上限");
+
+  const skills = { key: "skills", type: "skills", label: "Skills", content: { items: ["agent"] } };
+  db.prepare("INSERT INTO resume_modules(resume_id,module_key,type,label,sort,content,updated_at) VALUES(1,'skills','skills','Skills',1,?,'')").run(JSON.stringify({ items: [large, large] }));
+  const resume = await resumeBase();
+  db.prepare("UPDATE resume_modules SET content=? WHERE module_key='skills'").run(JSON.stringify({ items: ["web"] }));
+  const draftInput = { mode: "rebase", resumeId: 1, baseToken: resume.baseToken, proposed: { modules: [skills] } };
+  const firstDraft = (await full("preview_resume_draft_rebase", draftInput)).value;
+  const restoredDraft = (await full("preview_resume_draft_rebase", { ...draftInput, expectedRevision: firstDraft.currentRevision,
+    choices: [{ path: ["modules", "@key:skills", "content", "items"], take: "base" }] })).value;
+  expect(restoredDraft.unresolved).toBe(0);
+  expect(restoredDraft.prepared === null).toBe(true);
+  expect(restoredDraft.blockers).toContain("合并后的简历修改超过 MCP 请求上限");
 });
 
 it("preserves stable entry/subitem IDs through actual rebase and save and surfaces delete/edit", async () => {

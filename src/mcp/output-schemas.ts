@@ -83,6 +83,7 @@ const searchEntry = object({ id, title: z.string(), created_at: z.string(), full
 const jobSchema = object({ jobId: revision, operation: z.string(), idempotencyKey: z.string(),
   status: z.enum(["running", "succeeded", "failed", "cancelled", "interrupted", "invalidated"]), errorCode: z.string().nullable(),
   resultAvailable: z.boolean(), createdAt: z.string(), updatedAt: z.string(), deadlineAt: z.string(),
+  resultUnavailableReason: z.enum(["expired", "original_arguments_required"]).optional(),
   elapsedMs: count, lastHeartbeatAt: z.string(),
   progress: object({ phase: z.string(), completed: count, total: count.nullable(), unit: z.enum(["steps", "files", "bytes", "pages"]), updatedAt: z.string() }).nullable(),
   result: object({ tool: z.literal("get_mcp_job_result"), jobId: revision }) });
@@ -144,7 +145,8 @@ const core: Record<string, z.ZodType> = {
   get_practice_answer_context: object({ id, drillId: id, source: z.string(), question: z.string(), answeredAt: z.string(), revision,
     direction: z.string(), jd: z.string(), projectContext: z.string(), scoringRules: z.string(), fullContent }),
   preview_intro_edit: object({ id, kind: z.enum(INTRO_KINDS), revision, previewToken: revision, changeCount: count, nextCursor: z.string().nullable(),
-    changes: z.array(object({ line: count, before: z.string().nullable(), after: z.string().nullable() })) }),
+    changes: z.array(object({ line: count, before: z.string().nullable(), after: z.string().nullable(),
+      beforeComment: z.string().nullable().optional(), afterComment: z.string().nullable().optional() })) }),
   get_mock_interview_state: object({ id, revision, resumeId: id, versionId: id.nullable(), status: z.enum(["ongoing", "finished"]), rounds: z.number().int(),
     answered: count, currentTurnId: id.nullable(), currentIndex: z.number().int().nullable(), reportSaved: z.boolean() }),
   create_practice_session: record, submit_practice_answer: record, save_intro_edit: record, create_project: record, add_project_material: record,
@@ -226,10 +228,14 @@ const core: Record<string, z.ZodType> = {
   get_review_card: reviewCard.extend({ answer: z.string(), comment: z.string(), reference: z.string(), attempts: z.array(reviewAttempt.extend({ fullContent })), nextCursor: z.string().nullable(), fullContent }),
   get_review_submission: object({ request_id: z.string(), card: reviewCard, attempt: reviewAttempt, fullContent }),
   submit_review: object({ id, cardId: id, requestId: z.uuid() }), bookmark_practice_question: record, save_notebook_note: record,
-  get_mcp_status: object({ serverVersion: z.string(), databaseVersion: count, enabledTools: z.array(z.string()),
-    workspaceBinding: revision, jobs: object({ running: count, waiting: count, interrupted: count, succeeded: count, failed: count, cancelled: count, invalidated: count }),
+  get_mcp_status: z.union([object({ serverVersion: z.string(), databaseVersion: count, enabledTools: z.array(z.string()),
+    workspaceBinding: revision, workflowBindingVersion: z.literal(1), requestBindingVerified: z.literal(true).optional(), receiptReplayVersion: z.literal(1).optional(),
+    requestReceiptReplayVerified: z.literal(true).optional(), receiptLookupSupported: z.literal(true).optional(),
+    jobs: object({ running: count, waiting: count, interrupted: count, succeeded: count, failed: count, cancelled: count, invalidated: count }),
     leases: z.array(object({ resource: z.enum(["render", "capture", "parse"]), active: count })), cache: object({ totalBytes: count, maxBytes: count, ttlHours: count }),
     drafts: object({ total: count, available: count, expired: count }), generationRequests: object({ pending: count, interrupted: count, succeeded: count, failed: count }), operationLogCount: count }),
+    z.strictObject({ workspaceBinding: revision, requestBindingVerified: z.literal(true), requestReceiptReplayVerified: z.literal(true),
+      receiptReplayVersion: z.literal(1), receiptTool: z.string(), receiptKey: z.string(), receiptResult: jsonObject.nullable() })]),
   maintain_mcp_state: object({ removedDrafts: count, clearedResponses: count }),
 };
 
@@ -243,7 +249,7 @@ export function toolOutputSchema(name: string, permits: (name: string) => boolea
   return z.strictObject({
     ok: z.boolean(), data: data.optional(),
     error: z.object({ code: z.enum(MCP_ERROR_CODES), message: z.string(), retryable: z.boolean() }).optional(),
-    meta: z.object({ requestId: z.uuid(), durationMs: z.number().int().nonnegative() }),
+    meta: z.object({ requestId: z.uuid(), durationMs: z.number().int().nonnegative(), workspaceBinding: revision.optional() }),
   }).superRefine((value, ctx) => {
     if (value.ok ? value.data === undefined || value.error !== undefined : value.error === undefined || value.data !== undefined) {
       ctx.addIssue({ code: "custom", message: "成功必须带 data 且不能带 error；失败必须带 error 且不能带 data" });

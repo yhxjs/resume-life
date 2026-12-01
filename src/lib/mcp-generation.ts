@@ -3,6 +3,7 @@ import { dataGeneration, getDb, inTransaction, now } from "./db";
 import { fitPage, pageParams, type PageInput } from "./mcp-read";
 import { McpOperationError, type McpErrorCode } from "./mcp-errors";
 import { remainingOperationTimeMs, withCleanupLockBudget } from "./operation-deadline";
+import { assertMcpReceiptCreationAllowed } from "./mcp-receipt-replay";
 
 export type McpDraftKind = "jd" | "diagnosis" | "review";
 type GenerationInput = { kind: McpDraftKind; applicationId: number; interviewId?: number; submission?: { sourceRevision: string; payloadHash: string } };
@@ -27,6 +28,7 @@ export function findMcpGenerationRequest(key: string, input?: GenerationInput) {
 
 /** Called inside the same transaction that reads and validates the source. Never hold the lock across a model request. */
 export function beginMcpGeneration(key: string, input: GenerationInput, sourceRevision: string) {
+  assertMcpReceiptCreationAllowed();
   const timestamp = now();
   const owner = randomUUID();
   getDb().prepare(`INSERT INTO mcp_generation_requests

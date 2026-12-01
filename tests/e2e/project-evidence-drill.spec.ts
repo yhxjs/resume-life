@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
+import { WORKSPACE_BINDING_QUERY } from "../../src/lib/data-generation-contract";
 import { emptySummary } from "../../src/lib/summary";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 test("DOCX 摘录将带特殊字符的正文与定位片段分开保存并回看", async ({ page, request }) => {
   const prose = 'a < b && b > c; &lt;literal&gt; 😀';
@@ -21,6 +23,7 @@ test("DOCX 摘录将带特殊字符的正文与定位片段分开保存并回看
     const { id: mid } = await upload.json();
     const detail = await (await request.get(`/api/projects/${id}/materials/${mid}`)).json();
     const quote = (detail.content as string).trimEnd();
+    const binding = await getWorkspaceBinding(request);
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(`/knowledge/${id}`);
     await page.getByLabel("依据来源").selectOption(`material:${mid}`);
@@ -28,7 +31,8 @@ test("DOCX 摘录将带特殊字符的正文与定位片段分开保存并回看
     await page.getByLabel("结束行", { exact: true }).fill(String(quote.split("\n").length));
     await page.getByRole("button", { name: "创建依据深挖题", exact: true }).click();
     await page.getByRole("link", { name: "开始答辩练习 →" }).click();
-    await expect(page).toHaveURL(/\/drills\/\d+$/);
+    await expect(page).toHaveURL(url => /^\/drills\/\d+$/.test(url.pathname)
+      && url.searchParams.get(WORKSPACE_BINDING_QUERY) === binding);
     await page.reload();
     const question = page.getByText(/依据快照：材料#/).first();
     await expect(question).toContainText("Word 分段引用");

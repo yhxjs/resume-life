@@ -114,6 +114,8 @@ it("rejects malformed external results and stale source tokens before creating d
   const current = await context();
   const args = { kind: "jd", applicationId: 1, expectedSourceRevision: current.sourceRevision, idempotencyKey: "invalid-external-key", result: { role: "不完整" } };
   expect((await call("submit_ai_draft", args)).structuredContent).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  const contradictory = { ...examplePortrait, must_skills: [{ name: "Airflow", weight: 4, why: "核心职责：负责必需的 Airflow 调度。" }] };
+  expect((await call("submit_ai_draft", { ...args, result: contradictory })).structuredContent).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
   (await import("@/lib/applications")).updateApplication(1, { jd: "岗位要求已变化。" });
   expect((await call("submit_ai_draft", { ...args, result: examplePortrait })).structuredContent).toMatchObject({ error: { code: "CONFLICT" } });
   expect(db.prepare("SELECT COUNT(*) AS n FROM mcp_drafts").get()).toEqual({ n: 0 });
@@ -308,7 +310,7 @@ it("reports server generation phases while a model request is running", async ()
   const pending = call("analyze_application_jd", { applicationId: 1, idempotencyKey: "phase-generation-key" });
   await vi.waitFor(() => expect(chat).toHaveBeenCalledOnce());
   expect(data(await call("get_ai_generation_request", { idempotencyKey: "phase-generation-key" }))).toMatchObject({ origin: "server", phase: "generating", status: "pending" });
-  release(JSON.stringify(examplePortrait));
+  release(JSON.stringify({ ...examplePortrait, must_skills: [{ name: "SQLite", weight: 9, why: "核心职责：维护本地数据库。" }] }));
   data(await pending);
   expect(data(await call("get_ai_generation_request", { idempotencyKey: "phase-generation-key" }))).toMatchObject({ phase: "ready", status: "succeeded" });
 });

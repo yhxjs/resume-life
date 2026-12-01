@@ -10,7 +10,10 @@ import {
 import { BackupLimitError } from "@/lib/backup-limits";
 import { createEncryptedUploadSession } from "@/lib/backup-request";
 import { BackupStagingError, getBackupManifestStats, stageBackupRecordStream, type StagedBackup } from "@/lib/backup-staging";
-import { getDb } from "@/lib/db";
+import { getDb, requestDataGeneration } from "@/lib/db";
+import { DataGenerationConflictError } from "@/lib/data-generation";
+import { DATA_GENERATION_HEADER, INITIAL_DATA_GENERATION, WORKSPACE_BINDING_HEADER, WORKSPACE_BINDING_CONFLICT_CODE } from "@/lib/data-generation-contract";
+import { mcpWorkspaceBinding } from "@/lib/mcp-runtime";
 import { logCleanupFailure, logServerError, requestIdFrom } from "@/lib/server-errors";
 import { createBackupOperation, backupOperationErrorResponse, type BackupOperation } from "@/lib/backup-operation";
 
@@ -67,6 +70,22 @@ function isInputError(error: unknown): error is Error {
 async function handlePost(request: Request) {
   let operation: BackupOperation | undefined;
   try {
+    const clientGeneration = request.headers.get(DATA_GENERATION_HEADER);
+    const clientBinding = request.headers.get(WORKSPACE_BINDING_HEADER);
+    // 升级前的浏览器页面可能只携带 initial，不能据此覆盖另一台全新实例。
+    // 无浏览器来源头的既有脚本仍可直接恢复，并在事务内复核请求开始时的身份。
+    if (request.headers.has("sec-fetch-site") && clientBinding === null) {
+      return jsonResponse({
+        ok: false,
+        error: "恢复工作区校验信息缺失，请重新校验备份或核对当前工作区后再试",
+        code: WORKSPACE_BINDING_CONFLICT_CODE,
+      }, 409);
+    }
+    const expectedWorkspace = {
+      dataGeneration: clientGeneration === null ? requestDataGeneration()
+        : clientGeneration === INITIAL_DATA_GENERATION ? null : clientGeneration,
+      binding: clientBinding ?? mcpWorkspaceBinding(),
+    };
     operation = createBackupOperation(request);
     const upload = createEncryptedUploadSession(request, { signal: operation.signal, onProgress: operation.activity });
     let staged: StagedBackup | undefined;
@@ -86,7 +105,7 @@ async function handlePost(request: Request) {
       );
       operation.check();
       const stats = getBackupManifestStats(staged);
-      const result = restoreAllData(staged, preserveAiConfig, operation.check);
+      const result = restoreAllData(staged, preserveAiConfig, operation.check, expectedWorkspace);
       restoreCommitted = true;
       return jsonResponse({
         ok: true,
@@ -123,6 +142,7 @@ async function handlePost(request: Request) {
       }
     }
   } catch (error) {
+    if (error instanceof DataGenerationConflictError) throw error;
     const operationResponse = backupOperationErrorResponse(error);
     if (operationResponse) return operationResponse;
     if (error instanceof BackupLimitError) {

@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { logServerError, logServerEvent, requestIdFrom, withRequestIdScope } from "./server-errors";
 import { assertDataGeneration, DataGenerationConflictError, withDataGenerationScope, withoutDataGenerationScope } from "./data-generation";
 import { requestDataGeneration } from "./db";
-import { DATA_GENERATION_HEADER, INITIAL_DATA_GENERATION } from "./data-generation-contract";
+import { DATA_GENERATION_HEADER, INITIAL_DATA_GENERATION, WORKSPACE_BINDING_HEADER, WORKSPACE_BINDING_CONFLICT_CODE, WORKSPACE_BINDING_CONFLICT_MESSAGE } from "./data-generation-contract";
+import { mcpWorkspaceBinding } from "./mcp-runtime";
 import { CorruptedTemplateError } from "./custom-templates";
 import { ResumeContextError } from "./resume-errors";
 import {
@@ -52,22 +53,28 @@ export function withRouteErrorHandling<Context extends RouteContext = RouteConte
       const execute = () => {
         const generation = requestDataGeneration();
         const clientGeneration = request.headers.get(DATA_GENERATION_HEADER);
-        if (!options?.public) {
-          // 浏览器写请求必须绑定文档世代；脚本可显式携带该头。
-          const browserMutation = /^(POST|PUT|PATCH|DELETE) /.test(operation) && request.headers.has("sec-fetch-site");
-          if ((browserMutation && clientGeneration === null)
-            || (clientGeneration !== null && clientGeneration !== (generation ?? INITIAL_DATA_GENERATION))) {
-            throw new DataGenerationConflictError();
-          }
-        }
         return withDataGenerationScope(async () => {
+          const binding = request.headers.get(WORKSPACE_BINDING_HEADER);
+          if (!options?.public && binding !== null && (!/^[a-f0-9]{64}$/.test(binding) || binding !== mcpWorkspaceBinding())) {
+            throw new DataGenerationConflictError(WORKSPACE_BINDING_CONFLICT_MESSAGE);
+          }
+          if (!options?.public) {
+            // 浏览器写请求必须绑定文档世代；脚本可显式携带该头。
+            const browserMutation = /^(POST|PUT|PATCH|DELETE) /.test(operation) && request.headers.has("sec-fetch-site");
+            if ((browserMutation && clientGeneration === null)
+              || (clientGeneration !== null && clientGeneration !== (generation ?? INITIAL_DATA_GENERATION))) {
+              throw new DataGenerationConflictError();
+            }
+          }
+          // 恢复仍校验发起页面，只有处理器可主动更换世代。
+          if (options?.allowDataRestore) return withoutDataGenerationScope(() => handler(request, context as Context));
           const response = await handler(request, context as Context);
           assertDataGeneration();
           response.headers.set(DATA_GENERATION_HEADER, generation ?? INITIAL_DATA_GENERATION);
           return response;
         }, generation);
       };
-      const run = () => options?.allowDataRestore || options?.databaseProbe
+      const run = () => options?.databaseProbe
         ? withoutDataGenerationScope(() => handler(request, context as Context))
         : execute();
       const invoke = async () => {
@@ -103,6 +110,9 @@ export function withRouteErrorHandling<Context extends RouteContext = RouteConte
         return noStore(NextResponse.json({ error: error.message, templateId: error.templateId }, { status: 422 }));
       }
       if (error instanceof DataGenerationConflictError) {
+        if (request.headers.has(WORKSPACE_BINDING_HEADER)) {
+          return noStore(NextResponse.json({ error: WORKSPACE_BINDING_CONFLICT_MESSAGE, code: WORKSPACE_BINDING_CONFLICT_CODE }, { status: 409 }));
+        }
         return noStore(NextResponse.json({ error: error.message }, { status: 409 }));
       }
       const requestId = logServerError(operation, error, {

@@ -5,6 +5,8 @@ import { getDb } from "@/lib/db";
 import { ApplicationInputError } from "@/lib/applications";
 import { createResume, createResumeRequest, ResumeCreationConflictError } from "@/lib/resume-creation";
 import type { ResumeVersionSummary } from "@/lib/resume-version-types";
+import { WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
+import { mcpWorkspaceBinding } from "@/lib/mcp-runtime";
 
 async function handleGet() {
   const db = getDb();
@@ -18,7 +20,9 @@ async function handleGet() {
     list.push(version);
     byResume.set(resume_id, list);
   }
-  return NextResponse.json(rows.map((row) => ({ ...row, versions: byResume.get(row.id) ?? [] })));
+  return NextResponse.json(rows.map((row) => ({ ...row, versions: byResume.get(row.id) ?? [] })), {
+    headers: { [WORKSPACE_BINDING_HEADER]: mcpWorkspaceBinding(db) },
+  });
 }
 
 async function handlePost(req: Request) {

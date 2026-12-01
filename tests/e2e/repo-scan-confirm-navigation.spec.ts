@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { WORKSPACE_BINDING_QUERY } from "../../src/lib/data-generation-contract";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 for (const width of [390, 1280]) test(`预检确认期间后退离页移除旧确认框，前进重开可重新确认 (${width}px)`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
@@ -19,6 +21,7 @@ for (const width of [390, 1280]) test(`预检确认期间后退离页移除旧�
     return route.fulfill({ json: { isRelated: null, reason: checks === 1 ? "离页前的旧关联提示" : "重新进入后的新关联提示", method: "heuristic" } });
   });
   try {
+    const binding = await getWorkspaceBinding(request);
     await page.goto("/knowledge");
     await page.getByRole("link", { name, exact: true }).click();
     await page.getByRole("button", { name: /扫描本地代码仓库/ }).click();
@@ -35,7 +38,7 @@ for (const width of [390, 1280]) test(`预检确认期间后退离页移除旧�
     await expect(confirmation).toHaveCount(0);
     await expect(scan).toHaveCount(0);
     await page.goForward();
-    await expect(page).toHaveURL(new RegExp(`/knowledge/${before.id}$`));
+    await expect(page).toHaveURL(`/knowledge/${before.id}?${WORKSPACE_BINDING_QUERY}=${binding}`);
     await page.getByRole("button", { name: /扫描本地代码仓库/ }).click();
     await scan.getByRole("button", { name: "合并扫描 2 个代码库", exact: true }).click();
     await expect(confirmation).toContainText("重新进入后的新关联提示");

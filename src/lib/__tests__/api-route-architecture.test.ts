@@ -10,6 +10,7 @@ const NUMERIC_PATH_ID_COERCION = /Number\(\s*(?:id|rawId|rawAppId|rawInterviewId
 const RULE_MARKER = "有界解析";
 
 let eslint: ESLint;
+let apiLintResults: ESLint.LintResult[];
 
 function routeFiles(directory: string): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -18,9 +19,14 @@ function routeFiles(directory: string): string[] {
   });
 }
 
-beforeAll(() => {
-  eslint = new ESLint({ cwd: process.cwd() });
-});
+beforeAll(async () => {
+  eslint = new ESLint({
+    cwd: process.cwd(),
+    ruleFilter: ({ ruleId }) => ruleId === "no-restricted-syntax",
+  });
+  apiLintResults = await eslint.lintFiles([API_DIR]);
+  expect(apiLintResults.filter(result => result.fatalErrorCount > 0).map(result => result.filePath)).toEqual([]);
+}, 30_000);
 
 function ruleErrors(results: ESLint.LintResult[]) {
   return results.flatMap((result) =>
@@ -31,10 +37,9 @@ function ruleErrors(results: ESLint.LintResult[]) {
 }
 
 describe("API 请求体架构边界", () => {
-  it("真实路由文件中不存在绕过有界解析的请求体读取", async () => {
-    const results = await eslint.lintFiles([API_DIR]);
-    expect(ruleErrors(results)).toEqual([]);
-  }, 30_000);
+  it("真实路由文件中不存在绕过有界解析的请求体读取", () => {
+    expect(ruleErrors(apiLintResults)).toEqual([]);
+  });
 
   it("守卫能拦下解构形式的绕过写法", async () => {
     const [result] = await eslint.lintText(
@@ -132,10 +137,9 @@ function wrapErrors(results: ESLint.LintResult[]) {
 }
 
 describe("API 路由错误包装", () => {
-  it("所有导出处理函数都经 withRouteErrorHandling 包裹", async () => {
-    const results = await eslint.lintFiles([API_DIR]);
-    expect(wrapErrors(results)).toEqual([]);
-  }, 30_000);
+  it("所有导出处理函数都经 withRouteErrorHandling 包裹", () => {
+    expect(wrapErrors(apiLintResults)).toEqual([]);
+  });
 
   it("守卫能拦下裸函数声明式导出", async () => {
     const [result] = await eslint.lintText(

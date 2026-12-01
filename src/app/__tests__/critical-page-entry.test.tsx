@@ -4,10 +4,14 @@ import ApplicationsPage from "../applications/page";
 import BankPage from "../bank/page";
 import SettingsPage from "../settings/page";
 import ResumeEditorPage from "../resumes/[id]/page";
+import ResumeVersionsRoute from "../resumes/[id]/versions/page";
+import { WORKSPACE_BINDING_CONFLICT_MESSAGE, WORKSPACE_BINDING_QUERY } from "@/lib/data-generation-contract";
 import PrintPage from "../resumes/[id]/print/page";
 import LlmUsagePage from "../settings/usage/page";
 import ToolsPage from "../tools/page";
 import LoginPage from "../login/page";
+
+vi.mock("@/lib/mcp-runtime", () => ({ mcpWorkspaceBinding: () => "a".repeat(64) }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -32,9 +36,15 @@ describe("关键入口页面首屏", () => {
   });
 
   it("简历编辑和打印页首屏不在数据未就绪时输出头像", async () => {
-    const editor = await ResumeEditorPage({ params: Promise.resolve({ id: "9001" }) });
+    const editor = await ResumeEditorPage({ params: Promise.resolve({ id: "9001" }), searchParams: Promise.resolve({}) });
     expect(renderToStaticMarkup(editor)).not.toContain("/api/uploads/");
     expect(renderToStaticMarkup(<PrintPage />)).not.toContain("/api/uploads/");
+  });
+
+  it.each([ResumeEditorPage, ResumeVersionsRoute])("旧工作区链接不能打开同编号简历或版本", async (page) => {
+    const result = await page({ params: Promise.resolve({ id: "9001" }),
+      searchParams: Promise.resolve({ [WORKSPACE_BINDING_QUERY]: "b".repeat(64) }) });
+    expect(renderToStaticMarkup(result)).toContain(WORKSPACE_BINDING_CONFLICT_MESSAGE);
   });
 
   it("用量页与工具入口提供清晰标题", () => {

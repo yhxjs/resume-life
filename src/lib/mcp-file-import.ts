@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { getDb, inTransaction } from "./db";
+import { getDb, inTransaction, withCurrentReadSnapshot } from "./db";
+import { mcpJobId, rememberJobRecord } from "./mcp-job-record-links";
 import { extractContentFromFile, ParseBusyError, type ExtractedFileContent } from "./parse-file";
 import { FileFormatError } from "./parse-sandbox";
 import { readMcpUploadBytes } from "./mcp-uploads";
-import { mcpCreateOnce, mcpCreateWithResult, readMcpOperationResult } from "./mcp-state";
+import { assertMcpJobCanStart, mcpCreateOnce, mcpCreateWithResult, readMcpOperationResult } from "./mcp-state";
 import { withMcpWorkLease } from "./mcp-work-leases";
 import { McpOperationError, classifyMcpError } from "./mcp-errors";
 import { checkFileExtractionAttempt, claimFileExtraction, completeFileExtraction, failFileExtraction } from "./mcp-file-extraction-state";
@@ -23,10 +24,10 @@ type Extraction = ExtractedFileContent & { id: number; uploadId: string; purpose
 type Proposal = { id: number; source: FileImportSource; sourceRevision: string;
   normalized: { title: string; modules?: Record<string, unknown>; content?: string; preservesTableProvenance?: boolean } };
 const stableId = (key: string) => Number.parseInt(createHash("sha256").update(key).digest("hex").slice(0, 13), 16) || 1;
-const hasReceipt = (tool: string, key: string) => !!getDb().prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool=? AND request_key=?").get(tool, key);
-function extraction(key: string): Extraction {
-  if (!hasReceipt("extract_uploaded_file", key)) checkFileExtractionAttempt(key);
-  const value = readMcpOperationResult("extract_uploaded_file", key) as Extraction;
+const hasReceipt = (tool: string, key: string, db = getDb()) => !!db.prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool=? AND request_key=?").get(tool, key);
+function extraction(key: string, db = getDb()): Extraction {
+  if (!hasReceipt("extract_uploaded_file", key, db)) checkFileExtractionAttempt(key, undefined, db);
+  const value = readMcpOperationResult("extract_uploaded_file", key, db) as Extraction;
   if (value.tableProvenance) parseDocumentTableProvenance(JSON.stringify(value.tableProvenance), value.text);
   return value;
 }
@@ -35,13 +36,13 @@ function descriptor(result: Extraction, key: string) {
     content: { tool: "get_file_extraction", idempotencyKey: key } };
 }
 export function getFileExtraction(key: string, page: ContextPageInput) {
-  return inTransaction(() => {
-    const result = extraction(key);
-    return mcpContextPage({ ...result, tableDocument: result.tableProvenance ? { version: 1, format: "docx", segments: documentTableSegments(result.text, result.tableProvenance) } : null }, page);
+  return withCurrentReadSnapshot(db => {
+    const result = extraction(key, db);
+    return mcpContextPage({ ...result, tableDocument: result.tableProvenance ? { version: 1, format: "docx", segments: documentTableSegments(result.text, result.tableProvenance) } : null }, page, db);
   });
 }
-export function recoverFileExtraction(key: string) {
-  return hasReceipt("extract_uploaded_file", key) ? descriptor(extraction(key), key) : undefined;
+export function recoverFileExtraction(key: string, db?: ReturnType<typeof getDb>) {
+  return hasReceipt("extract_uploaded_file", key, db) ? descriptor(extraction(key, db), key) : undefined;
 }
 function replayExtraction(key: string, payload: object) {
   if (!hasReceipt("extract_uploaded_file", key)) {
@@ -55,6 +56,7 @@ export async function extractUploadedFile(input: FileExtractionInput, signal: Ab
   const { idempotencyKey, ...payload } = input;
   const cached = inTransaction(() => replayExtraction(idempotencyKey, payload));
   if (cached) return cached;
+  assertMcpJobCanStart("extract_uploaded_file", idempotencyKey, payload);
   return withMcpWorkLease("parse", signal, async activeSignal => {
     reportMcpProgress("reading", 0, 1, "files");
     const upload = readMcpUploadBytes(input.uploadId);
@@ -155,10 +157,16 @@ export function saveFileImport(input: { proposalKey: string; kind: "resume" | "p
   return mcpCreateOnce("save_file_import", idempotencyKey, payload, () => {
     const { proposal, context, previewToken } = prepare(input.proposalKey);
     if (input.kind !== proposal.source.target.kind || input.previewToken !== previewToken) throw new McpOperationError("CONFLICT", "导入目标或预览已变化");
-    if (proposal.source.target.kind === "resume") return { id: createResume(proposal.normalized).id };
+    const jobId = mcpJobId("extract_uploaded_file", proposal.source.extractionKey);
+    if (proposal.source.target.kind === "resume") {
+      const id = createResume(proposal.normalized).id;
+      rememberJobRecord(jobId, "resume", id);
+      return { id };
+    }
     const id = createProjectMaterial(proposal.source.target.projectId, { title: proposal.normalized.title, content: proposal.normalized.content!,
       source: "file", filename: context.document.filename, ...(proposal.normalized.preservesTableProvenance ? { tableProvenance: context.document.tableProvenance } : {}) });
     if (!id) throw new McpOperationError("NOT_FOUND", "项目不存在");
+    rememberJobRecord(jobId, "material", id);
     return { id };
   }, id => !!getDb().prepare(input.kind === "resume" ? "SELECT 1 FROM resumes WHERE id=?" : "SELECT 1 FROM project_materials WHERE id=?").get(id));
 }

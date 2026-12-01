@@ -1,4 +1,6 @@
 import { jsonFetch } from "@/lib/fetcher";
+import { bindDocumentWorkspace, documentWorkspaceBinding } from "@/lib/api-fetch";
+import { WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
 
 import { ResumeSaveQueue } from "@/lib/resume-save-queue-core";
 
@@ -38,7 +40,9 @@ function releaseIdleQueue(queue: ResumeSaveQueue): void {
   }
 }
 
-export function getResumeSaveQueue(id: string) {
+export function getResumeSaveQueue(id: string, binding = documentWorkspaceBinding()) {
+  if (!binding || !/^[a-f0-9]{64}$/.test(binding)) throw new Error("无法确认简历草稿所属工作区，请重新加载");
+  bindDocumentWorkspace(binding);
   // 队列会在站内导航后继续存在，关闭保护必须覆盖离开编辑器后的待保存草稿。
   if (!unloadGuardInstalled && typeof window !== "undefined") {
     window.addEventListener("beforeunload", (event) => {
@@ -49,15 +53,15 @@ export function getResumeSaveQueue(id: string) {
     });
     unloadGuardInstalled = true;
   }
-  let queue = queues.get(id);
+  const key = `resume-life:draft:v2:${binding}:${id}`;
+  let queue = queues.get(key);
   if (!queue) {
-    const key = `resume-life:draft:${id}`;
     queue = new ResumeSaveQueue(
       (body, signal) => {
         const serialized = JSON.stringify(body);
         return jsonFetch<ResumeDocument>(`/api/resumes/${id}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", [WORKSPACE_BINDING_HEADER]: binding },
           body: serialized,
           signal,
           // keepalive 有约 64 KiB 的限制；大草稿用普通请求并保留本地恢复副本。
@@ -71,7 +75,7 @@ export function getResumeSaveQueue(id: string) {
       {},
       releaseIdleQueue,
     );
-    queues.set(id, queue);
+    queues.set(key, queue);
   }
   return queue;
 }

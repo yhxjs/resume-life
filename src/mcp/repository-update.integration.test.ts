@@ -62,6 +62,20 @@ async function edit(source: Bag, selections: Bag[]) {
 const source = { projectId: 1, baseCaptureKey: "base-capture", nextCaptureKey: "next-capture" };
 const locator = (file: string) => "repository/" + file;
 
+it("reads a completed repository capture while a separate connection holds the WAL write lock", async () => {
+  const idempotencyKey = "read-committed-capture";
+  const captured = await capture(idempotencyKey);
+  const { DatabaseSync } = await import("node:sqlite");
+  const writer = new DatabaseSync(path.join(directory, "data", "resume-life.db"));
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    const result = await readContext(call, "get_repository_capture", { idempotencyKey });
+    expect(result).toEqual(captured);
+  } finally {
+    writer.close();
+  }
+});
+
 it("diffs actual files, selectively updates materials, retains history and invalidates old summary proposals", async () => {
   await seed();
   const summary = await readContext(call, "get_project_summary_context", { projectId: 1, mode: "full" });

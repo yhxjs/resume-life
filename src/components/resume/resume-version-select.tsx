@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId } from "react";
 import type { ResumeOption } from "@/hooks/use-resume-options";
+import { workspaceHref } from "@/lib/api-fetch";
 import { inputCls, labelCls } from "@/lib/ui";
 
 export function ResumeVersionSelect({ resume, value, onChange, disabled = false }: {
@@ -21,7 +22,7 @@ export function ResumeVersionSelect({ resume, value, onChange, disabled = false 
       {[...versions].sort((a, b) => b.version - a.version).map((version) => <option key={version.id} value={version.id}>v{version.version} · {version.name}</option>)}
     </select>
     <p id={`${id}-hint`} className="text-xs leading-relaxed text-muted">
-      {versions.length ? "使用此版本的固定内容，后续草稿修改不会影响已有记录。" : <>请先<Link className="rounded text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-primary" href={`/resumes/${resume.id}`}>到简历编辑器发布版本</Link>，再继续使用。</>}
+      {versions.length ? "使用此版本的固定内容，后续草稿修改不会影响已有记录。" : <>请先<Link className="rounded text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-primary" href={workspaceHref(`/resumes/${resume.id}`)}>到简历编辑器发布版本</Link>，再继续使用。</>}
     </p>
   </div>;
 }

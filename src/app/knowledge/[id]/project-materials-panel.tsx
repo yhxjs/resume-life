@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import type { Material, MaterialDeletionState } from "./use-project-detail";
 import type { ProjectMaterialSaveRecovery } from "@/lib/project-material-save";
 import type { ProjectMaterialImportRecovery } from "@/lib/project-material-import";
@@ -304,7 +305,7 @@ export function ProjectMaterialsPanel({
       <div className="rounded-2xl border border-primary/25 bg-primary-soft/40 p-5 shadow-card-subtle space-y-2.5">
         <div className="flex items-center justify-between"><h3 className="font-serif text-sm font-bold text-primary">🎯 转换为实战深挖考题</h3><span className="rounded bg-primary-soft px-2 py-0.5 text-[10px] font-bold text-primary">项目深挖</span></div>
         <p className="text-xs text-muted leading-relaxed">沉淀的技术架构与难点是最佳的面试谈资，点击即可前往「专项题目练习」直接生成 5 道该项目的深度考题。</p>
-        <Link href="/drills" className="inline-flex w-full items-center justify-center rounded-xl bg-primary py-2.5 text-xs font-bold text-white shadow-xs hover:bg-primary-hover transition-colors">前往题目练习深挖答辩 →</Link>
+        <Link href={workspaceHref("/drills")} className="inline-flex w-full items-center justify-center rounded-xl bg-primary py-2.5 text-xs font-bold text-white shadow-xs hover:bg-primary-hover transition-colors">前往题目练习深挖答辩 →</Link>
       </div>
     </div>
   );

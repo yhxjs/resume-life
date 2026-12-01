@@ -2,11 +2,11 @@ import { logCleanupFailure } from "@/lib/server-errors";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 
 export const RESTORE_DIRECTORY_PREFIX = "resume-life-restore-";
 export const RESTORE_OWNER_FILE = ".owner";
 const STALE_RESTORE_MS = 24 * 60 * 60 * 1000;
+const restoreDirectoryName = /^resume-life-restore-(?:[A-Za-z0-9]{6}|stale-[0-9a-f-]{36}|claim-[0-9a-f]+-[0-9a-f]+)$/u;
 
 export type RestoreStagingSummary = {
   count: number;
@@ -64,7 +64,7 @@ export function inspectRestoreStaging(): RestoreStagingSummary {
   let count = 0;
   let oldestAgeMs: number | null = null;
   for (const entry of entries) {
-    if (!entry.isDirectory() || !/^resume-life-restore-(?:[A-Za-z0-9]{6}|stale-[0-9a-f-]{36})$/u.test(entry.name)) continue;
+    if (!entry.isDirectory() || !restoreDirectoryName.test(entry.name)) continue;
     try {
       const stats = fs.lstatSync(path.join(root, entry.name));
       if (!stats.isDirectory() || stats.isSymbolicLink()) continue;
@@ -98,38 +98,51 @@ export function cleanupStaleRestoreDirectories(): void {
     return;
   }
   for (const entry of entries) {
-    if (!entry.isDirectory() || !/^resume-life-restore-(?:[A-Za-z0-9]{6}|stale-[0-9a-f-]{36})$/u.test(entry.name)) continue;
+    if (!entry.isDirectory() || !restoreDirectoryName.test(entry.name)) continue;
     const directory = path.join(root, entry.name);
+    let cleanupTarget = directory;
     try {
       const stats = fs.lstatSync(directory, { bigint: true });
       if (!stats.isDirectory() || stats.isSymbolicLink() || !samePath(fs.realpathSync(directory), directory)) continue;
+      // All cleaners use one destination for this inode, even if Windows completes multiple pending renames.
+      const claimName = `${RESTORE_DIRECTORY_PREFIX}claim-${stats.dev.toString(16)}-${stats.ino.toString(16)}`;
+      const isClaim = entry.name === claimName;
+      if (entry.name.startsWith(`${RESTORE_DIRECTORY_PREFIX}claim-`) && !isClaim) continue;
       const owner = readRestoreOwner(directory);
-      if (!owner || owner.createdAt > now ||
-          Math.max(owner.createdAt, Number(stats.mtimeMs)) > now - STALE_RESTORE_MS ||
-          processIsAlive(owner.pid)) continue;
+      if (owner) {
+        if (owner.createdAt > now - STALE_RESTORE_MS || processIsAlive(owner.pid)) continue;
+        if (!isClaim && Number(stats.mtimeMs) > now - STALE_RESTORE_MS) continue;
+      } else if (!isClaim) continue;
       const currentRoot = fs.lstatSync(root, { bigint: true });
       const current = fs.lstatSync(directory, { bigint: true });
       if (currentRoot.dev !== rootStats.dev || currentRoot.ino !== rootStats.ino ||
           !current.isDirectory() || current.isSymbolicLink() ||
           current.dev !== stats.dev || current.ino !== stats.ino) continue;
-      const isolated = path.join(root, `${RESTORE_DIRECTORY_PREFIX}stale-${randomUUID()}`);
-      fs.renameSync(directory, isolated);
+      const isolated = path.join(root, claimName);
+      if (!isClaim) fs.renameSync(directory, isolated);
+      cleanupTarget = isolated;
       const isolatedStats = fs.lstatSync(isolated, { bigint: true });
-      const isolatedOwner = readRestoreOwner(isolated);
       if (!isolatedStats.isDirectory() || isolatedStats.isSymbolicLink() ||
-          isolatedStats.dev !== stats.dev || isolatedStats.ino !== stats.ino ||
-          !isolatedOwner || isolatedOwner.dev !== owner.dev || isolatedOwner.ino !== owner.ino ||
+          isolatedStats.dev !== stats.dev || isolatedStats.ino !== stats.ino) continue;
+      if (!owner) {
+        // A process may have exited between unlinking the owner and removing the now-empty directory.
+        if (fs.readdirSync(isolated).length === 0) fs.rmdirSync(isolated);
+        continue;
+      }
+      const isolatedOwner = readRestoreOwner(isolated);
+      if (!isolatedOwner || isolatedOwner.dev !== owner.dev || isolatedOwner.ino !== owner.ino ||
           isolatedOwner.pid !== owner.pid || isolatedOwner.createdAt !== owner.createdAt ||
           processIsAlive(isolatedOwner.pid)) continue;
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        try {
-          fs.rmSync(isolated, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
-          break;
-        } catch (error) {
-          if (attempt === 3) throw error;
-        }
+      // Keep proof of ownership through partial cleanup, including crashes and busy files.
+      for (const name of fs.readdirSync(isolated)) {
+        if (name !== RESTORE_OWNER_FILE) fs.rmSync(path.join(isolated, name), { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
       }
+      fs.rmSync(path.join(isolated, RESTORE_OWNER_FILE), { force: true });
+      fs.rmdirSync(isolated);
     } catch (error) {
+      // Another process can finish cleanup after enumeration or after the rename.
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT" && fs.existsSync(root) &&
+          !fs.existsSync(/* turbopackIgnore: true */ cleanupTarget)) continue;
       reportStaleCleanupFailure("cleanupStaleRestoreDirectory", error);
     }
   }

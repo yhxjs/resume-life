@@ -5,6 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { bindInputs, readAllPages, readContext, uploadBytes, waitForJob } from "../../examples/mcp/helpers.mjs";
 import type { Workflow } from "./workflow-catalog-types";
 
@@ -89,16 +91,16 @@ it("runs filtered search and cache cleanup under minimal catalog permissions", a
   const preview = await run("cache-maintenance", 0, {});
   expect(await run("cache-maintenance", 1, { preview })).toMatchObject({ removedEntries: 0 });
 });
-async function connect(id?: string) {
+async function connect(id?: string, excluded: string[] = []) {
   await client?.close(); await server?.close();
   const selected = id ? workflow(id) : undefined;
-  const allowlist = selected ? new Set([...selected.dependencies, ...selected.steps.map(step => step.tool)]) : null;
+  const allowlist = selected ? new Set(["get_workflow_catalog", ...selected.dependencies, ...selected.steps.map(step => step.tool)].filter(name => !excluded.includes(name))) : null;
   server = (await import("./server")).createResumeLifeMcpServer({ allowlist, writeEnabled: true, llmEnabled: false, timeoutMs: 10_000 });
   client = new Client({ name: "catalog-workflow-test", version: "1" });
   const [a, b] = InMemoryTransport.createLinkedPair(); await server.connect(b); await client.connect(a);
 }
 async function run<T = Bag>(id: string, index: number, variables: Bag, mode: "call" | "context" | "preview" | "list" = "call"): Promise<T> {
-  const step = workflow(id).steps[index]!, args = bindInputs(step.inputs, variables) as Bag;
+  const step = workflow(id).steps[index]!, args = bindInputs(step.inputs, variables, step.optionalInputs) as Bag;
   return (mode === "call" ? await call(step.tool, args) : mode === "list" ? await readAllPages(call, step.tool, args)
     : await readContext(call, step.tool, args, mode === "preview")) as T;
 }
@@ -129,6 +131,46 @@ it("binds every required argument in the registered input contracts and names on
     }
   }
 });
+
+it("discovers and executes the intro workflow with its declared permissions through the CLI", async () => {
+  const id = "intro-conflict-resolution", original = "Historical sentence ".repeat(800);
+  db.exec("INSERT INTO intros(id,resume_id,created_at) VALUES(1,1,'')");
+  db.prepare("INSERT INTO intro_versions(intro_id,kind,sentences,updated_at) VALUES(1,'30s',?,'')")
+    .run(JSON.stringify([{ text: original, comment: "Old feedback" }, { text: "Unchanged", comment: "Retained feedback" }]));
+  await connect(id, ["read_record_section"]);
+  const unavailable = await readContext(call, "get_workflow_catalog", { workflowId: id });
+  expect(unavailable.value.workflows[0]).toMatchObject({ available: false, missingTools: ["read_record_section"] });
+  await connect(id);
+  const available = await readContext(call, "get_workflow_catalog", { workflowId: id });
+  const declared = available.value.workflows[0];
+  expect(declared).toMatchObject({ available: true, missingTools: [] });
+  const vars: Bag = { introId: 1, kind: "30s", choices: [] };
+  vars.intro = await run(id, 0, vars);
+  vars.selectedVersionRevision = ((vars.intro as Bag).versions as Bag[])[0]!.revision;
+  vars.base = (await run<Context>(id, 1, vars, "preview")).value;
+  const originalSentences = ((vars.base as Bag).original as Bag).sentences as Bag[];
+  vars.proposed = { sentences: originalSentences.map((sentence, index) => ({ ...sentence, text: index ? sentence.text : "Rewritten" })) };
+  vars.comparison = (await run<Context>(id, 2, vars, "preview")).value;
+  vars.resolved = (await run<Context>(id, 3, vars, "preview")).value;
+  const preview = workflow(id).steps[4]!, save = workflow(id).steps[5]!;
+  const plan = { id: "catalog-intro-cli", steps: [
+    { id: "preview", kind: "preview", tool: preview.tool, arguments: { ...bindInputs(preview.inputs, vars), limit: 1 } },
+    { id: "save", kind: "write", tool: save.tool, arguments: bindInputs(save.inputs, { ...vars, preview: { previewToken: "$steps.preview.previewToken" }, persisted: { saveKey: "catalog-intro-save" } }) },
+  ] };
+  const planFile = path.join(directory, "plan.json"), storeFile = path.join(directory, "workflow.db");
+  fs.writeFileSync(planFile, JSON.stringify(plan));
+  const { stdout } = await promisify(execFile)(process.execPath, [path.resolve("scripts/mcp-workflow.mjs"), "run", "--plan", planFile,
+    "--store", storeFile, "--data-dir", directory, "--preset", "authoring"], { windowsHide: true,
+    env: { ...process.env, RESUME_LIFE_MCP_ALLOWED_TOOLS: ["get_mcp_status", ...declared.requiredTools].join(",") } });
+  expect(JSON.parse(stdout)).toMatchObject({ ok: true, workflow: { status: "succeeded" } });
+  const { openWorkflowStore } = await import("../../examples/mcp/workflow-store.mjs");
+  const store = openWorkflowStore(storeFile);
+  try {
+    expect(store.get(plan.id)!.journal.steps.preview.result.value.changes[0].before).toBe(original);
+  } finally { store.close(); }
+  expect(JSON.parse(String(db.prepare("SELECT sentences FROM intro_versions WHERE intro_id=1").get()!.sentences)))
+    .toEqual([{ text: "Rewritten", comment: "" }, { text: "Unchanged", comment: "Retained feedback" }]);
+}, 30_000);
 
 it.each(["application", "resume"])("executes %s three-way conflict resolution through the production registrar and exact catalog permissions", async kind => {
   const app = await call("create_application", { company: "并发公司", role: "开发", stage: "interested", idempotencyKey: "rebase-catalog-app" });

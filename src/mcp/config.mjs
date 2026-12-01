@@ -1,6 +1,6 @@
 /** Capability policy shared by doctor, the stdio handshake and tools/call. No DB or SDK imports. */
 export const toolAccess = Object.freeze({
-  preview_resume_draft_rebase: "read", preview_application_rebase: "read", preview_application_edit: "read", save_application_edit: "write",
+  preview_resume_draft_rebase: "read", preview_application_rebase: "read", preview_project_material_rebase: "read", preview_intro_rebase: "read", preview_application_edit: "read", save_application_edit: "write",
   search_records_page: "read",
   get_repository_evidence_diff: "read", preview_repository_evidence_update: "read", save_repository_evidence_update: "write",
   list_repository_evidence_history: "read", get_repository_evidence_version: "read",
@@ -49,7 +49,7 @@ export const toolAccess = Object.freeze({
   get_resume_version_context: "read", compare_resume_versions: "read", publish_resume_version: "write", preview_resume_version_branch: "read", branch_resume_version: "write",
 });
 
-export const MCP_SERVER_VERSION = "1.6.0";
+export const MCP_SERVER_VERSION = "1.7.0";
 
 const reads = Object.keys(toolAccess).filter(name => toolAccess[name] === "read");
 const preparationWrites = ["create_application", "update_application", "save_application_edit", "generate_preparation_plan", "set_preparation_step",
@@ -71,7 +71,7 @@ const trainingTools = [...commonReads,
   "start_mock_interview", "answer_mock_interview", "finish_mock_interview", "save_interview_training_result",
   "save_interview_series_result", "answer_series_interview", "finish_series_interview", "save_career_result"];
 const authoringTools = [...commonReads,
-  "preview_resume_draft_rebase",
+  "preview_resume_draft_rebase", "preview_project_material_rebase", "preview_intro_rebase",
   "get_repository_evidence_diff", "preview_repository_evidence_update", "save_repository_evidence_update", "list_repository_evidence_history", "get_repository_evidence_version",
   "get_resume_template_context", "create_resume_template", "preview_resume_template", "save_resume_template", "get_resume_avatar_context", "set_resume_avatar",
   "begin_mcp_upload", "append_mcp_upload", "complete_mcp_upload", "get_mcp_upload", "extract_uploaded_file", "get_file_extraction", "get_file_import_context", "submit_file_import", "preview_file_import", "save_file_import",

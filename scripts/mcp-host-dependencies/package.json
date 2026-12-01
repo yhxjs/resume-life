@@ -1,0 +1,16 @@
+{
+  "name": "resume-life-mcp-host-checks",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/inspector": "2.16.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "@modelcontextprotocol/core": "2.4.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0"
+  },
+  "optionalDependencies": {
+    "node-win-x64": "24.22.1",
+    "node-linux-x64": "24.22.1"
+  }
+}

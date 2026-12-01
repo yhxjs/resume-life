@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "../settings/page";
+import { DATA_GENERATION_HEADER, WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
+import { UNREADABLE_CREDENTIAL_CODE } from "@/lib/settings-constants";
 
 const SETTINGS = {
   base_url: "https://gateway.example/v1",
@@ -53,7 +55,7 @@ beforeEach(() => {
         resumes: statsRequests === 1 ? 3 : 5, projects: 2, interviews: 1, drills: 4,
         bank_entries: 10, notebook_entries: 6, intros: 5, templates: 2,
         totalRecords: 33, hasAiConfig: true, dbVersion: 1,
-      } });
+      } }, { headers: { [DATA_GENERATION_HEADER]: "initial", [WORKSPACE_BINDING_HEADER]: "a".repeat(64) } });
     }
     if (path === "/api/settings/models") return Response.json({ ok: true, models: ["candidate-parser", "candidate-summary"] });
     if (path === "/api/settings/test") return Response.json({ ok: true, reply: "连接正常" });
@@ -242,6 +244,26 @@ describe("设置页配置与连接行为", () => {
     await screen.findByRole("button", { name: "保存配置" });
     expect(screen.getByText("查看 AI 调用的 token 计量、来源追踪与缓存命中率")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("识别凭证读取错误，从恢复数据回填原设置，修复后移除提示", async () => {
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, init) => {
+      if (String(url) === "/api/settings" && init?.method !== "PUT") {
+        return Promise.resolve(Response.json({ error: "凭证无法解密", code: UNREADABLE_CREDENTIAL_CODE }, { status: 500 }));
+      }
+      if (String(url) === "/api/settings?recover=1") {
+        return Promise.resolve(Response.json({ ...SETTINGS, api_key: "•••", unreadableFields: ["api_key"] }));
+      }
+      return original(url, init);
+    });
+    render(<SettingsPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("已保存的 API Key");
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "replacement" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await screen.findByText("已保存");
+    expect(requestBody("/api/settings")).toEqual({ ...SETTINGS, api_key: "replacement" });
+    expect(screen.queryByText(/无法解密已保存的/)).toBeNull();
   });
 
   it("支持在任务级模型分工配置中修改最大输出 token 限制并保存", async () => {

@@ -1,8 +1,32 @@
 import { describe, expect, it } from "vitest";
 
+import { buildChatUrl, buildModelsUrl, normalizeBaseUrl } from "../llm-adapter";
 import { describePrivateBaseUrl, parseHttpBaseUrl } from "../settings-request";
 
 const warn = (url: string) => describePrivateBaseUrl(new URL(url));
+
+describe("模型请求端点", () => {
+  const query = "?api-version=2024-10-21&route=a%2Fb&route=/responses/";
+  const base = `https://gateway.example/tenant%2Fa/v1/chat/completions//${query}#settings`;
+
+  it.each([
+    ["openai_chat", "chat/completions"],
+    ["openai_responses", "responses"],
+    ["anthropic_messages", "messages"],
+  ] as const)("%s 在原查询参数前替换路径端点", (format, endpoint) => {
+    expect(buildChatUrl(base, format)).toBe(`https://gateway.example/tenant%2Fa/v1/${endpoint}${query}`);
+  });
+
+  it("模型列表保留原查询参数并移除片段", () => {
+    expect(buildModelsUrl(base)).toBe(`https://gateway.example/tenant%2Fa/v1/models${query}`);
+    expect(buildModelsUrl("https://gateway.example#section")).toBe("https://gateway.example/models");
+  });
+
+  it("继续接受仅有域名的地址和直接粘贴的端点", () => {
+    expect(normalizeBaseUrl(" https://gateway.example/ ")).toBe("https://gateway.example");
+    expect(buildChatUrl("https://gateway.example/v1/responses/", "openai_chat")).toBe("https://gateway.example/v1/chat/completions");
+  });
+});
 
 describe("Base URL 内网提示", () => {
   it.each([

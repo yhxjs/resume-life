@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { reportMcpProgress } from "./mcp-progress";
 import { readMcpRepositoryRoots } from "@/mcp/repository-config.mjs";
-import { getDb, inTransaction } from "./db";
+import { getDb, inTransaction, withCurrentReadSnapshot } from "./db";
 import { loadProjectRow } from "./projects";
 import { iterateProjectMaterialSources, loadProjectMaterial, updateProjectMaterial } from "./project-materials";
 import { assertProjectMaterial, assertProjectMaterialTitle } from "./request-limits";
@@ -11,44 +11,55 @@ import { validateRepoPaths } from "./repo-scanner/path-validator";
 import { collectRepoSourceSnapshot } from "./repo-scanner/source-snapshot";
 import { assertMcpContext, mcpContextPage, mcpContextRevision, type ContextPageInput } from "./mcp-context";
 import { mcpRevision } from "./mcp-revision";
-import { mcpCreateOnce, mcpCreateWithResult, readMcpOperationResult } from "./mcp-state";
+import { assertMcpJobCanStart, mcpCreateOnce, mcpCreateWithResult, readMcpOperationResult } from "./mcp-state";
 import { McpOperationError } from "./mcp-errors";
 import { withMcpWorkLease } from "./mcp-work-leases";
 import { upsertRepositoryEvidence } from "./repository-evidence-store";
 import { observeMissingRepositoryFile } from "./repo-scanner/source-presence";
 import { repoRootPathError } from "./repo-scanner/path-policy";
 
-function capture(projectId: number, materialId?: number) {
-  const project = loadProjectRow(projectId);
+function capture(projectId: number, materialId?: number, db = getDb()) {
+  const project = loadProjectRow(projectId, db);
   if (!project) throw new McpOperationError("NOT_FOUND", "项目不存在");
-  const material = materialId === undefined ? null : loadProjectMaterial(projectId, materialId);
+  const material = materialId === undefined ? null : loadProjectMaterial(projectId, materialId, db);
   if (materialId !== undefined && !material) throw new McpOperationError("NOT_FOUND", "材料不存在或不属于该项目");
-  return { workflow: "project-material", project, materials: Array.from(iterateProjectMaterialSources(projectId)), material,
+  return { workflow: "project-material", project, materials: Array.from(iterateProjectMaterialSources(projectId, db)), material,
     instructions: "filename 是可维护的来源定位说明，不触发文件访问，也不自动证明资料真实。编辑正文会清除旧 DOCX 结构来源；来源定位或正文改变均使总结预览失效。仓库证据通过已配置目录采集，再选择文件保存。" };
 }
-export function getProjectMaterialContext(projectId: number, materialId: number | undefined, page: ContextPageInput) {
-  return inTransaction(() => mcpContextPage(capture(projectId, materialId), page));
+export function getProjectMaterialContext(projectId: number, materialId: number | undefined, page: ContextPageInput, revisionOnly = false) {
+  return withCurrentReadSnapshot(db => {
+    const context = capture(projectId, materialId, db);
+    return mcpContextPage(revisionOnly ? { sourceRevision: mcpContextRevision(context, db) } : context, page, db);
+  });
 }
 export type MaterialEdit = { projectId: number; materialId: number; expectedRevision: string; title?: string; content?: string; filename?: string };
-function prepareEdit(input: MaterialEdit) {
-  const context = capture(input.projectId, input.materialId); assertMcpContext(context, input.expectedRevision);
+/** Reuse a context captured in the caller's current transaction when comparing proposals. */
+export function prepareProjectMaterialEdit(input: MaterialEdit, context = capture(input.projectId, input.materialId), db = getDb()) {
+  assertMcpContext(context, input.expectedRevision, db);
   const before = context.material!;
   const after = { title: input.title?.trim() ?? before.title, content: input.content ?? before.content, filename: input.filename ?? before.filename };
   if (!after.title || !after.content.trim()) throw new McpOperationError("INVALID_ARGUMENT", "材料标题和正文不能为空");
+  if (Object.values(after).some(value => !value.isWellFormed())) throw new McpOperationError("INVALID_ARGUMENT", "材料字段必须是完整的 Unicode 文本");
   assertProjectMaterialTitle(after.title); assertProjectMaterial(after.content);
   return { before, after, tableProvenanceCleared: before.content !== after.content && before.tableProvenance !== undefined,
-    previewToken: mcpRevision("content-preview", ["project-material", mcpContextRevision(context), after]) };
+    previewToken: mcpRevision("content-preview", ["project-material", input.expectedRevision, after], db) };
 }
 export function previewProjectMaterialEdit(input: MaterialEdit, page: ContextPageInput) {
-  return inTransaction(() => { const result = prepareEdit(input); return { ...mcpContextPage(result, page), previewToken: result.previewToken }; });
+  return withCurrentReadSnapshot(db => {
+    const context = capture(input.projectId, input.materialId, db);
+    const result = prepareProjectMaterialEdit(input, context, db);
+    return { ...mcpContextPage(result, page, db), previewToken: result.previewToken };
+  });
 }
 export function saveProjectMaterialEdit(input: MaterialEdit & { previewToken: string; idempotencyKey: string }) {
   const { idempotencyKey, ...payload } = input;
   return mcpCreateOnce("save_project_material_edit", idempotencyKey, payload, () => {
-    const prepared = prepareEdit(input);
+    const prepared = prepareProjectMaterialEdit(input);
     if (prepared.previewToken !== input.previewToken) throw new McpOperationError("CONFLICT", "材料预览已变化");
-    const saved = updateProjectMaterial(input.projectId, input.materialId, { ...prepared.after, expectedRevision: prepared.before.revision });
-    if (saved.status !== "ok") throw new McpOperationError("CONFLICT", "材料已变化");
+    if ((["title", "content", "filename"] as const).some(field => prepared.before[field] !== prepared.after[field])) {
+      const saved = updateProjectMaterial(input.projectId, input.materialId, { ...prepared.after, expectedRevision: prepared.before.revision });
+      if (saved.status !== "ok") throw new McpOperationError("CONFLICT", "材料已变化");
+    }
     return { id: input.materialId };
   }, id => !!getDb().prepare("SELECT 1 FROM project_materials WHERE id=? AND project_id=?").get(id, input.projectId));
 }
@@ -85,6 +96,8 @@ function prepareCapture(input: CaptureInput) {
   return repository;
 }
 export async function captureProjectRepository(input: CaptureInput, signal: AbortSignal) {
+  const { idempotencyKey, ...payload } = input;
+  assertMcpJobCanStart("capture_project_repository", idempotencyKey, payload);
   const replay = recoverRepositoryCapture(input.idempotencyKey);
   if (!replay) return withMcpWorkLease("capture", signal, activeSignal => captureRepository(input, activeSignal));
   return captureRepository(input, signal);
@@ -123,20 +136,32 @@ async function captureRepository(input: CaptureInput, signal: AbortSignal) {
     return collected;
   }, id => !!loadProjectRow(id));
   assertCaptureAllowed(result);
-  return { id: result.id, fileCount: result.files.length, capturedAt: result.capturedAt, capture: { tool: "get_repository_capture" as const, idempotencyKey } };
+  return captureDescriptor(result, idempotencyKey);
+}
+function captureDescriptor(result: RepositoryCapture, key: string) {
+  return { id: result.id, fileCount: result.files.length, capturedAt: result.capturedAt, capture: { tool: "get_repository_capture" as const, idempotencyKey: key } };
 }
 function assertCaptureAllowed(result: RepositoryCapture) {
   if (!repositoryCatalog().repositories.some(repository => repository.path === result.root)) throw new McpOperationError("FORBIDDEN", "该仓库已不在当前允许目录中");
 }
-function readCapture(key: string) {
-  const result = readMcpOperationResult("capture_project_repository", key) as RepositoryCapture;
+function readCapture(key: string, db = getDb()) {
+  const result = readMcpOperationResult("capture_project_repository", key, db) as RepositoryCapture;
   assertCaptureAllowed(result); return result;
 }
-export function getRepositoryCapture(key: string, page: ContextPageInput) { return inTransaction(() => mcpContextPage(readCapture(key), page)); }
+export function getRepositoryCapture(key: string, page: ContextPageInput) {
+  return withCurrentReadSnapshot(db => mcpContextPage(readCapture(key, db), page, db));
+}
 export function recoverRepositoryCapture(key: string) {
   if (!getDb().prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool='capture_project_repository' AND request_key=?").get(key)) return undefined;
-  const result = readCapture(key);
-  return { id: result.id, fileCount: result.files.length, capturedAt: result.capturedAt, capture: { tool: "get_repository_capture", idempotencyKey: key } };
+  return captureDescriptor(readCapture(key), key);
+}
+/** Job recovery returns only the committed descriptor, just like an uninterrupted job.
+ * The local management process may have different repository roots. Reading source
+ * content or replaying the capture still goes through readCapture's authorization.
+ */
+export function recoverRepositoryCaptureReceipt(key: string, db?: ReturnType<typeof getDb>) {
+  if (!(db ?? getDb()).prepare("SELECT 1 FROM mcp_creation_receipts WHERE tool='capture_project_repository' AND request_key=?").get(key)) return undefined;
+  return captureDescriptor(readMcpOperationResult("capture_project_repository", key, db) as RepositoryCapture, key);
 }
 export { readCapture as readRepositoryCapture, capture as captureProjectMaterialContext };
 export function saveRepositoryEvidence(input: { projectId: number; captureKey: string; fileIndexes: number[]; expectedCaptureRevision: string; expectedProjectRevision: string; idempotencyKey: string }) {

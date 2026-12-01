@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); for (const session of sessions.values()) session.queue.disposeAutoWork(); sessions.clear(); vi.resetAllMocks(); });
 async function editor(id = "1") {
-  const hook = renderHook(() => useResumeEditorController(id));
+  const hook = renderHook(() => useResumeEditorController(id, "a".repeat(64)));
   await waitFor(() => expect(hook.result.current.modules).toHaveLength(3));
   return hook;
 }

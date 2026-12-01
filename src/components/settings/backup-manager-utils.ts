@@ -26,6 +26,15 @@ export type Feedback = {
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+/** 核对目标的数据必须来自提供这次工作区绑定的同一个响应。 */
+export function describeBackupRestoreTarget(stats: unknown, binding: string): string {
+  if (!record(stats) || !count(stats.totalRecords) || !count(stats.resumes) || !count(stats.projects) || !count(stats.interviews) ||
+      stats.totalRecords < stats.resumes + stats.projects + stats.interviews) {
+    throw new Error("目标工作区统计不完整，请重新核对");
+  }
+  return `目标工作区 ${binding.slice(0, 12)}，当前共 ${stats.totalRecords} 条业务记录，其中简历 ${stats.resumes} 份、项目 ${stats.projects} 个、面试 ${stats.interviews} 场。`;
+}
+
 /** 校验面板必须完整来自同一次服务端读取，不将缺失计数补成零。 */
 export function readBackupValidation(value: unknown): BackupValidation {
   const invalid = () => new Error("备份校验响应不完整，请重新验证文件");

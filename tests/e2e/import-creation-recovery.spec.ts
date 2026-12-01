@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { importStorageKey } from "./import-storage";
 import { MODULE_KEYS, normalizeContent } from "../../src/lib/modules";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
@@ -22,7 +23,10 @@ for (const width of [390, 1280]) {
     let savedId = 0;
     const title = `导入完整原稿 Array<T> &amp; ${"长标题".repeat(12)}`;
     try {
-      const before = await (await request.get("/api/resumes")).json();
+      const listing = await request.get("/api/resumes");
+      const binding = listing.headers()["x-resume-life-workspace-binding"];
+      expect(binding).toMatch(/^[a-f0-9]{64}$/);
+      const before = await listing.json();
       await page.setViewportSize({ width, height: 900 });
       await enterDraft(page, title);
       // 回执服务也不可读时，仍须保留人工核对与显式另建路径。
@@ -74,7 +78,7 @@ for (const width of [390, 1280]) {
       await expect(allow).toBeDisabled();
       readMode = "valid";
       await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
-      await expect(recovery.getByRole("link", { name: `#${savedId} · ${title}（新窗口核对）`, exact: true })).toHaveAttribute("href", `/resumes/${savedId}`);
+      await expect(recovery.getByRole("link", { name: `#${savedId} · ${title}（新窗口核对）`, exact: true })).toHaveAttribute("href", `/resumes/${savedId}?mcpWorkspaceBinding=${binding}`);
       await expect(page).toHaveURL(/\/resumes\/import$/);
       await expect(allow).toBeEnabled();
       expect(creates).toBe(1); expect(reads).toBe(3);
@@ -93,7 +97,7 @@ for (const width of [390, 1280]) {
       expect(creates).toBe(1);
       await page.getByLabel("简历标题", { exact: true }).fill("明确另建的核对稿");
       await confirm.click();
-      await expect(page).toHaveURL(/\/resumes\/\d+$/);
+      await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
       expect(creates).toBe(2);
       const original = await (await request.get(`/api/resumes/${savedId}`)).json();
       expect(original.resume.title).toBe(title);
@@ -106,6 +110,7 @@ for (const width of [390, 1280]) {
   });
 
   test(`确认导入回读 ${width}px：串记录响应不导航，重新读取有效存档不重复创建`, async ({ page, request }, testInfo) => {
+    const storageKey = await importStorageKey(request);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
     let creates = 0; let wrong = true; let savedId = 0; let detailReads = 0;
@@ -137,9 +142,9 @@ for (const width of [390, 1280]) {
       await page.screenshot({ path: testInfo.outputPath(`import-create-mismatched-${width}.png`) });
       wrong = false;
       await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`/resumes/${savedId}$`));
+      await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));
       expect(creates).toBe(1); expect(detailReads).toBe(2);
-      expect(await page.evaluate(() => sessionStorage.getItem("resume-life:resume-import:v1"))).toBeNull();
+      expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBeNull();
     } finally {
       expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true);
     }

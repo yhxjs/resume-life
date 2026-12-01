@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useResumeVersionSelection } from "@/hooks/use-resume-version-selection";
 import { ResumeVersionSelect } from "@/components/resume/resume-version-select";
 import type { ResumeOption } from "@/hooks/use-resume-options";
+import { WORKSPACE_BINDING_QUERY } from "@/lib/data-generation-contract";
 
 let selection: unknown;
 let effects: Array<() => void> = [];
@@ -52,6 +53,16 @@ describe("发布版本选择", () => {
     expect(html).toContain("尚未发布版本");
     expect(html).toContain('href="/resumes/3"');
     expect(html).toContain("到简历编辑器发布版本");
+  });
+
+  it("从绑定工作区打开未发布简历时，发布入口保留该工作区", () => {
+    const binding = "a".repeat(64);
+    vi.stubGlobal("document", { querySelector: () => null });
+    vi.stubGlobal("window", { location: { search: `?resumeId=3&${WORKSPACE_BINDING_QUERY}=${binding}` } });
+    try {
+      const html = renderToStaticMarkup(<ResumeVersionSelect resume={{ ...resume, versions: [] }} value="" onChange={() => {}} />);
+      expect(html).toContain(`href="/resumes/3?${WORKSPACE_BINDING_QUERY}=${binding}"`);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("指定版本暂时不在列表时阻止提交，重新读取出现后恢复原指定版本", () => {

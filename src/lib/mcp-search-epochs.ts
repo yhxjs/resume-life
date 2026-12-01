@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 // Fixed identifiers only; model/user input never contributes to trigger SQL.
 export const MCP_SEARCH_SOURCES: Record<string, readonly string[]> = {
   application: ["applications"], resume: ["resumes", "resume_modules"], project: ["projects"],
-  project_material: ["project_materials"], bank_entry: ["bank_entries"],
+  project_material: ["project_materials", "project_material_table_provenance"], bank_entry: ["bank_entries"],
   practice_session: ["drills", "projects"], practice_question: ["drill_questions", "drills"], notebook: ["notebook_entries", "notebook_notes"],
   interview: ["interviews", "interview_turns", "resumes", "resume_versions"], intro: ["intros", "intro_versions", "resumes", "resume_versions"], jd_portrait: ["jd_portraits"],
   interview_series: ["interview_series"],

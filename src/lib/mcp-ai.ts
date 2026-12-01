@@ -4,8 +4,9 @@ import { getApplicationById, type Application } from "./applications";
 import { loadResumeForModel } from "./resumes";
 import { ResumeContextError } from "./resume-errors";
 import { safeChat, LLM_FEATURES } from "./safe-llm";
+import { LlmHttpError } from "./llm";
 import { JD_PORTRAIT_SYSTEM_PROMPT, buildJdPortraitMessages } from "./jd-portrait-llm";
-import { validateGeneratedJdPortrait } from "./jd-portrait";
+import { validateGeneratedJdPortrait, type JdPriorityBandPolicy } from "./jd-portrait";
 import { buildDiagnosisMessages } from "./diagnosis-llm";
 import { DIAGNOSIS_PRODUCTION_SYSTEM_PROMPT } from "./diagnosis-production-prompt";
 import { sanitizeModulesForDiagnosis, validateGeneratedDiagnosis, type DiagnosisSnapshot } from "./diagnosis";
@@ -87,14 +88,14 @@ function parseModelJson(raw: string): unknown {
   catch { throw new McpOperationError("MODEL_OUTPUT", "模型返回的内容不是有效 JSON，未保存业务资料"); }
 }
 
-function validatedResult(kind: Kind, input: ReturnType<typeof source>, raw: string) {
+function validatedResult(kind: Kind, input: ReturnType<typeof source>, raw: string, priorityBand: JdPriorityBandPolicy) {
   if (kind === "review") {
     try { return { kind, result: parseInterviewReviewResult(raw, input.review!.questions) } as const; }
     catch { throw new McpOperationError("MODEL_OUTPUT", "模型复盘结果不符合题号、字段或内容要求，未保存业务资料"); }
   }
   const parsed = parseModelJson(raw);
   if (kind === "jd") {
-    const result = validateGeneratedJdPortrait(parsed);
+    const result = validateGeneratedJdPortrait(parsed, priorityBand);
     if (result) return { kind, result } as const;
   } else {
     const result = validateGeneratedDiagnosis(parsed, input.resume!.modules.filter(module => module.type !== "basic"));
@@ -149,7 +150,7 @@ export function submitMcpDraft(input: { kind: Kind; applicationId: number; inter
     if (previous) return replayMcpGeneration(previous);
     const context = recheckSource(input.kind, input.applicationId, input.interviewId, input.expectedSourceRevision);
     let result: object;
-    try { result = validatedResult(input.kind, context, raw).result; }
+    try { result = validatedResult(input.kind, context, raw, "when-present").result; }
     catch (error) {
       if (error instanceof McpOperationError && error.code === "MODEL_OUTPUT") throw new McpOperationError("INVALID_ARGUMENT", "提交草稿不符合结果格式，请按 get_ai_workflow_context 返回的格式修正");
       throw error;
@@ -188,7 +189,7 @@ export async function generateMcpDraft(kind: Kind, applicationId: number, signal
     signal.throwIfAborted();
     assertDataGeneration();
     setMcpGenerationPhase(request, "validating");
-    const { result } = validatedResult(kind, input, raw);
+    const { result } = validatedResult(kind, input, raw, "required");
     if (archive) assertDiagnosisBudget({ ...archive, report: JSON.stringify(result) });
     return inTransaction(() => {
       signal.throwIfAborted();
@@ -200,8 +201,11 @@ export async function generateMcpDraft(kind: Kind, applicationId: number, signal
     failMcpGeneration(request, failure);
     if (failure === "BUSY" || failure === "TIMEOUT") {
       // The claimed key is never released, even when recording its failure cannot obtain a lock.
+      const reason = !signal.aborted && error instanceof LlmHttpError
+        ? `模型服务返回 HTTP ${error.status}，生成未完成`
+        : failure === "BUSY" ? "生成请求因服务或数据库繁忙未完成" : "生成请求超时未完成";
       throw new McpOperationError(failure,
-        `${failure === "BUSY" ? "生成请求因服务或数据库繁忙未完成" : "生成请求超时未完成"}，请使用 get_ai_generation_request 查询请求状态；同一键不会重新调用模型，确认需要重新生成后请使用新键`,
+        `${reason}，请使用 get_ai_generation_request 查询请求状态；同一键不会重新调用模型，确认需要重新生成后请使用新键`,
         { retryable: false, cause: error });
     }
     throw error;
@@ -219,7 +223,7 @@ export function saveMcpDraft(draftId: number, expectedRevision: string) {
     const target = { jd: "jd_portraits", diagnosis: "resume_diagnoses", review: "application_interview_recaps" }[draft.kind];
     const saved = mcpCreateOnce(tool, `mcp-draft:${draftId}`, { draftId, expectedRevision }, () => {
       const input = recheckSource(draft.kind, draft.application_id, draft.interview_id ?? undefined, expectedRevision, true);
-      const { kind, result } = validatedResult(draft.kind, input, draft.payload);
+      const { kind, result } = validatedResult(draft.kind, input, draft.payload, "legacy");
       switch (kind) {
         case "jd": return { id: saveJdPortrait(input.application.jd, result, draft.application_id) };
         case "diagnosis": {

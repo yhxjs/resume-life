@@ -71,7 +71,7 @@ for (const width of [390, 1280]) {
       await expect(page.getByLabel("导入原文", { exact: true })).toHaveText(source);
       expect(creates).toBe(0);
       await page.getByRole("button", { name: "确认导入", exact: true }).click();
-      await expect(page).toHaveURL(/\/resumes\/\d+$/);
+      await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
       resumeId = Number(new URL(page.url()).pathname.split("/").at(-1));
       expect(creates).toBe(1);
       const savedResponse = await request.get(`/api/resumes/${resumeId}`);

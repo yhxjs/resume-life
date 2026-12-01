@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { confirmDialog } from "@/components/common/confirm-dialog";
 import { LocalDataCleanup } from "../local-data-cleanup";
-import { RESUME_IMPORT_SESSION_KEY } from "@/lib/resume-import-session";
+import { RESUME_IMPORT_SESSION_KEY, resumeImportSessionKey } from "@/lib/browser-draft-keys";
 import { SALARY_CREATION_STORAGE_KEY } from "@/lib/salary-creation-storage";
 import { clearSensitiveBrowserData, hasSensitiveBrowserDrafts } from "@/lib/browser-sensitive-data";
 import { CUSTOM_CLI_PROFILES_KEY } from "@/lib/custom-cli-storage";
@@ -27,6 +27,7 @@ it("主动清理仅删除应用敏感键并给出完成反馈", async () => {
   render(<LocalDataCleanup />);
   fireEvent.click(screen.getByRole("button", { name: "清除本机敏感副本" }));
   await waitFor(() => expect(screen.getByRole("status").textContent).toContain("已清除"));
+  expect(vi.mocked(confirmDialog).mock.calls[0]?.[0].message).toContain("所有工作区的导入原文与待重试记录，以及谈薪恢复记录");
   expect(localStorage.getItem("resume_life_anonymize_config")).toBeNull();
   expect(sessionStorage.getItem("resume-life:draft:1")).toBeNull();
   expect(localStorage.getItem("other-app")).toBe("keep");
@@ -35,7 +36,7 @@ it("主动清理仅删除应用敏感键并给出完成反馈", async () => {
   expect(localStorage.getItem(CUSTOM_CLI_PROFILES_KEY)).toBeNull();
   expect(sessionStorage.getItem("other-app")).toBe("keep");
 });
-it.each([RESUME_IMPORT_SESSION_KEY, SALARY_CREATION_STORAGE_KEY])("退出时能发现、保留和清除单独的会话草稿 %s", key => {
+it.each([`resume-life:draft:v2:${"a".repeat(64)}:1`, RESUME_IMPORT_SESSION_KEY, resumeImportSessionKey("a".repeat(64)), SALARY_CREATION_STORAGE_KEY])("退出时能发现、保留和清除单独的会话草稿 %s", key => {
   sessionStorage.removeItem("resume-life:draft:1");
   sessionStorage.setItem(key, "saved draft");
   expect(hasSensitiveBrowserDrafts()).toBe(true);

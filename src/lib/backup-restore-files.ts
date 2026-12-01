@@ -8,6 +8,8 @@ import { rollbackIgnoringAutoRollback } from "./db-schema";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const MANIFEST = "manifest.json";
+// '+' 不属于合法头像文件名，旧版本清单中的头像也不会占用这个路径。
+const PENDING_RESTORE = ".restore+pending";
 type Replacement = { name: string; incoming: string; previous: string; hadPrevious: boolean };
 type Quarantine = { name: string; previous: string };
 export type RestoreFiles = {
@@ -93,6 +95,8 @@ export function prepareRestoreFiles(plan: RestoreFiles, referenced: Set<string>)
   writeDurable(temporary, JSON.stringify(manifest));
   fs.renameSync(temporary, path.join(plan.directory, MANIFEST));
   syncDirectory(plan.directory);
+  // 在任何正式头像发生变化前发布标志。导出可在每次读盘前以固定开销检查它。
+  writeDurable(path.join(uploads, PENDING_RESTORE), "");
   syncDirectory(uploads);
 }
 
@@ -192,6 +196,18 @@ export function recoverRestoreFiles(database: DatabaseSync, uploads: string): vo
       cleanDirectory(directory);
     }
     logServerEvent("info", "backup.restoreRecovery", { context: { resource: "avatar-files" } });
+  }
+  const marker = path.join(uploads, PENDING_RESTORE);
+  if (fs.lstatSync(marker, { throwIfNoEntry: false })) {
+    fs.unlinkSync(marker);
+    syncDirectory(uploads);
+  }
+}
+
+/** 同样需要写锁。未发布标志的暂存还没有改变任何正式头像。 */
+export function recoverMarkedRestoreFiles(database: DatabaseSync, uploads: string): void {
+  if (fs.lstatSync(path.join(uploads, PENDING_RESTORE), { throwIfNoEntry: false })) {
+    recoverRestoreFiles(database, uploads);
   }
 }
 

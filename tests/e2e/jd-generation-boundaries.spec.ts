@@ -15,7 +15,7 @@ for (const width of [390, 1280]) {
       const skill = "React_or_Vue_".repeat(6);
       const result = {
         role: "岗位方向_".repeat(6),
-        must_skills: [{ name: skill, weight: 8, why: "JD 明确任选其一，不要求同时掌握；Java 不列为本岗要求。" }],
+        must_skills: [{ name: skill, weight: 8, why: "相关能力：JD 明确任选其一，不要求同时掌握；Java 不列为本岗要求。" }],
         followups: [{ topic: "框架选择练习", questions: ["假设维护现有页面，你会如何比较两种框架的适用条件？"] }],
         company_style: { style: "协作方式未明确，无法判断实际团队文化。", signals: [] },
       };

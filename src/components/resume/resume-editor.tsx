@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import { PublishVersionButton } from "@/components/resume/publish-version-button";
 import { btnGhost } from "@/lib/ui";
 import { Loading, LoadError, Empty, SectionTitle } from "@/components/common/ui-bits";
@@ -15,8 +16,9 @@ import { FormatBeautifyDialog } from "@/components/resume/format-beautify-dialog
 import { readDescribableItems } from "@/lib/module-descriptions";
 import { useResumeEditorController } from "@/hooks/use-resume-editor-controller";
 import { BackToTop } from "@/components/common/back-to-top";
+import { LegacyDraftNotice } from "@/components/resume/legacy-draft-notice";
 
-export function ResumeEditor({ id }: { id: string }) {
+export function ResumeEditor({ id, binding }: { id: string; binding: string }) {
   const {
     modules,
     titleDraft,
@@ -60,9 +62,9 @@ export function ResumeEditor({ id }: { id: string }) {
     handleUpdateStyleOverrides,
     updateAvatarOffset,
     applySuggestion,
-  } = useResumeEditorController(id);
+  } = useResumeEditorController(id, binding);
 
-  if (loadError) return <LoadError message={loadError} onRetry={retryLoad} />;
+  if (loadError) return <><LegacyDraftNotice resumeId={id} binding={binding} /><LoadError message={loadError} onRetry={retryLoad} /></>;
   if (!modules) return <Loading />;
 
   const active = modules.find((m) => m.key === activeKey) ?? modules[0];
@@ -77,9 +79,10 @@ export function ResumeEditor({ id }: { id: string }) {
   return (
     <div>
       <PreparationReturnLink />
+      <LegacyDraftNotice resumeId={id} binding={binding} />
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
         <p className="text-sm text-muted">正在编辑草稿 · 发布后可绑定到投递、面试等记录</p>
-        <div className="flex flex-wrap gap-2"><Link href={`/resumes/${id}/versions`} className={btnGhost}>查看版本树</Link><PublishVersionButton resumeId={id} /></div>
+        <div className="flex flex-wrap gap-2"><Link href={workspaceHref(`/resumes/${id}/versions`)} className={btnGhost}>查看版本树</Link><PublishVersionButton resumeId={id} /></div>
       </div>
       {/* 移动端/窄屏专属分段切换控制器：编辑内容 vs 简历预览 */}
       <div className="lg:hidden sticky top-14 z-20 -mx-4 px-4 py-2 bg-bg/95 backdrop-blur border-b border-line mb-4">

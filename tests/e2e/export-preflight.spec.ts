@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { mockApi } from "./synthetic-api";
+import { WORKSPACE_BINDING_HEADER, WORKSPACE_BINDING_QUERY } from "../../src/lib/data-generation-contract";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 async function seed(page: Page, description: string) {
   const api = await mockApi(page);
@@ -166,7 +169,7 @@ test("数字核查展示前后小句，并明显高亮当前数字", async ({ pa
 });
 
 test("打印页的 PDF 和浏览器打印都检查数字，原生打印不能带出未确认成果", async ({ page }) => {
-  await seed(page, "效率提升 40%");
+  const { binding } = await seed(page, "效率提升 40%");
   await page.goto("/resumes/9001/print");
   await page.getByRole("button", { name: "浏览器打印", exact: true }).waitFor();
   await page.emulateMedia({ media: "print" });
@@ -180,9 +183,47 @@ test("打印页的 PDF 和浏览器打印都检查数字，原生打印不能带
   await page.getByRole("button", { name: "浏览器打印", exact: true }).click();
   check = page.getByRole("dialog", { name: "导出前检查" });
   await check.getByRole("region", { name: "未确认数字" }).getByRole("button", { name: "定位条目" }).click();
-  await expect(page).toHaveURL(/\/resumes\/9001(?:#.*)?$/);
+  await expect(page).toHaveURL(url => url.pathname === "/resumes/9001" && url.searchParams.get(WORKSPACE_BINDING_QUERY) === binding);
   await expect(page.locator('[data-edit-card-index="1"] input').first()).toHaveValue("第二家公司");
   await expect(page.locator('[data-edit-card-index="1"] input').first()).toBeFocused();
+});
+
+test("从无参数打印书签读取、保存模板及下载时使用同一工作区", async ({ page, request }) => {
+  const binding = await getWorkspaceBinding(request);
+  const created = await request.post("/api/resumes", { data: { title: "打印书签测试", modules: {
+    basic: { name: "测试用户", phone: "13800138000", email: "print@example.com" },
+  } } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const endpoint = `/api/resumes/${id}`;
+  try {
+    const initial = page.waitForResponse(res => new URL(res.url()).pathname === endpoint);
+    await page.goto(`/resumes/${id}/print`);
+    expect(await (await initial).request().headerValue(WORKSPACE_BINDING_HEADER)).toBe(binding);
+    await expect(page.locator(".paper")).toContainText("测试用户");
+    const update = page.waitForResponse(res => new URL(res.url()).pathname === endpoint && res.request().method() === "PATCH");
+    await page.getByTitle("点击切换简历模板").click();
+    const picker = page.getByRole("dialog", { name: "选择简历模板" });
+    await picker.getByRole("button").filter({ hasText: "现代简约" }).first().click();
+    const saved = await update;
+    expect(saved.status()).toBe(200);
+    expect(await saved.request().headerValue(WORKSPACE_BINDING_HEADER)).toBe(binding);
+    await picker.getByRole("button", { name: "完成", exact: true }).click();
+    expect((await (await request.get(endpoint)).json()).resume.template).toBe("modern");
+
+    await page.getByRole("button", { name: "导出 Markdown", exact: true }).click();
+    const exportResponse = page.waitForResponse(res => new URL(res.url()).pathname === `${endpoint}/export`);
+    const file = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "导出前检查" }).getByRole("button", { name: "继续导出" }).click();
+    const exported = await exportResponse;
+    expect(exported.status()).toBe(200);
+    expect(await exported.request().headerValue(WORKSPACE_BINDING_HEADER)).toBe(binding);
+    const downloaded = await file;
+    expect(downloaded.suggestedFilename()).toMatch(/\.md$/);
+    expect(await readFile((await downloaded.path())!, "utf8")).toContain("测试用户");
+  } finally {
+    await request.delete(endpoint);
+  }
 });
 
 test("脱敏 PDF、Markdown 和 DOCX 都不能跳过示例标记检查", async ({ page }) => {

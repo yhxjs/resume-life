@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { importStorageKey } from "./import-storage";
 import { MODULE_KEYS } from "../../src/lib/modules";
 import { normalizeImportedModule } from "../../src/lib/resume-import";
 import { stripRichText } from "../../src/lib/rich-text";
@@ -7,6 +8,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 for (const width of [390, 1280]) {
   for (const first of ["not-sent", "saved"] as const) {
     test(`继续本次导入 ${width}px：${first}，刷新后重试沿用原稿且只存一份`, async ({ page, request }, testInfo) => {
+      const storageKey = await importStorageKey(request);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
       const release = Promise.withResolvers<void>();
@@ -61,10 +63,10 @@ for (const width of [390, 1280]) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await page.screenshot({ path: testInfo.outputPath(`import-command-retry-${first}-${width}.png`) });
         release.resolve();
-        await expect(page).toHaveURL(new RegExp(`/resumes/${savedId}$`));
+        await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));
         expect(statuses).toEqual(first === "saved" ? [201, 200] : [201]);
         expect(submissions).toHaveLength(2); expect(receiptReads).toBe(2);
-        expect(await page.evaluate(() => sessionStorage.getItem("resume-life:resume-import:v1"))).toBeNull();
+        expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBeNull();
         expect((await (await request.get("/api/resumes")).json()).length).toBe(before.length + 1);
         const saved = await (await request.get(`/api/resumes/${savedId}`)).json();
         expect(saved.resume.title).toBe(`校对后的 ${title}`);

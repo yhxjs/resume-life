@@ -39,6 +39,18 @@ describe("发布版本的命令与页面归属", () => {
     fireEvent.click(screen.getByRole("button", { name: "发布新版本" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+  it("从已绑定的编辑器发布后同时保留版本编号和工作区绑定", async () => {
+    const binding = "a".repeat(64);
+    const previousUrl = window.location.href;
+    window.history.replaceState(null, "", `/resumes/7?mcpWorkspaceBinding=${binding}`);
+    try {
+      const page = setup();
+      fireEvent.submit(page.form);
+      await waitFor(() => expect(push).toHaveBeenCalledWith(`/resumes/7/versions?version=12&mcpWorkspaceBinding=${binding}`));
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
   it("提交同一事件内取消不能关闭已开始的发布", async () => {
     const pending = Promise.withResolvers<void>(); drain.mockReturnValueOnce(pending.promise);
     const page = setup(); const cancel = screen.getByRole("button", { name: "取消" });

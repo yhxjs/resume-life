@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import { Loading, LoadError } from "@/components/common/ui-bits";
@@ -35,7 +36,7 @@ function ProjectDetailSession({ id }: { id: string }) {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
         <div>
           <div className="mb-2 flex items-center gap-2">
-            <Link href="/knowledge" className="text-xs font-medium text-muted transition-colors hover:text-primary">← 返回项目知识库</Link>
+            <Link href={workspaceHref("/knowledge")} className="text-xs font-medium text-muted transition-colors hover:text-primary">← 返回项目知识库</Link>
             <span className="text-xs text-faint">/</span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary-soft px-2.5 py-0.5 text-[11px] font-medium text-primary"><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary" /><span>STAR 亮点提炼工作台</span></span>
           </div>

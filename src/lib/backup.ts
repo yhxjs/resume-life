@@ -1,9 +1,10 @@
 import { logCleanupFailure } from "@/lib/server-errors";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { getDb } from "@/lib/db";
+import { dataGeneration, getDb } from "@/lib/db";
+import { DataGenerationConflictError } from "./data-generation";
+import { mcpWorkspaceBinding } from "./mcp-runtime";
 import { validateProjectMaterialTableProvenance } from "./backup-domain";
-import { readSettings } from "@/lib/settings";
 import { UPLOADS_DIR, listReferencedUploadFilenames, uploadPathFromUrl } from "@/lib/upload-storage";
 import { createPreRestoreSnapshot, discardFailedPreRestoreSnapshot, rotatePreRestoreSnapshots, type CreatedPreRestoreSnapshot } from "./backup-snapshot";
 import { cleanupErrorMessage } from "./backup-cleanup-error";
@@ -186,7 +187,8 @@ export function getDatabaseStats(): DatabaseStats {
   // 用一条语句的标量子查询一次取回全部表的计数，替代每张表一次 COUNT(*) 往返
   const row = db
     .prepare(
-      `SELECT ${TABLES_CLEAR_ORDER.map((table) => `(SELECT COUNT(*) FROM ${table}) AS "${table}"`).join(", ")}`
+      `SELECT ${TABLES_CLEAR_ORDER.map((table) => `(SELECT COUNT(*) FROM ${table}) AS "${table}"`).join(", ")},
+              EXISTS (SELECT 1 FROM settings WHERE id = 1 AND (api_key <> '' OR base_url <> '')) AS has_ai_config`
     )
     .get() as Record<string, unknown> | undefined;
   function count(table: string): number {
@@ -211,9 +213,6 @@ export function getDatabaseStats(): DatabaseStats {
     totalRecords += count(table);
   }
 
-  const currentSettings = readSettings();
-  const hasAiConfig = Boolean(currentSettings.api_key || currentSettings.base_url);
-
   const vRow = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const dbVersion = vRow?.user_version ?? 0;
 
@@ -227,7 +226,7 @@ export function getDatabaseStats(): DatabaseStats {
     intros,
     templates,
     totalRecords,
-    hasAiConfig,
+    hasAiConfig: row?.has_ai_config === 1,
     dbVersion,
   };
 }
@@ -346,11 +345,13 @@ function versionRestoredAvatarUrls(database: DatabaseSync): void {
  * @param staged 已验证的只读暂存句柄
  * @param preserveAiConfig 是否保留当前设备的 AI Key 与模型设置
  * @param checkDeadline 恢复前与提交前检查取消/截止时间，失败沿既有补偿路径回滚
+ * @param expectedWorkspace 请求开始时的工作区，在持有写锁后复核以防上传期间发生另一轮恢复
  */
 export function restoreAllData(
   staged: ValidatedBackupHandle,
   preserveAiConfig: boolean,
   checkDeadline?: () => void,
+  expectedWorkspace?: { dataGeneration: string | null; binding?: string },
 ): { success: boolean; stats: Record<string, number>; snapshotCreated: string | null } {
   const db = getDb();
   checkDeadline?.();
@@ -367,6 +368,10 @@ export function restoreAllData(
   try {
     db.exec("BEGIN IMMEDIATE");
     transactionStarted = true;
+    if (expectedWorkspace && (dataGeneration(db) !== expectedWorkspace.dataGeneration
+      || (expectedWorkspace.binding !== undefined && mcpWorkspaceBinding(db) !== expectedWorkspace.binding))) {
+      throw new DataGenerationConflictError();
+    }
     recoverRestoreFiles(db, UPLOADS_DIR);
     createdSnapshot = createPreRestoreSnapshot(true);
     snapshotCreated = createdSnapshot.path;
@@ -378,10 +383,13 @@ export function restoreAllData(
     // Foreign keys are disabled during restore: clear source-bound drafts explicitly.
     // Keep creation/generation request tombstones; the new data generation invalidates them.
     db.exec("DELETE FROM mcp_drafts");
+    db.exec("DELETE FROM mcp_operation_result_chunks");
     db.exec("DELETE FROM mcp_operation_results");
     db.exec("UPDATE mcp_jobs SET payload_json=NULL,result_json=NULL,status=CASE WHEN status='running' THEN 'interrupted' ELSE status END,error_code=CASE WHEN status='running' THEN 'CONFLICT' ELSE error_code END");
     db.exec("DELETE FROM mcp_work_leases");
     db.exec("DELETE FROM mcp_job_progress");
+    db.exec("DELETE FROM mcp_job_record_links");
+    db.exec("DELETE FROM mcp_cache_retention");
     db.exec("DELETE FROM mcp_upload_chunks");
     db.exec("UPDATE mcp_generation_requests SET response_json=NULL");
     // 逆序清空所有数据表。

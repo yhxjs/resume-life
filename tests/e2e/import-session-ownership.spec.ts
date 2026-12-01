@@ -4,11 +4,27 @@ import { normalizeImportedModule } from "../../src/lib/resume-import";
 import { stripRichText } from "../../src/lib/rich-text";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
-const storageKey = "resume-life:resume-import:v1";
+import { importStorageKey } from "./import-storage";
+
+test("工作区已切换时从旧导入链接整页返回当前任务列表", async ({ page, request }) => {
+  const binding = (await request.get("/api/resumes")).headers()["x-resume-life-workspace-binding"];
+  expect(binding).toMatch(/^[a-f0-9]{64}$/);
+  const stale = binding === "a".repeat(64) ? "b".repeat(64) : "a".repeat(64);
+  await page.goto(`/resumes/import?mcpWorkspaceBinding=${stale}`);
+  const recovery = page.getByRole("link", { name: "返回任务列表" });
+  await expect(recovery).toHaveAttribute("href", "/settings?view=mcp-jobs");
+  await expect(page.getByLabel("简历原文", { exact: true })).toHaveCount(0);
+  const navigation = page.waitForRequest(req => req.isNavigationRequest() && new URL(req.url()).pathname === "/settings");
+  await recovery.click();
+  await navigation;
+  await expect(page.getByRole("button", { name: "收起任务管理" })).toBeInViewport();
+  await expect(page.getByLabel("筛选任务状态")).toBeVisible();
+});
 
 for (const width of [390, 1280]) {
   for (const stage of ["posting", "receipt", "detail"] as const) {
     test(`导入暂存归属 ${width}px：${stage} 等待期间换稿，旧响应不能覆盖或清除`, async ({ page, request }, testInfo) => {
+      const storageKey = await importStorageKey(request);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
       const reached = Promise.withResolvers<void>();
@@ -72,7 +88,7 @@ for (const width of [390, 1280]) {
         // 恢复命令实际持有的原始记录后，仍能只读核对原存档，无需再发 POST。
         await page.evaluate(({ key, original }) => sessionStorage.setItem(key, original), { key: storageKey, original });
         await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
-        await expect(page).toHaveURL(new RegExp(`/resumes/${savedId}$`));
+        await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));
         expect(creates).toBe(1);
         expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBeNull();
         expect((await (await request.get("/api/resumes")).json()).length).toBe(before.length + 1);
@@ -90,6 +106,7 @@ for (const width of [390, 1280]) {
 
   for (const kind of ["broken", "draft"] as const) {
     test(`导入确认归属 ${width}px：${kind} 确认期间换入新原文，保留最新暂存`, async ({ page, request }, testInfo) => {
+      const storageKey = await importStorageKey(request);
       const before = await (await request.get("/api/resumes")).json();
       let creates = 0;
       await page.route("**/api/resumes", route => { if (route.request().method() === "POST") creates++; return route.continue(); });

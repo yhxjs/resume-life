@@ -2,6 +2,7 @@ import { buildMcpConnectionConfig } from "../src/mcp/connection-config.mjs";
 import { readMcpConfig, permittedMcpTools, toolAccess, mcpPresets, MCP_SERVER_VERSION } from "../src/mcp/config.mjs";
 import { readMcpRepositoryRoots } from "../src/mcp/repository-config.mjs";
 import { readMcpCachePolicy } from "../src/mcp/cache-config.mjs";
+import { readMcpEnvironment } from "../src/mcp/environment.mjs";
 import { Console } from "node:console";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,8 +22,7 @@ async function main() {
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major !== 24 || minor < 21) throw new Error("需要 Node.js 24.21.0 或更新的 24.x。");
   process.chdir(root);
-  const envFile = path.join(root, ".env.local");
-  if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+  Object.assign(process.env, readMcpEnvironment(root));
   const directory = process.env.RESUME_LIFE_DATA_DIR || path.join(root, "data");
   if (!path.isAbsolute(directory)) throw new Error("RESUME_LIFE_DATA_DIR 必须为绝对路径。");
   process.env.RESUME_LIFE_DATA_DIR = directory;

@@ -5,6 +5,7 @@ const PREFIX = "enc:v1:";
 const TEST_KEY = "resume-life-test-settings-key";
 
 export class SettingsSecretError extends Error {}
+export class UnreadableCredentialError extends SettingsSecretError {}
 
 function encryptionKey(): Buffer {
   const configured = process.env.RESUME_LIFE_SETTINGS_KEY?.trim();
@@ -30,9 +31,9 @@ export function encryptSecret(value: string): string {
 
 export function decryptSecret(value: string): string {
   if (!value) return value;
-  if (!isEncryptedSecret(value)) throw new SettingsSecretError("设置中的凭证必须使用加密格式");
+  if (!isEncryptedSecret(value)) throw new UnreadableCredentialError("设置中的凭证必须使用加密格式");
   const encoded = value.slice(PREFIX.length).split(".");
-  if (encoded.length !== 3) throw new SettingsSecretError("设置中的加密凭证格式无效");
+  if (encoded.length !== 3) throw new UnreadableCredentialError("设置中的加密凭证格式无效");
   try {
     const [ivEncoded, tagEncoded, ciphertextEncoded] = encoded;
     const decipher = createDecipheriv(
@@ -47,6 +48,6 @@ export function decryptSecret(value: string): string {
     ]).toString("utf8");
   } catch (error) {
     if (error instanceof SettingsSecretError) throw error;
-    throw new SettingsSecretError("设置中的加密凭证无法解密", { cause: error });
+    throw new UnreadableCredentialError("设置中的加密凭证无法解密", { cause: error });
   }
 }

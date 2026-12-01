@@ -2,29 +2,36 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { dataGeneration, getDb, inTransaction, now } from "./db";
 import { mcpCreateOnce } from "./mcp-state";
-import { assertMcpCacheCapacity, assertMcpCacheFresh, mcpCachePolicy } from "./mcp-cache";
+import { assertMcpCacheCapacity, isMcpUploadReclaimed, isUnreservedUpload, MCP_UPLOAD_HEADER_BYTES, mcpCacheExpiresAt, recordMcpCacheRetention } from "./mcp-cache";
 import { McpOperationError } from "./mcp-errors";
 import { MAX_UPLOAD_FILE_BYTES } from "./request-limits";
 
 export const MCP_UPLOAD_CHUNK_BYTES = 48 * 1024;
 export type UploadPurpose = "resume" | "project" | "avatar";
 type Upload = { upload_id: string; generation: string; purpose: UploadPurpose; filename: string; byte_length: number; sha256: string;
-  received_bytes: number; status: "uploading" | "complete"; created_at: string };
+  received_bytes: number; has_chunks: number; ttl_hours: number | null; status: "uploading" | "complete"; created_at: string };
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 function load(uploadId: string, requireFresh = true): Upload {
-  const row = getDb().prepare("SELECT * FROM mcp_uploads WHERE upload_id=?").get(uploadId) as Upload | undefined;
+  const row = getDb().prepare(`SELECT u.*, t.ttl_hours, EXISTS(SELECT 1 FROM mcp_upload_chunks c WHERE c.upload_id=u.upload_id) AS has_chunks
+    FROM mcp_uploads u LEFT JOIN mcp_cache_retention t ON t.scope='upload' AND t.cache_key=u.upload_id
+    WHERE u.upload_id=?`).get(uploadId) as Upload | undefined;
   if (!row) throw new McpOperationError("NOT_FOUND", "上传记录不存在");
   if (requireFresh) {
-    if (row.generation !== (dataGeneration() ?? "initial")) throw new McpOperationError("CONFLICT", "数据已恢复，请以新幂等键重新上传");
-    assertMcpCacheFresh(row.created_at);
+    const status = uploadStatus(row);
+    if (status === "invalidated") throw new McpOperationError("CONFLICT", "数据已恢复，请以新幂等键重新上传");
+    if (status === "expired") throw new McpOperationError("NOT_FOUND", "上传已过期，请以新幂等键重新上传");
   }
   return row;
 }
+function uploadStatus(row: Upload) {
+  if (row.generation !== (dataGeneration() ?? "initial")) return "invalidated";
+  if (isMcpUploadReclaimed(row.received_bytes, row.has_chunks > 0) ||
+    mcpCacheExpiresAt("upload", row.upload_id, row.created_at) <= Date.now()) return "expired";
+  return row.status;
+}
 function descriptor(row: Upload) {
-  const status = row.generation !== (dataGeneration() ?? "initial") ? "invalidated"
-    : Date.parse(row.created_at) + mcpCachePolicy().ttlHours * 3_600_000 <= Date.now() ? "expired" : row.status;
   return { uploadId: row.upload_id, purpose: row.purpose, filename: row.filename, byteLength: row.byte_length, sha256: row.sha256,
-    receivedBytes: row.received_bytes, status, maxChunkBytes: MCP_UPLOAD_CHUNK_BYTES, createdAt: row.created_at };
+    receivedBytes: row.received_bytes, status: uploadStatus(row), maxChunkBytes: MCP_UPLOAD_CHUNK_BYTES, createdAt: row.created_at };
 }
 export function beginMcpUpload(input: { filename: string; purpose: UploadPurpose; byteLength: number; sha256: string; idempotencyKey: string }) {
   const { idempotencyKey, ...payload } = input;
@@ -38,7 +45,8 @@ export function beginMcpUpload(input: { filename: string; purpose: UploadPurpose
   const uploadId = digest(JSON.stringify(["begin_mcp_upload", idempotencyKey]));
   return inTransaction(() => {
     mcpCreateOnce("begin_mcp_upload", idempotencyKey, payload, () => {
-      assertMcpCacheCapacity(512);
+      assertMcpCacheCapacity(MCP_UPLOAD_HEADER_BYTES);
+      recordMcpCacheRetention("upload", uploadId);
       getDb().prepare("INSERT INTO mcp_uploads(upload_id,generation,purpose,filename,byte_length,sha256,status,created_at) VALUES(?,?,?,?,?,?,'uploading',?)")
         .run(uploadId, dataGeneration() ?? "initial", input.purpose, input.filename, input.byteLength, input.sha256, now());
       return { id: Number.parseInt(uploadId.slice(0, 13), 16) || 1 };
@@ -60,7 +68,8 @@ export function appendMcpUpload(input: { uploadId: string; offset: number; data:
       return descriptor(row);
     }
     if (row.status !== "uploading" || row.received_bytes !== input.offset || input.offset + bytes.length > row.byte_length) throw new McpOperationError("CONFLICT", "上传进度已变化，请查询 receivedBytes 后继续");
-    assertMcpCacheCapacity(bytes.length);
+    const reserveHeader = isUnreservedUpload(row.received_bytes, row.ttl_hours);
+    assertMcpCacheCapacity(bytes.length + (reserveHeader ? MCP_UPLOAD_HEADER_BYTES : 0), reserveHeader ? 2 : 1);
     getDb().prepare("INSERT INTO mcp_upload_chunks(upload_id,offset,bytes) VALUES(?,?,?)").run(row.upload_id, input.offset, bytes);
     getDb().prepare("UPDATE mcp_uploads SET received_bytes=received_bytes+? WHERE upload_id=?").run(bytes.length, row.upload_id);
     return descriptor(load(row.upload_id));

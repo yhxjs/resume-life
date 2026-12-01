@@ -24,7 +24,8 @@ import PrintPage from "../resumes/[id]/print/page";
 import SalaryDetailPage from "../tools/salary/[id]/page";
 import DefenseDetailPage from "../tools/defense/[id]/page";
 import { LlmUsagePanel } from "@/components/settings/llm-usage-panel";
-import { confirmDialog } from "@/components/common/confirm-dialog";
+import { alertDialog, confirmDialog } from "@/components/common/confirm-dialog";
+import { WORKSPACE_BINDING_HEADER, WORKSPACE_BINDING_QUERY } from "@/lib/data-generation-contract";
 import { fetchSse } from "@/lib/fetch-sse";
 import { useInterviewCommands, type InterviewData } from "@/hooks/use-interview-session";
 import DrillPage from "../drills/[id]/page";
@@ -46,6 +47,7 @@ vi.mock("@/components/common/confirm-dialog", () => ({
   confirmDialog: vi.fn().mockResolvedValue(true), alertDialog: vi.fn().mockResolvedValue(undefined),
 }));
 
+const workspaceBinding = "f".repeat(64);
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(jsonFetch).mockRejectedValue(new Error("服务器暂不可用"));
@@ -63,8 +65,8 @@ describe("主要页面的加载失败反馈", () => {
     ["空窗对策详情", GapDetailPage], ["解码详情", DecoderDetailPage],
     ["题目练习", DrillsPage], ["解码历史", DecoderPage], ["空窗对策", GapPage],
     ["设置", SettingsPage], ["作品集", PortfolioPage], ["面试详情", InterviewPage],
-    ["项目详情", ProjectDetailPage], ["简历编辑", () => <ResumeEditor id="9001" />],
-    ["版本树", () => <ResumeVersionsPage resumeId="9001" />], ["简历打印", PrintPage],
+    ["项目详情", ProjectDetailPage], ["简历编辑", () => <ResumeEditor id="9001" binding={workspaceBinding} />],
+    ["版本树", () => <ResumeVersionsPage resumeId="9001" binding={workspaceBinding} />], ["简历打印", PrintPage],
     ["薪酬详情", SalaryDetailPage], ["排雷详情", DefenseDetailPage],
     ["用量统计", LlmUsagePanel],
   ])("%s 失败后停止加载并提供页内重试", async (_name, Page) => {
@@ -84,7 +86,9 @@ describe("主要页面的加载失败反馈", () => {
       render(<Page />);
       await screen.findByRole("alert");
       let finish!: (value: unknown) => void;
-      vi.mocked(jsonFetch).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      vi.mocked(jsonFetch).mockImplementationOnce((_url, _init, onHeaders) => new Promise((resolve) => {
+        finish = value => { onHeaders?.(new Headers({ [WORKSPACE_BINDING_HEADER]: "a".repeat(64) })); resolve(value); };
+      }));
       fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
       await waitFor(() => expect(screen.getByRole("status")).toBeTruthy());
       expect(screen.queryByRole("alert")).toBeNull();
@@ -92,12 +96,17 @@ describe("主要页面的加载失败反馈", () => {
       await waitFor(() => expect(screen.getByText(_name === "简历" ? "后端工程师" : "计费引擎")).toBeTruthy());
       expect(screen.queryByRole("status")).toBeNull();
       expect(screen.queryByRole("alert")).toBeNull();
-      expect(jsonFetch).toHaveBeenLastCalledWith(path, expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }));
+      const [url, init] = vi.mocked(jsonFetch).mock.calls.at(-1)!;
+      expect(url).toBe(path);
+      expect(init).toMatchObject({ cache: "no-store", signal: expect.any(AbortSignal) });
     },
   );
 
   it("复制简历后的列表刷新失败仍保留原简历和新建输入", async () => {
-    vi.mocked(jsonFetch).mockResolvedValueOnce([{ id: 5, title: "主投简历", created_at: "2026-10-01", updated_at: "2026-10-01" }]);
+    vi.mocked(jsonFetch).mockImplementationOnce(async (_url, _init, onHeaders) => {
+      onHeaders?.(new Headers({ [WORKSPACE_BINDING_HEADER]: "a".repeat(64) }));
+      return [{ id: 5, title: "主投简历", created_at: "2026-10-01", updated_at: "2026-10-01" }];
+    });
     render(<ResumesPage />);
     await screen.findByText("主投简历");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "待创建简历" } });
@@ -109,11 +118,56 @@ describe("主要页面的加载失败反馈", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("简历目录导出使用列表绑定，保留 Markdown 文件名并显示导出错误", async () => {
+    const binding = workspaceBinding;
+    vi.mocked(jsonFetch).mockImplementationOnce(async (_url, _init, onHeaders) => {
+      onHeaders?.(new Headers({ [WORKSPACE_BINDING_HEADER]: binding }));
+      return [{ id: 5, title: "原目录名称", created_at: "", updated_at: "" }];
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response("合成正文", {
+        headers: { "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent("实际导出名.md") },
+      }))
+      .mockResolvedValueOnce(Response.json({ error: "请重新打开正式资料" }, { status: 409 }));
+    vi.stubGlobal("fetch", fetch);
+    const filenames: string[] = [];
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download);
+    });
+    const create = vi.fn(() => "blob:test-markdown");
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    try {
+      render(<ResumesPage />);
+      const print = await screen.findByRole("link", { name: "导出 PDF" });
+      const url = new URL((print as HTMLAnchorElement).href);
+      expect(url.pathname).toBe("/resumes/5/print");
+      expect(url.searchParams.get(WORKSPACE_BINDING_QUERY)).toBe(binding);
+      expect(print.getAttribute("target")).toBe("_blank");
+      const button = screen.getByRole("button", { name: "导出 MD" });
+      fireEvent.click(button);
+      await waitFor(() => expect(filenames).toEqual(["实际导出名.md"]));
+      expect(fetch.mock.calls[0]![0]).toBe("/api/resumes/5/export");
+      expect(new Headers(fetch.mock.calls[0]![1]?.headers).get(WORKSPACE_BINDING_HEADER)).toBe(binding);
+      expect(revoke).toHaveBeenCalledWith("blob:test-markdown");
+      fireEvent.click(button);
+      await waitFor(() => expect(alertDialog).toHaveBeenCalledWith(expect.objectContaining({ title: "导出失败", message: "请重新打开正式资料" })));
+      expect(create).toHaveBeenCalledOnce();
+    } finally { anchorClick.mockRestore(); }
+  });
+
   it("设置读取失败时不会显示空白配置表单或允许保存", async () => {
-    render(<SettingsPage />);
-    await screen.findByRole("alert");
-    expect(screen.queryByPlaceholderText("sk-…")).toBeNull();
-    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+    const key = "resume-life:draft:-1";
+    sessionStorage.setItem(key, JSON.stringify({ title: "升级前的本地草稿" }));
+    try {
+      render(<SettingsPage />);
+      await screen.findByRole("alert");
+      expect(screen.queryByPlaceholderText("sk-…")).toBeNull();
+      expect(screen.queryByRole("button", { name: "保存配置" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "查看暂存草稿" }));
+      fireEvent.click(screen.getByRole("button", { name: "旧版简历 #-1 编辑草稿" }));
+      expect(JSON.parse((screen.getByLabelText("编辑草稿") as HTMLTextAreaElement).value)).toEqual({ title: "升级前的本地草稿" });
+    } finally { sessionStorage.removeItem(key); }
   });
 
   it("项目选项失败后仍可切换到岗位通用练习", async () => {
@@ -178,7 +232,7 @@ describe("主要页面的加载失败反馈", () => {
       if (url === "/api/resumes/9001/versions/1" && failParent) throw new Error("父版本加载失败");
       return { snapshot };
     });
-    render(<ResumeVersionsPage resumeId="9001" />);
+    render(<ResumeVersionsPage resumeId="9001" binding={workspaceBinding} />);
     await screen.findByRole("alert");
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "查看此版本" }));
@@ -203,7 +257,7 @@ describe("主要页面的加载失败反馈", () => {
       if (url === "/api/resumes/9001/versions/1") return new Promise(() => {});
       return { snapshot: { resolved_style: resolveStyle("classic", []), title: "当前版本", template: "classic", style_overrides: {}, modules: [] } };
     });
-    render(<ResumeVersionsPage resumeId="9001" />);
+    render(<ResumeVersionsPage resumeId="9001" binding={workspaceBinding} />);
     fireEvent.click(await screen.findByRole("button", { name: "查看此版本" }));
     expect(await screen.findByRole("region", { name: "已发布简历预览" })).toBeTruthy();
     expect(screen.queryByRole("status", { name: "正在加载版本快照…" })).toBeNull();

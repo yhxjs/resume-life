@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import { useEffect, useRef, useState } from "react";
 import { ChallengeConditionsEditor } from "@/components/defense/challenge-conditions";
 import { challengeQuestion, readScanEvidenceFiles, selectEvidenceLines, sourceLines, type ChallengeConditions, type ScanEvidenceFile } from "@/lib/evidence-challenge";
@@ -179,9 +180,9 @@ export function ProjectEvidencePanel({ projectId, materials, sourceFiles, hasMor
         busy={saving} disabled={!quote || loading || readingRepo} onGenerate={() => void create()} />}
     </fieldset>
     {saving && generationMode === "smart" && <p role="status" className="text-xs text-muted">正在分析所选摘录，生成并保存推荐题…</p>}
-    {error && <p role="alert" className="text-sm text-danger">{error}{generationMode === "smart" && <> <Link className="underline" href="/drills">查看练习列表</Link></>}</p>}
+    {error && <p role="alert" className="text-sm text-danger">{error}{generationMode === "smart" && <> <Link className="underline" href={workspaceHref("/drills")}>查看练习列表</Link></>}</p>}
     {created && <div className="space-y-3 rounded-xl border border-primary/20 bg-primary-soft/30 p-4">
-      <p role="status" className="text-sm text-primary">{created.questions ? `已生成并保存 ${created.count} 道推荐题。` : "依据与条件已保存。"}<Link className="ml-1 underline" href={`/drills/${created.id}`}>开始答辩练习 →</Link></p>
+      <p role="status" className="text-sm text-primary">{created.questions ? `已生成并保存 ${created.count} 道推荐题。` : "依据与条件已保存。"}<Link className="ml-1 underline" href={workspaceHref(`/drills/${created.id}`)}>开始答辩练习 →</Link></p>
       {created.questions && <ol className="space-y-2" aria-label="推荐题目">{created.questions.map((question, index) => <li key={index} className="flex gap-3 rounded-lg border border-line bg-card p-3 text-sm leading-relaxed">
         <span className="pt-0.5 text-xs font-semibold tabular-nums text-primary">{String(index + 1).padStart(2, "0")}</span><span className="min-w-0 whitespace-pre-wrap break-words text-ink">{question}</span>
       </li>)}</ol>}

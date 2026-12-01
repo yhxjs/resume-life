@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { importStorageKey } from "./import-storage";
 import { MODULE_KEYS, normalizeContent } from "../../src/lib/modules";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
   test(`导入创建回执 ${width}px：响应丢失和重复 POST 仍单写，刷新后凭原编号恢复`, async ({ page, request }, testInfo) => {
+    const storageKey = await importStorageKey(request);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
     let creates = 0; let receiptReads = 0; let detailReads = 0;
@@ -61,9 +63,9 @@ for (const width of [390, 1280]) {
       await page.screenshot({ path: testInfo.outputPath(`import-receipt-${width}.png`) });
       validReceipt = true;
       await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`/resumes/${savedId}$`));
+      await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));
       expect(creates).toBe(1); expect(receiptReads).toBe(2); expect(detailReads).toBe(1);
-      expect(await page.evaluate(() => sessionStorage.getItem("resume-life:resume-import:v1"))).toBeNull();
+      expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBeNull();
       const saved = await (await request.get(`/api/resumes/${savedId}`)).json();
       expect(saved.resume.title).toBe(title);
       expect(saved.modules.find((row: { type: string }) => row.type === "summary").content.text).toBe(text);

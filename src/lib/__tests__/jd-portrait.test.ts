@@ -11,6 +11,18 @@ const portrait = (skills: unknown[] = [skill("TypeScript")]) => ({
 });
 
 describe("JD 新生成画像的严格权重与转换", () => {
+  it.each([
+    ["核心职责：与上游协同排查延迟", 9, 10, 8],
+    ["相关能力: JD 多次提及 SQL 基础", 6, 8, 9],
+    ["加分项：Spark 经验优先，未列为核心职责", 3, 5, 6],
+    ["弱关联：只在团队背景中提到", 1, 2, 3],
+  ] as const)("新回复按依据前缀校验 %s", (why, min, max, outside) => {
+    const validate = (weight: number) => validateGeneratedJdPortrait(portrait([{ name: "技能", why, weight }]), "required");
+    expect(validate(min)?.mustSkills[0]?.why).toBe(why);
+    expect(validate(max)?.mustSkills[0]?.weight).toBe(max);
+    expect(validate(outside)).toBeNull();
+  });
+
   it("历史字段 must_skills 不表示数组条目均为硬性要求", () => {
     expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("must_skills 是既有 JSON 字段名，不代表每项都是硬性要求");
     expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain("数组表示依据 JD 提炼的技能准备建议");
@@ -19,7 +31,8 @@ describe("JD 新生成画像的严格权重与转换", () => {
   });
 
   it("岗位速写的提示词与生成校验共用同一字数上限", () => {
-    expect(JD_PORTRAIT_SYSTEM_PROMPT).toContain(`\"role\": \"一句话概括这个岗位（方向/级别/技术栈），${JD_PORTRAIT_OUTPUT_LIMITS.role} 字以内\"`);
+    const roleGuide = JD_PORTRAIT_SYSTEM_PROMPT.match(/"role": "([^"]+)"/u)?.[1];
+    expect(roleGuide).toContain(`最多 ${JD_PORTRAIT_OUTPUT_LIMITS.role} 个字符`);
     const atLimit = "岗".repeat(JD_PORTRAIT_OUTPUT_LIMITS.role);
     expect(validateGeneratedJdPortrait({ ...portrait(), role: atLimit })?.role).toBe(atLimit);
     expect(validateGeneratedJdPortrait({ ...portrait(), role: `${atLimit}位` })).toBeNull();

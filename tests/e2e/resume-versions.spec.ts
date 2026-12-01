@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { publishResume } from "./resume-version-helpers";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 async function createResume(request: APIRequestContext) {
   const created = await request.post("/api/resumes", { data: { title: "版本树回归简历", modules: {
@@ -123,7 +124,7 @@ test("手动发布、左右差异、历史分叉与投递固定版本", async ({
     await expect(page.getByRole("region", { name: "已发布简历预览" })).toContainText("响应时间优化 20%");
     await page.getByRole("button", { name: "从此版本开始分支", exact: true }).click();
     await page.getByRole("button", { name: "替换草稿并开始编辑", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/resumes/${id}$`));
+    await expect(page).toHaveURL(`/resumes/${id}?mcpWorkspaceBinding=${await getWorkspaceBinding(request)}`);
     await page.getByLabel("简历标题", { exact: true }).fill("分支定制简历");
     await publish(page, "历史分支版");
     const final = await (await request.get(`/api/resumes/${id}/versions`)).json();

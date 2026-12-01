@@ -2,10 +2,11 @@ import * as z from "zod/v4";
 import { toolAccess } from "./config.mjs";
 import type { McpTools } from "./tools";
 import { boundMcpOutput } from "@/lib/mcp-output";
-import { getMcpApplicationStats, getMcpPriorities, getMcpRecord, listMcpCollection, listMcpOperations, readMcpRecordSection, MCP_RECORD_KINDS, type McpCollection, type McpRecordKind } from "@/lib/mcp-records";
+import { getMcpApplicationStats, getMcpPriorities, getMcpRecord, listMcpCollection, listMcpOperations, readMcpRecordSection, MCP_RECORD_KINDS, type McpCollection } from "@/lib/mcp-records";
 import { createMcpApplication, createMcpPreparationTask, scheduleMcpInterview } from "@/lib/mcp-write";
 import { McpOperationError, MCP_ERROR_CODES } from "@/lib/mcp-errors";
 import { gradeAccess } from "./source-access";
+import { recordSourceTools as sourceTools } from "./workflow-permissions.mjs";
 
 export const id = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -16,18 +17,6 @@ export const write = { readOnlyHint: false, destructiveHint: false, idempotentHi
 /** Updates can replace or clear existing data; creation tools remain additive. */
 export const edit = { ...write, destructiveHint: true };
 export function json(value: object) { return { content: [{ type: "text" as const, text: JSON.stringify(boundMcpOutput(value)) }] }; }
-
-const sourceTools: Record<McpRecordKind, (keyof typeof toolAccess)[]> = {
-  project_summary_history: ["list_project_summary_history"],
-  bank_entry: ["list_bank_entries"], practice_answer_context: ["get_practice_answer_context"],
-  resume: ["get_resume"], project: ["get_project"], project_material: ["list_project_materials"], application: ["get_application"],
-  application_submission: ["get_application", "get_resume"], application_interview: ["list_application_interviews"],
-  application_interview_questions: ["get_application_interview_questions"],
-  interview: ["get_interview"], interview_turn: ["get_interview"], practice_session: ["list_practice_sessions"], practice_question: ["get_practice_question"],
-  interview_review: ["get_interview_review"], notebook: ["get_notebook_entry"], ai_draft: ["get_ai_draft"],
-  resume_diagnosis: ["get_resume_diagnosis"], jd_portrait: ["get_jd_portrait"], intro: ["get_intro"], interview_series: ["get_interview_series"],
-  ai_workflow_context: ["get_ai_workflow_context"], review_card: ["get_review_card"], review_attempt: ["get_review_card"], review_submission: ["get_review_submission"],
-};
 
 export function assertWorkflowRead(tools: McpTools, kind: "jd" | "diagnosis" | "review") {
   if (!tools.permits("get_application") || (kind !== "jd" && !tools.permits("get_resume")) ||

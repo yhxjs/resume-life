@@ -80,6 +80,7 @@ export function getWorkflowCatalog(permits: (name: Tool) => boolean, workflowId:
     return { ...workflow, requiredTools, missingTools, available: missingTools.length === 0,
       compatiblePresets: Object.entries(mcpPresets).filter(([, preset]) => requiredTools.every(name => preset.tools.includes(name))).map(([name]) => name) };
   }), bindingRules: "inputs 覆盖每步必填字段；以 $ 开头的字符串引用变量，其余值为字面值，嵌套对象递归绑定。output 指示需保留的返回字段，具体格式见 tools/list outputSchema。上下文及 preview 用 readContext 完整分页，JSON 正文在 value 中，revision/previewToken 在外层；列表用 readAllPages。生成结果来自外部 Agent，原答及采纳选择来自用户。预览与保存使用完全相同提案；循环流程见 prerequisites，重放原提交保持原键和原参数。",
+  optionalInputRules: "步骤 optionalInputs 中列出的顶层字段，在绑定目标不存在时省略；其余绑定缺失必须报错。bindInputs(step.inputs, variables, step.optionalInputs) 实现此规则。材料 prepared.arguments 只含相对 current 改变的字段，预览和保存应原样使用。",
   recovery: { CONFLICT: "重新读取完整来源并重新预览；先核对已保存记录，再为新的操作生成新幂等键。", BUSY: "退避后重试同一参数和幂等键。",
     TIMEOUT: "写操作先重放原始请求和幂等键核对回执，不盲目换键。", CANCELLED: "重新连接后用原始参数和幂等键核对提交结果。",
     FORBIDDEN: "核对 missingTools 和客户端预设。", restored: "旧令牌、产物和回执无效；重新读取正式业务记录。" },

@@ -6,7 +6,10 @@ import { edit, id, json, key, page, read, revision, write } from "./records";
 import type { McpTools } from "./tools";
 
 export function registerAuthoringTools(tools: McpTools) {
-  const intro = { introId: id, kind: z.enum(INTRO_KINDS), expectedRevision: revision, texts: z.array(z.string().min(1).max(INTRO_MAX_TEXT_CHARS)).min(1).max(INTRO_MAX_SENTENCES) };
+  const intro = { introId: id, kind: z.enum(INTRO_KINDS), expectedRevision: revision,
+    texts: z.array(z.string().min(1).max(INTRO_MAX_TEXT_CHARS)).min(1).max(INTRO_MAX_SENTENCES),
+    sourceIndexes: z.array(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable()).min(1).max(INTRO_MAX_SENTENCES).optional()
+      .describe("与 texts 一一对应的当前版本原句零基索引，新增句使用 null；原句索引不可重复。rebase 返回此字段时必须原样传递给预览与保存。") };
   tools.register("preview_intro_edit", { title: "预览自我介绍修改", description: "输入所选版本的完整新句子列表；返回差异和绑定本次提案的 previewToken。不修改原稿。",
     inputSchema: z.strictObject({ ...intro, ...page }), annotations: read }, async input => { requireReads(tools, "get_intro"); return json(previewIntroEdit(input)); });
   tools.register("save_intro_edit", { title: "确认保存自我介绍", description: "确认差异后重发原提案、预览令牌和幂等键，仅修改该版本；改写句子清空旧点评，未改写原句保留点评。",

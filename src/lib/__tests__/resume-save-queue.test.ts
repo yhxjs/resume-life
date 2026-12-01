@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/fetcher";
+import { WORKSPACE_BINDING_HEADER, WORKSPACE_BINDING_QUERY } from "@/lib/data-generation-contract";
 import {
   getResumeSaveQueue,
   ResumeSaveQueue,
@@ -1170,7 +1171,7 @@ it("passes an AbortSignal and saves large Unicode drafts without keepalive", asy
     setItem: (key: string, value: string) => values.set(key, value),
     removeItem: (key: string) => values.delete(key),
   });
-  const queue = getResumeSaveQueue("large-unicode-test");
+  const queue = getResumeSaveQueue("large-unicode-test", "a".repeat(64));
   queue.edit({ modules: { summary: { text: "字".repeat(24_000) } } });
   await queue.flush();
   expect(signal).toBeInstanceOf(AbortSignal);
@@ -1186,7 +1187,7 @@ it("keeps the browser unload guard after an editor unsubscribes until pending sa
     .mockResolvedValueOnce(Response.json({ error: "offline" }, { status: 503 }))
     .mockResolvedValue(new Response(JSON.stringify(document())));
   vi.stubGlobal("fetch", fetch);
-  const queue = getResumeSaveQueue("away-from-editor");
+  const queue = getResumeSaveQueue("away-from-editor", "a".repeat(64));
   const unsubscribe = queue.subscribe(() => {});
   queue.edit({ title: "离线草稿" });
   unsubscribe();
@@ -1198,4 +1199,55 @@ it("keeps the browser unload guard after an editor unsubscribes until pending sa
   const saved = new Event("beforeunload", { cancelable: true });
   browser.dispatchEvent(saved);
   expect(saved.defaultPrevented).toBe(false);
+});
+
+it("同号简历按工作区恢复，离场队列只向原工作区提交，旧无归属副本保留", async () => {
+  const id = "7";
+  const first = "a".repeat(64), second = "b".repeat(64);
+  const baseTitleRevision = "f".repeat(64);
+  const record = document();
+  record.resume.titleRevision = baseTitleRevision;
+  const oldKey = `resume-life:draft:${id}`;
+  const key = (binding: string) => `resume-life:draft:v2:${binding}:${id}`;
+  const values = new Map([[oldKey, JSON.stringify({ title: "旧版原文", baseTitleRevision })]]);
+  vi.stubGlobal("sessionStorage", {
+    getItem: (name: string) => values.get(name) ?? null,
+    setItem: (name: string, value: string) => values.set(name, value),
+    removeItem: (name: string) => values.delete(name),
+  });
+  const location = { search: "" };
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { location }));
+  const freshDocument = () => vi.stubGlobal("document", { querySelector: () => null });
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json(record));
+  vi.stubGlobal("fetch", fetch);
+  freshDocument();
+  const oldQueue = getResumeSaveQueue(id, first);
+  expect((await oldQueue.load(async () => record)).resume.title).toBe(record.resume.title);
+  oldQueue.edit({ title: "甲的修改" });
+  expect(values.get(key(first))).toContain("甲的修改");
+
+  freshDocument();
+  location.search = `?${WORKSPACE_BINDING_QUERY}=${second}`;
+  const currentQueue = getResumeSaveQueue(id, second);
+  expect(currentQueue).not.toBe(oldQueue);
+  expect((await currentQueue.load(async () => record)).resume.title).toBe(record.resume.title);
+  expect(currentQueue.hasPending).toBe(false);
+  await expect(oldQueue.flush()).rejects.toMatchObject({ status: 409 });
+  expect(fetch).not.toHaveBeenCalled();
+  currentQueue.edit({ title: "乙的修改" });
+  await currentQueue.flush();
+  expect(new Headers(fetch.mock.calls[0]![1]?.headers).get(WORKSPACE_BINDING_HEADER)).toBe(second);
+  expect(JSON.parse(fetch.mock.calls[0]![1]!.body as string)).toMatchObject({ title: "乙的修改", titleRevision: baseTitleRevision });
+
+  // 整页重新打开后，用新的注册表从同一标签页的 sessionStorage 恢复。
+  vi.resetModules();
+  freshDocument();
+  location.search = "";
+  const { getResumeSaveQueue: getAfterReload } = await import("@/lib/resume-save-queue-registry");
+  const restored = getAfterReload(id, first);
+  expect((await restored.load(async () => record)).resume.title).toBe("甲的修改");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(new Headers(fetch.mock.calls[1]![1]?.headers).get(WORKSPACE_BINDING_HEADER)).toBe(first);
+  expect(JSON.parse(fetch.mock.calls[1]![1]!.body as string)).toMatchObject({ title: "甲的修改", titleRevision: baseTitleRevision });
+  expect([...values.keys()]).toEqual([oldKey]);
 });

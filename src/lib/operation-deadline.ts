@@ -55,9 +55,9 @@ export function withSqliteLockBudget<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
-/** A request must not wait on auxiliary writes once its useful work is over. */
-export function withoutWaitingForLock<T>(fn: () => T): T {
-  return withOperationLimits({ maxLockWaitMs: 0 }, fn);
+/** An auxiliary write can run after cancellation. A caller performing request work must retain its guards. */
+export function withoutWaitingForLock<T>(fn: () => T, preserveOperation = false): T {
+  return withOperationLimits({ ...(preserveOperation ? limits.getStore() : undefined), maxLockWaitMs: 0 }, fn);
 }
 
 /** Allow cleanup/metering after cancellation without adding a fresh lock wait or bypassing restore checks. */

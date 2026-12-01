@@ -1,3 +1,9 @@
 export const DATA_GENERATION_HEADER = "X-Resume-Life-Data-Generation";
 export const DATA_GENERATION_META = "resume-life-data-generation";
 export const INITIAL_DATA_GENERATION = "initial";
+export const WORKSPACE_BINDING_QUERY = "mcpWorkspaceBinding";
+export const WORKSPACE_BINDING_META = "resume-life-workspace-binding";
+export const WORKSPACE_BINDING_HEADER = "X-Resume-Life-Workspace-Binding";
+export const WORKSPACE_BINDING_CONFLICT_CODE = "WORKSPACE_BINDING_CONFLICT";
+export const WORKSPACE_BINDING_CONFLICT_MESSAGE = "工作区已切换或数据已恢复，请重新打开当前工作区";
+export const MCP_JOB_LIST_URL = "/settings?view=mcp-jobs";

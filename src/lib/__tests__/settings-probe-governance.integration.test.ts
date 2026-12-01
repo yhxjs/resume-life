@@ -36,6 +36,87 @@ afterEach(() => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
+it.each(["test", "models"])("%s 在密钥轮换后使用表单新凭证，仅探测不修改原设置", async (endpoint) => {
+  const { writeSettings, maskApiKey } = await import("../settings");
+  const { maskProxyPassword } = await import("../proxy-config");
+  const dispatcher = vi.spyOn(await import("../proxy-dispatcher"), "proxyFetchInit").mockReturnValue({});
+  const handler = endpoint === "test" ? post : (await import("../../app/api/settings/models/route")).POST;
+  writeSettings({
+    base_url: "https://saved.invalid/v1", api_key: "old-key", model_parse: "saved-model",
+    proxy_enabled: true, proxy_url: "http://saved-proxy.invalid", proxy_username: "user", proxy_password: "old-password",
+  });
+  const before = db.prepare("SELECT * FROM settings WHERE id = 1").get();
+  vi.stubEnv("RESUME_LIFE_SETTINGS_KEY", "rotated-synthetic-key");
+  const upstream = vi.fn<typeof fetch>(async () => endpoint === "test" ? reply() : Response.json({ data: [{ id: "model" }] }));
+  vi.stubGlobal("fetch", upstream);
+  const request = (fields: Record<string, string>) => handler(new Request(`http://localhost/api/settings/${endpoint}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields),
+  }));
+
+  for (const fields of [{}, { api_key: "new-key" },
+    { api_key: "new-key", proxy_password: maskProxyPassword("old-password") },
+    { api_key: maskApiKey("old-key"), proxy_password: "new-password" }]) {
+    const failed = await request(fields as Record<string, string>);
+    expect(failed.status).toBe(400);
+    expect((await failed.json()).error).toContain("无法解密");
+  }
+  const cleared = await request({ api_key: "", proxy_password: "new-password" });
+  expect(cleared.status).toBe(400);
+  expect((await cleared.json()).error).toContain("请先填写 Base URL 和 API Key");
+  expect(upstream).not.toHaveBeenCalled();
+
+  const response = await request({ base_url: "https://new.invalid/v1", api_key: "new-key", proxy_password: "new-password" });
+  expect(response.status).toBe(200);
+  expect(upstream).toHaveBeenCalledOnce();
+  const [url, options] = upstream.mock.calls[0]!;
+  expect(url).toBe(`https://new.invalid/v1/${endpoint === "test" ? "chat/completions" : "models"}`);
+  expect(new Headers(options?.headers).get("Authorization")).toBe("Bearer new-key");
+  expect(dispatcher).toHaveBeenCalledWith({ enabled: true, url: "http://saved-proxy.invalid", username: "user", password: "new-password" });
+  expect(db.prepare("SELECT * FROM settings WHERE id = 1").get()).toEqual(before);
+});
+
+it.each(["test", "models", "proxy/test", "save"])("%s 仅在相同代理沿用密码，支持原样替换和清空凭证", async endpoint => {
+  const { writeSettings, maskApiKey, readSettings } = await import("../settings");
+  const { maskProxyPassword } = await import("../proxy-config");
+  const dispatcher = vi.spyOn(await import("../proxy-dispatcher"), "proxyFetchInit").mockReturnValue({});
+  const ping = vi.spyOn(await import("../proxy-detect"), "testProxyEndpoint").mockResolvedValue({ protocol: "http", host: "proxy.invalid", port: 80 });
+  const handler = {
+    test: post, models: (await import("../../app/api/settings/models/route")).POST,
+    "proxy/test": (await import("../../app/api/settings/proxy/test/route")).POST,
+    save: (await import("../../app/api/settings/route")).PUT,
+  }[endpoint]!;
+  writeSettings({
+    base_url: "https://saved.invalid/v1", api_key: "saved-key", model_parse: "saved-model",
+    proxy_enabled: true, proxy_url: "http://proxy.invalid", proxy_username: "user", proxy_password: "saved-password",
+  });
+  const upstream = vi.fn<typeof fetch>(async () => endpoint === "test" ? reply() : Response.json({ data: [{ id: "model" }] }));
+  vi.stubGlobal("fetch", upstream);
+  const request = (proxyUrl: string, password?: string, username = "user") => handler(new Request("http://localhost/api/settings", {
+    method: endpoint === "save" ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ base_url: "https://saved.invalid/v1", api_key: maskApiKey("saved-key"), model_parse: "saved-model",
+      proxy_enabled: true, proxy_url: proxyUrl, proxy_username: username, proxy_password: password }),
+  }));
+  for (const password of [undefined, maskProxyPassword("saved-password")]) {
+    const response = await request("http://different-proxy.invalid", password);
+    expect((await response.json()).error).toContain("重新填写或清空代理密码");
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  expect(ping).not.toHaveBeenCalled();
+  expect((await request("http://PROXY.invalid:80/")).status).toBe(200);
+  function expectCredentials(url: string, username: string, password: string) {
+    const credentials = { enabled: true, url, username, password };
+    if (endpoint === "proxy/test") expect(ping).toHaveBeenLastCalledWith(credentials);
+    else if (endpoint === "save") expect(readSettings()).toMatchObject({ proxy_url: url, proxy_username: username, proxy_password: password });
+    else expect(dispatcher).toHaveBeenLastCalledWith(credentials);
+  }
+  expectCredentials("http://proxy.invalid", "user", "saved-password");
+  const newUrl = "http://different-proxy.invalid";
+  for (const password of [" changed password ", "  ", ""]) {
+    expect((await request(newUrl, password, " user ")).status).toBe(200);
+    expectCredentials(newUrl, " user ", password);
+  }
+});
+
 it.each(["openai_chat", "openai_responses", "anthropic_messages"])("未保存的 %s 配置探测有输出预算并记录 usage", async (format) => {
   const { readSettings } = await import("../settings");
   const before = readSettings();

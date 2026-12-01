@@ -1,0 +1,7 @@
+{
+  "id": "local-status-demo",
+  "steps": [
+    { "id": "status", "kind": "read", "tool": "get_mcp_status" },
+    { "id": "resumes", "kind": "read", "tool": "list_resumes", "arguments": { "limit": 5 } }
+  ]
+}

@@ -5,6 +5,8 @@ import { applicationStatsFixture } from "../support/application-stats";
 import type { ResumeStyleOverrides } from "../../src/lib/templates";
 import type { McpConnectionReport } from "../../src/lib/mcp-connection-types";
 import { getReviewDate } from "../../src/lib/spaced-repetition";
+import { WORKSPACE_BINDING_HEADER } from "../../src/lib/data-generation-contract";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 export function syntheticResume() {
   return {
@@ -18,11 +20,15 @@ export function syntheticResume() {
 
 /** 所有 API 均在浏览器侧拦截，避免界面测试接触开发者数据。 */
 export async function mockApi(page: Page, applications: Application[] = []) {
+  const binding = await getWorkspaceBinding(page.request);
+  const resumeDirectoryHeaders = { [WORKSPACE_BINDING_HEADER]: binding };
   const resume = syntheticResume();
   const writes: Record<string, unknown>[] = [];
   const applicationWrites: Record<string, unknown>[] = [];
   let applicationData = applications.map((application) => ({ ...application }));
   const controls = {
+    binding,
+    resumeDirectoryHeaders,
     failSaves: false,
     failNextApplicationListRequests: 0,
     failNextApplicationStatsRequests: 0,
@@ -172,7 +178,7 @@ export async function mockApi(page: Page, applications: Application[] = []) {
     else if (path === "/api/bank/directions" && method === "GET") response = [];
     else if (path === "/api/bank" && method === "GET") response = { items: [], nextCursor: null };
     else if (path === "/api/interviews" || path === "/api/interviews/series") response = { items: [], nextCursor: null, total: 0 };
-    await route.fulfill({ json: response });
+    await route.fulfill({ json: response, headers: path === "/api/resumes" ? resumeDirectoryHeaders : undefined });
   });
   return controls;
 }

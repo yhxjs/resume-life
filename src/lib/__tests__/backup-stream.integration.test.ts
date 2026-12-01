@@ -1,4 +1,6 @@
 import { normalizeContent } from "@/lib/modules";
+import type { BackupRecord } from "@/lib/backup-records";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -671,6 +673,179 @@ describe("真实加密备份 Route Handler", () => {
     }
   });
 
+  it("旧标签页的恢复请求在读取备份前返回冲突", async () => {
+    const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+    const headers = {
+      "sec-fetch-site": "same-origin",
+      "X-Resume-Life-Data-Generation": databaseModule.dataGeneration(routeDatabase) ?? "initial",
+      "X-Resume-Life-Workspace-Binding": mcpWorkspaceBinding(routeDatabase),
+    };
+    const encrypted = await routeBackupBytes();
+    const route = await backupRoute("restore");
+    expect((await route.POST(encryptedUploadRequest("restore", encrypted))).status).toBe(200);
+    routeDatabase.prepare("UPDATE resumes SET title = '刚恢复后的新编辑' WHERE id = 1").run();
+    const request = encryptedUploadRequest("restore", encrypted, ROUTE_PASSWORD, headers);
+    const response = await route.POST(request);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "WORKSPACE_BINDING_CONFLICT" });
+    expect(request.bodyUsed).toBe(false);
+    expect(routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "刚恢复后的新编辑" });
+  });
+
+  it("校验固定实例身份，即使另一标签页已登录同世代的新实例也不能覆盖", async () => {
+    const encrypted = await routeBackupBytes();
+    const validateRoute = await backupRoute("validate");
+    const restoreRoute = await backupRoute("restore");
+    const auth = await import("../auth");
+    const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+    routeDatabase.exec("DELETE FROM runtime_state");
+    sourceDatabase.exec("DELETE FROM runtime_state");
+    const originalA = routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get();
+    const originalB = sourceDatabase.prepare("SELECT title FROM resumes WHERE id=1").get();
+    const sessionA = auth.createSession();
+    vi.stubEnv("NODE_ENV", "production");
+    const getDb = vi.spyOn(databaseModule, "getDb");
+    const requestGeneration = vi.spyOn(databaseModule, "requestDataGeneration");
+    try {
+      const validation = await validateRoute.POST(encryptedUploadRequest("validate", encrypted, ROUTE_PASSWORD, {
+        "sec-fetch-site": "same-origin",
+        "X-Resume-Life-Data-Generation": "initial",
+        cookie: `${auth.SESSION_COOKIE_NAME}=${sessionA.token}`,
+      }));
+      expect(validation.status).toBe(200);
+      const bindingA = validation.headers.get("X-Resume-Life-Workspace-Binding");
+      expect(bindingA).toBe(mcpWorkspaceBinding(routeDatabase));
+      expect(validation.headers.get("X-Resume-Life-Data-Generation")).toBe("initial");
+
+      // 同一地址已切至 B，另一标签页登录 B 后，旧页面也会自动携带 B 的 cookie。
+      getDb.mockReturnValue(sourceDatabase);
+      requestGeneration.mockReturnValue(null);
+      const sessionB = auth.createSession();
+      expect(auth.resolveSession(sessionB.token)).not.toBeNull();
+      expect(mcpWorkspaceBinding(sourceDatabase)).not.toBe(bindingA);
+      const request = encryptedUploadRequest("restore", encrypted, ROUTE_PASSWORD, {
+        "sec-fetch-site": "same-origin",
+        "X-Resume-Life-Data-Generation": "initial",
+        "X-Resume-Life-Workspace-Binding": bindingA!,
+        cookie: `${auth.SESSION_COOKIE_NAME}=${sessionB.token}`,
+      });
+      const response = await restoreRoute.POST(request);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "WORKSPACE_BINDING_CONFLICT" });
+      expect(request.bodyUsed).toBe(false);
+      expect(sourceDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual(originalB);
+      expect(routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual(originalA);
+    } finally {
+      getDb.mockRestore();
+      requestGeneration.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("旧浏览器恢复缺少实例绑定时明确拒绝，既有无身份头脚本仍可恢复", async () => {
+    const encrypted = await routeBackupBytes();
+    const route = await backupRoute("restore");
+    const request = encryptedUploadRequest("restore", encrypted, ROUTE_PASSWORD, {
+      "sec-fetch-site": "same-origin",
+      "X-Resume-Life-Data-Generation": databaseModule.dataGeneration(routeDatabase) ?? "initial",
+    });
+    const response = await route.POST(request);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "WORKSPACE_BINDING_CONFLICT" });
+    expect(request.bodyUsed).toBe(false);
+    expect((await route.POST(encryptedUploadRequest("restore", encrypted))).status).toBe(200);
+  });
+
+  it.each([false, true])("上传后仅实例身份变化仍由恢复事务拒绝，客户端携带绑定=%s", async (bound) => {
+    const encrypted = await routeBackupBytes();
+    const route = await backupRoute("restore");
+    const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+    const headers: Record<string, string> = bound ? {
+      "sec-fetch-site": "same-origin",
+      "X-Resume-Life-Data-Generation": databaseModule.dataGeneration(routeDatabase) ?? "initial",
+      "X-Resume-Life-Workspace-Binding": mcpWorkspaceBinding(routeDatabase),
+    } : {};
+    const identity = routeDatabase.prepare("SELECT instance_id FROM mcp_runtime_identity WHERE id=1").get() as { instance_id: string };
+    const held = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) { started.resolve(); await held.promise; controller.enqueue(encrypted); controller.close(); },
+    });
+    const pending = route.POST(streamedEncryptedUploadRequest("restore", body, headers));
+    try {
+      await started.promise;
+      routeDatabase.prepare("UPDATE mcp_runtime_identity SET instance_id='replacement-instance' WHERE id=1").run();
+      routeDatabase.prepare("UPDATE resumes SET title='实例切换后的新数据' WHERE id=1").run();
+      held.resolve();
+      const response = await pending;
+      expect(response.status).toBe(409);
+      expect(routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "实例切换后的新数据" });
+      expect(routeDatabase.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    } finally {
+      held.resolve();
+      await pending;
+      routeDatabase.prepare("UPDATE mcp_runtime_identity SET instance_id=? WHERE id=1").run(identity.instance_id);
+    }
+  });
+
+  it.each([false, true])("备份上传期间数据版本变化，原请求携带绑定=%s 时保留新数据", async (bound) => {
+    const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+    const headers: Record<string, string> = bound ? {
+      "sec-fetch-site": "same-origin",
+      "X-Resume-Life-Data-Generation": databaseModule.dataGeneration(routeDatabase) ?? "initial",
+      "X-Resume-Life-Workspace-Binding": mcpWorkspaceBinding(routeDatabase),
+    } : {};
+    const encrypted = await routeBackupBytes();
+    const route = await backupRoute("restore");
+    const replacement = await staging.stageBackupRecordStream(
+      container.decryptBackupStream(ROUTE_PASSWORD, chunksOf(encrypted)), routeDatabase,
+    );
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) { entered(); await held; controller.enqueue(encrypted); controller.close(); },
+    });
+    const pending = route.POST(streamedEncryptedUploadRequest("restore", body, headers));
+    let response: Response;
+    try {
+      await started;
+      // 直接调用领域恢复模拟请求作用域外的数据更换；HTTP 备份租约会拒绝并行上传。
+      backup.restoreAllData(replacement, true);
+      routeDatabase.prepare("UPDATE resumes SET title = '另一轮恢复后的新编辑' WHERE id = 1").run();
+    } finally {
+      replacement.dispose();
+      release();
+      response = await pending;
+    }
+    expect(response.status).toBe(409);
+    expect(routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "另一轮恢复后的新编辑" });
+  });
+
+  it("入口检查后更换世代时，恢复事务仍以浏览器提交的版本为准", async () => {
+    const encrypted = await routeBackupBytes();
+    const route = await backupRoute("restore");
+    const generation = databaseModule.requestDataGeneration();
+    const runtime = await import("../mcp-runtime");
+    const binding = runtime.mcpWorkspaceBinding(routeDatabase);
+    const spy = vi.spyOn(runtime, "mcpWorkspaceBinding").mockImplementationOnce(() => {
+      routeDatabase.prepare("INSERT OR REPLACE INTO runtime_state (id,data_generation) VALUES (1,'changed-after-request-check')").run();
+      routeDatabase.prepare("UPDATE resumes SET title = '入口检查后的新数据' WHERE id=1").run();
+      return binding;
+    });
+    try {
+      const request = encryptedUploadRequest("restore", encrypted, ROUTE_PASSWORD, {
+        "sec-fetch-site": "same-origin", "X-Resume-Life-Data-Generation": generation ?? "initial",
+        "X-Resume-Life-Workspace-Binding": binding,
+      });
+      const response = await route.POST(request);
+      expect(response.status).toBe(409);
+      expect(request.bodyUsed).toBe(true);
+      expect(routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "入口检查后的新数据" });
+    } finally { spy.mockRestore(); }
+  });
+
   it("恢复时保留已删除源题的自增高水位并允许再次收藏", async () => {
     routeDatabase.prepare(
       "INSERT INTO interviews (id, resume_id, jd, created_at) VALUES (10, 1, '历史 JD', '')",
@@ -768,6 +943,191 @@ describe("真实加密备份 Route Handler", () => {
     expect(routeDatabase.prepare("SELECT name FROM projects WHERE name = 'snapshot-late-write'").get())
       .toEqual({ name: "snapshot-late-write" });
   });
+
+  it.each([false, true])("导出请求体未读完时切换到同世代新实例返回 409，客户端携带绑定=%s", async (bound) => {
+    const route = await backupRoute("export");
+    const { mcpWorkspaceBinding } = await import("../mcp-runtime");
+    const { WORKSPACE_BINDING_HEADER } = await import("../data-generation-contract");
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (bound) headers.set(WORKSPACE_BINDING_HEADER, mcpWorkspaceBinding(routeDatabase));
+    const identity = routeDatabase.prepare("SELECT instance_id FROM mcp_runtime_identity WHERE id=1").get() as { instance_id: string };
+    const entered = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        entered.resolve();
+        await held.promise;
+        controller.enqueue(Buffer.from(JSON.stringify({ password: ROUTE_PASSWORD, confirmation: ROUTE_PASSWORD })));
+        controller.close();
+      },
+    });
+    const pending = route.POST(new Request("http://localhost/api/backup/export", {
+      method: "POST", headers, body, duplex: "half",
+    } as RequestInit));
+    try {
+      await entered.promise;
+      routeDatabase.prepare("UPDATE mcp_runtime_identity SET instance_id='replacement-instance' WHERE id=1").run();
+      held.resolve();
+      const response = await pending;
+      expect(response.status).toBe(409);
+      if (bound) expect(await response.json()).toMatchObject({ code: "WORKSPACE_BINDING_CONFLICT" });
+    } finally {
+      held.resolve();
+      await pending;
+      routeDatabase.prepare("UPDATE mcp_runtime_identity SET instance_id=? WHERE id=1").run(identity.instance_id);
+    }
+  });
+
+  it("加密流消费前发生真实恢复，下载仍读取响应发出时的 SQLite 快照", async () => {
+    const staged = await staging.stageBackupRecordStream(records.createBackupRecordStream(sourceDatabase), routeDatabase);
+    try {
+      const binding = (await import("../mcp-runtime")).mcpWorkspaceBinding(routeDatabase);
+      const response = await postExport(ROUTE_PASSWORD, ROUTE_PASSWORD, { "x-resume-life-workspace-binding": binding });
+      expect(response.status).toBe(200);
+      backup.restoreAllData(staged, true);
+      expect(routeDatabase.prepare("SELECT COUNT(*) AS n FROM resumes").get()).toEqual({ n: 201 });
+      const encrypted = Buffer.from(await response.arrayBuffer());
+      const plaintext = await collect(container.decryptBackupStream(ROUTE_PASSWORD, sourceOf(encrypted)));
+      const rows = plaintext.toString("utf8").trimEnd().split("\n").map(line => JSON.parse(line) as JsonRecord);
+      expect(rows.filter(row => row.kind === "row" && row.table === "resumes").map(row => row.data))
+        .toEqual([expect.objectContaining({ id: 1, title: "sk-backup-sentinel" })]);
+    } finally {
+      staged.dispose();
+    }
+  });
+
+  it("导出多张头像只需常数次枚举上传目录，并完整交付每张图片", async () => {
+    const uploads = path.join(TEST_DATA_DIR, "uploads");
+    fs.mkdirSync(uploads, { recursive: true });
+    const photos = Array.from({ length: 12 }, (_, index) => ({
+      name: `enumeration-${String(index).padStart(2, "0")}.png`,
+      bytes: Buffer.from([index, 255 - index]),
+    }));
+    const insertResume = routeDatabase.prepare("INSERT INTO resumes (title, created_at, updated_at) VALUES (?, '', '')");
+    const insertModule = routeDatabase.prepare(
+      "INSERT INTO resume_modules (resume_id, module_key, type, content, updated_at) VALUES (?, 'basic', 'basic', ?, '')",
+    );
+    const readdir = vi.spyOn(fs, "readdirSync");
+    try {
+      for (const { name, bytes } of photos) {
+        const { lastInsertRowid } = insertResume.run(name);
+        const content = normalizeContent("basic", { avatar: `/api/uploads/${name}` });
+        insertModule.run(lastInsertRowid, JSON.stringify(content));
+        fs.writeFileSync(path.join(uploads, name), bytes);
+      }
+      readdir.mockClear();
+      const encrypted = await routeBackupBytes();
+      const rootScans = readdir.mock.calls.filter(([directory]) => directory === uploads);
+      const plaintext = await collect(container.decryptBackupStream(ROUTE_PASSWORD, sourceOf(encrypted)));
+      const exported = plaintext.toString("utf8").trimEnd().split("\n").map(line => JSON.parse(line) as BackupRecord);
+      expect(exported.filter(record => record.kind === "file")).toEqual(
+        photos.map(({ name, bytes }) => ({ kind: "file", name, index: 0, data: bytes.toString("base64") })),
+      );
+      expect(exported.at(-1)).toMatchObject({ kind: "end", files: photos.length });
+      expect(rootScans.length).toBeLessThanOrEqual(3);
+    } finally {
+      readdir.mockRestore();
+      for (const { name } of photos) fs.rmSync(path.join(uploads, name), { force: true });
+    }
+  });
+
+  it("文件清单发出后发生真实恢复，同名同长的新头像不能进入旧备份", async () => {
+    const name = "same-avatar.png";
+    const uploads = path.join(TEST_DATA_DIR, "uploads");
+    const file = path.join(uploads, name);
+    fs.mkdirSync(uploads, { recursive: true });
+    const content = JSON.stringify(normalizeContent("basic", { avatar: `/api/uploads/${name}` }));
+    for (const db of [sourceDatabase, routeDatabase]) {
+      db.prepare("INSERT INTO resume_modules (resume_id, module_key, type, label, sort, content, updated_at) VALUES (1,'basic','basic','',1,?,'')").run(content);
+    }
+    fs.writeFileSync(file, Buffer.from("BBBB"));
+    const staged = await staging.stageBackupRecordStream(records.createBackupRecordStream(sourceDatabase), routeDatabase);
+    try {
+      fs.writeFileSync(file, Buffer.from("AAAA"));
+      const response = await postExport();
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      try {
+        expect((await reader.read()).done).toBe(false); // 容器头
+        expect((await reader.read()).done).toBe(false); // 已加密的清单
+        backup.restoreAllData(staged, true);
+        expect(fs.readFileSync(file).toString()).toBe("BBBB");
+        await expect((async () => {
+          while (!(await reader.read()).done) { /* 消费到读取头像或流结束 */ }
+        })()).rejects.toThrow(/数据已恢复/);
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    } finally {
+      staged.dispose();
+      fs.rmSync(file, { force: true });
+    }
+  });
+
+  it("恢复进程替换头像后硬退出，已读取清单的下载仍交付原头像与简历", async () => {
+    const name = "crash-reader.png";
+    const file = path.join(TEST_DATA_DIR, "uploads", name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "AAAA");
+    const content = JSON.stringify(normalizeContent("basic", { avatar: `/api/uploads/${name}` }));
+    routeDatabase.prepare("INSERT INTO resume_modules (resume_id,module_key,type,label,sort,content,updated_at) VALUES (1,'basic','basic','',1,?,'')").run(content);
+
+    const response = await postExport();
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    try {
+      const header = await reader.read();
+      const manifest = await reader.read();
+      expect(header.done).toBe(false);
+      expect(manifest.done).toBe(false);
+
+      const child = spawnSync(process.execPath, ["--require", "tsx/cjs", "-e", `
+        const fs = require("node:fs");
+        const path = require("node:path");
+        const db = require("./src/lib/db.ts").getDb();
+        const { createBackupRecordStream } = require("./src/lib/backup-records.ts");
+        const { stageBackupRecordStream } = require("./src/lib/backup-staging.ts");
+        const { restoreAllData } = require("./src/lib/backup.ts");
+        async function* replacement() {
+          for await (const chunk of createBackupRecordStream(db)) {
+            const record = JSON.parse(chunk);
+            if (record.kind === "row" && record.table === "resumes") record.data.title = "replacement";
+            if (record.kind === "file") record.data = Buffer.from("BBBB").toString("base64");
+            yield Buffer.from(JSON.stringify(record) + "\\n");
+          }
+        }
+        (async () => {
+          const staged = await stageBackupRecordStream(replacement(), db);
+          const file = path.join(process.env.RESUME_LIFE_DATA_DIR, "uploads", process.argv[1]);
+          restoreAllData(staged, true, () => {
+            if (fs.readFileSync(file, "utf8") === "BBBB") process.exit(86);
+          });
+          throw new Error("Restore never reached the pre-commit crash point");
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+      `, name], {
+        env: { ...process.env, RESUME_LIFE_DATA_DIR: TEST_DATA_DIR },
+        timeout: 20_000, encoding: "utf8", windowsHide: true,
+      });
+      expect(child.status, child.error?.message ?? child.stderr).toBe(86);
+      expect(fs.readFileSync(file, "utf8")).toBe("BBBB");
+      expect(routeDatabase.prepare("SELECT title FROM resumes WHERE id=1").get()).toEqual({ title: "sk-backup-sentinel" });
+
+      const chunks: Uint8Array[] = [header.value!, manifest.value!];
+      for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value);
+      const plaintext = await collect(container.decryptBackupStream(ROUTE_PASSWORD, sourceOf(...chunks)));
+      const exported = plaintext.toString("utf8").trimEnd().split("\n").map(line => JSON.parse(line) as BackupRecord);
+      expect(exported.filter(record => record.kind === "row" && record.table === "resumes"))
+        .toEqual([expect.objectContaining({ data: expect.objectContaining({ id: 1, title: "sk-backup-sentinel" }) })]);
+      expect(exported.filter(record => record.kind === "file"))
+        .toEqual([{ kind: "file", name, index: 0, data: Buffer.from("AAAA").toString("base64") }]);
+      expect(exported.at(-1)?.kind).toBe("end");
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+      fs.rmSync(file, { force: true });
+    }
+  }, 30_000);
 
   it("导出请求包含额外字段时返回 400 与禁缓存响应头", async () => {
     const response = await postExportPayload({
@@ -1070,6 +1430,8 @@ describe("真实加密备份 Route Handler", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(response.headers.get("X-Resume-Life-Workspace-Binding")).toBe((await import("../mcp-runtime")).mcpWorkspaceBinding(routeDatabase));
+    expect(response.headers.get("X-Resume-Life-Data-Generation")).toBe(databaseModule.dataGeneration(routeDatabase) ?? "initial");
     expect(await response.json()).toMatchObject({
       ok: true,
       manifest: { dbVersion: databaseModule.CURRENT_DB_VERSION },

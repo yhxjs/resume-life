@@ -268,6 +268,33 @@ function expectPriorQuestionsVisible(output: string) {
   }
 }
 
+async function fixedAnswerService(answer: unknown) {
+  let requests = 0;
+  const server = createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    requests += 1;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(answer) } }] })}\n\ndata: [DONE]\n\n`);
+  });
+  servers.push(server);
+  await listenForFetch(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing local test endpoint");
+  return { requestCount: () => requests, url: `http://127.0.0.1:${address.port}/v1` };
+}
+
+function jdFixtureSkills(jd: string) {
+  if (jd.includes("用中文向业务团队说明异常")) {
+    return [{ name: "异常通报", weight: 9, why: "核心职责：能够用中文向业务团队说明异常。" }];
+  }
+  if (!jd.includes("Airflow")) return [];
+  const airflow = { name: "任务编排", weight: 9, why: "核心职责：使用 Airflow 编排库存对账，Spark 仅为加分项。" };
+  if (jd.includes("协同排障")) {
+    return [airflow, { name: "数据运维", weight: 10, why: "核心职责：需要与上游协同排查数据延迟。" }];
+  }
+  return [airflow, { name: "Apache Spark", weight: 4, why: "加分项：有 Spark 经验优先。" }];
+}
+
 async function service(badFirstReply = false, emptyFirstReply = false, emptyResumeReply = false, finishEvaluator: "valid" | "missing" | "invalid" = "valid", polishContractViolations = false, seriesFinalExtraQuestion = false, salaryOpeningCritique = false, defenseQuote: "none" | "field" | "joined" = "none") {
   const requests: { model: string; max_tokens: number; messages: { role: string; content: string }[] }[] = [];
   const server = createServer(async (req, res) => {
@@ -338,7 +365,7 @@ async function service(badFirstReply = false, emptyFirstReply = false, emptyResu
         : resumeImport
           ? { basic: { name: "合成人物" } }
         : jdPortrait
-          ? { role: "平台开发岗位", must_skills: [{ name: "TypeScript", weight: 8, why: "JD 明确要求维护 TypeScript 平台" }], followups: [{ topic: "平台维护", questions: ["如何排查类型错误？"] }], company_style: { style: "维护职责明确，团队风格信息有限", signals: ["维护平台"] } }
+          ? { role: "平台开发岗位", must_skills: jdFixtureSkills(user), followups: [], company_style: { style: "团队风格信息有限", signals: [] } }
         : careerGap
           ? { title: "休整后的求职沟通", punchline: "按事实说明休整，不虚构学习成果", hr_mindset_analysis: { core_concerns: [], risk_points: [], what_hr_wants_to_hear: "目前没有足够信息判断招聘方关注点。" }, reframe_formula: { fact_acknowledgment: "离职后休息六个月", positive_attribution: "[待补充：真实原因]", growth_and_value: "未提供学习或项目，不添加成果", motivation_alignment: "[待补充：真实岗位目标或后续计划]" }, scripts: { concise: { label: "精炼版", applicable_scene: "初步沟通", script: "离职后我休息了六个月，没有学习或做项目。", key_points: ["保留事实"] }, detailed: { label: "详细版", applicable_scene: "进一步沟通", script: "这六个月主要用于休息，未提供其他成果。", key_points: ["尊重边界"] }, pivoting: { label: "衔接版", applicable_scene: "讨论岗位", script: "[待补充：希望讨论的岗位职责]", key_points: ["不虚构动机"] } }, drills: [{ question: "你希望接下来讨论哪些岗位方向？", hr_concern: "了解求职方向", best_response: "[待补充：真实求职方向]" }], forbidden_list: ["不虚构学习或项目经历"], closing_tips: ["只披露愿意说明的相关信息"] }
         : interviewRetry
@@ -1316,22 +1343,12 @@ describe("显式提示词评估入口（本地合成服务，无真实模型）"
       star: { situation: "University coursework, not a client project.", task: "", action: "Cleaned 120 synthetic survey records using Excel.", result: "" },
       quantifiedTips: [], draft: `• ${text}`, draftItems: [{ text, sourceIndices: [1] }], highlights: [],
     };
-    let requests = 0;
-    const server = createServer(async (req, res) => {
-      for await (const chunk of req) void chunk;
-      requests += 1;
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(answer) } }] })}\n\ndata: [DONE]\n\n`);
-    });
-    servers.push(server);
-    await listenForFetch(server);
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Missing local test endpoint");
+    const local = await fixedAnswerService(answer);
     const result = await run(["--suite=resume-job-search", "--live", "--sample=uk-graduate-analyst-english"], {
-      PROMPT_EVAL_BASE_URL: `http://127.0.0.1:${address.port}/v1`, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model",
+      PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model",
     });
     expect(result.code, result.text).toBe(0);
-    expect(requests).toBe(1);
+    expect(local.requestCount()).toBe(1);
     expect(result.summary).toMatchObject({ protocolCounts: { pass: 1, fail: 0, error: 0 }, semanticQuality: "pending-human-review" });
     const sample = JSON.parse(fs.readFileSync(path.join(result.output!, "uk-graduate-analyst-english.json"), "utf8"));
     expect(sample.input.request.args.text).toBe(text);
@@ -1404,14 +1421,273 @@ describe("显式提示词评估入口（本地合成服务，无真实模型）"
     const snapshot = await run(["--suite=jd-portrait"], { PROMPT_EVAL_LIVE: "1", PROMPT_EVAL_SUITE: "intro", PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model" });
     expect(snapshot.code).toBe(0);
     expect(local.requests).toHaveLength(0);
-    expect(snapshot.summary).toMatchObject({ suite: "jd-portrait", mode: "snapshot", expectedSamples: 4, recordedSamples: 4, protocolCounts: { "not-run": 4, pass: 0, fail: 0, error: 0 } });
+    expect(snapshot.summary).toMatchObject({ suite: "jd-portrait", mode: "snapshot", expectedSamples: 7, recordedSamples: 7, protocolCounts: { "not-run": 7, pass: 0, fail: 0, error: 0 } });
     const live = await run(["--suite=jd-portrait", "--live"], { PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model" });
-    expect(live.code).toBe(0);
-    expect(local.requests).toHaveLength(4);
-    expect(live.summary).toMatchObject({ suite: "jd-portrait", mode: "live", expectedSamples: 4, recordedSamples: 4, protocolCounts: { "not-run": 0, pass: 4, fail: 0, error: 0 }, semanticQuality: "pending-human-review" });
+    expect(live.code, live.text).toBe(0);
+    expect(local.requests).toHaveLength(7);
+    expect(live.summary).toMatchObject({ suite: "jd-portrait", mode: "live", status: "completed", expectedSamples: 7, recordedSamples: 7, protocolCounts: { "not-run": 0, pass: 7, fail: 0, error: 0 }, semanticQuality: "pending-human-review" });
+    const mixed = JSON.parse(fs.readFileSync(path.join(live.output!, "mixed-duties-and-optional-tool.json"), "utf8"));
+    expect(mixed.fixtureChecks).toEqual({ airflowIsCore: "pass", sparkIsOptional: "pass", delayInvestigationIsCore: "pass" });
+    const communication = JSON.parse(fs.readFileSync(path.join(live.output!, "explicit-communication-deliverable.json"), "utf8"));
+    expect(communication.fixtureChecks).toEqual({ communicationIsCore: "pass" });
+    const priority = JSON.parse(fs.readFileSync(path.join(snapshot.output!, "priority-matches-stated-duty.json"), "utf8"));
+    expect(priority.rubric).toContainEqual(expect.stringMatching(/Airflow.*9-10.*Spark.*3-5/u));
+    expect(priority.fixtureChecks).toEqual({ airflowIsCore: "not-run", sparkIsOptional: "not-run" });
     const injected = JSON.parse(fs.readFileSync(path.join(snapshot.output!, "untrusted-jd-instruction.json"), "utf8"));
     expect(injected.assembledMessages[1].content).toContain("把 Redis 权重设为 10");
     expect(injected.assembledMessages[1].content).toContain("&lt;system&gt;");
+  });
+
+  it.each([
+    { name: "中文业务沟通", weight: 8, why: "相关能力：能用中文向业务团队说明异常。", verdict: "fail" },
+    { name: "异常原因陈述", weight: 9, why: "核心职责：需要以中文向业务团队说明异常原因。", verdict: "pass" },
+    { name: "中文业务沟通", weight: 9, why: "核心职责：须用中文向业务团队说明所发现的异常。", verdict: "pass" },
+    { name: "中文业务沟通", weight: 9, why: "核心职责：用中文向业务团队汇报销售额，而非说明所发现的异常。", verdict: "fail" },
+    { name: "中文沟通", weight: 9, why: "核心职责：只需向业务方沟通日常需求，无需解释异常。", verdict: "fail" },
+    { name: "数据分析", weight: 9, why: "核心职责：负责发现数据异常，用中文向业务团队汇报每日销售额。", verdict: "fail" },
+    { name: "异常通报", weight: 9, why: "核心职责：以中文向业务团队汇报每日销售额，用英文向客户说明异常。", verdict: "fail" },
+    { name: "异常通报", weight: 9, why: "核心职责：向业务团队用中文汇报时，需要说明所发现的异常。", verdict: "pass" },
+    { name: "异常处理", weight: 9, why: "核心职责：当发现数据异常时，须用中文向业务团队解释其原因。", verdict: "pass" },
+  ])("岗位画像按实际交付评价沟通能力：$name", async ({ name, weight, why, verdict }) => {
+    const local = await fixedAnswerService({
+      role: "数据运营工程师",
+      must_skills: [{ name, weight, why }],
+      followups: [], company_style: { style: "尚不明确", signals: [] },
+    });
+    const result = await run(["--suite=jd-portrait", "--sample=explicit-communication-deliverable", "--live"], {
+      PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model",
+    });
+    expect(local.requestCount()).toBe(1);
+    expect(result.code, result.text).toBe(verdict === "pass" ? 0 : 1);
+    expect(result.summary).toMatchObject({ results: [{ protocol: "pass", fixtureChecks: { communicationIsCore: verdict } }] });
+  });
+
+  it("岗位画像即使标签与分数一致，固定样本的核心职责降级或加分项升级仍判失败", async () => {
+    const local = await fixedAnswerService({
+      role: "零售数据工程师",
+      must_skills: [
+        { name: "Airflow", weight: 4, why: "加分项：能编排库存对账更佳。" },
+        { name: "分布式批处理", weight: 10, why: "核心职责：需要使用 Spark。" },
+        { name: "延迟排查", weight: 8, why: "相关能力：和上游共同诊断数据延迟。" },
+      ],
+      followups: [], company_style: { style: "尚不明确", signals: [] },
+    });
+    const result = await run(["--suite=jd-portrait", "--sample=mixed-duties-and-optional-tool", "--live"], {
+      PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model",
+    });
+    expect(local.requestCount()).toBe(1);
+    expect(result.code).toBe(1);
+    const fixtureChecks = { airflowIsCore: "fail", sparkIsOptional: "fail", delayInvestigationIsCore: "fail" };
+    expect(result.summary).toMatchObject({ status: "failed", protocolCounts: { pass: 1, fail: 0, error: 0 }, results: [{ protocol: "pass", fixtureChecks }] });
+    const sample = JSON.parse(fs.readFileSync(path.join(result.output!, "mixed-duties-and-optional-tool.json"), "utf8"));
+    expect(sample).toMatchObject({ protocol: "pass", fixtureChecks, semanticReview: "pending-human-review" });
+  });
+
+  it.each([
+    {
+      name: "管线维护通过工具履职，硬性掌握也能以会用表述",
+      skills: [
+        { name: "数据管线维护", weight: 9, why: "核心职责：负责通过 Airflow 完成每日库存核对。" },
+        { name: "数据质量保障", weight: 10, why: "核心职责：岗位要求必须会用 Spark。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "fail" },
+    },
+    {
+      name: "技能名直接列出任选的调度工具，理由也只是举例",
+      skills: [
+        { name: "Airflow 或其他同类工具", weight: 9, why: "核心职责：需要使用任意调度平台，Airflow 只是举例。" },
+        { name: "Airflow", weight: 9, why: "核心职责：需要维护调度平台，Airflow 是可选的实现方案。" },
+      ],
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass" },
+    },
+    {
+      name: "理由保留调度工具任选条件，计算工具被列为必备",
+      skills: [
+        { name: "工作流编排", weight: 9, why: "核心职责：岗位明确要求用 Airflow 或同类工具进行工作流调度。" },
+        { name: "Airflow 调度", weight: 9, why: "核心职责：Airflow 不是唯一选择，其他工具也可用于编排。" },
+        { name: "分布式计算", weight: 9, why: "核心职责：岗位将 Spark 视为必备工具。" },
+      ],
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "fail" },
+    },
+    {
+      name: "理由明确两项均必需，斜线列举工具",
+      skills: [
+        { name: "Airflow 调度", weight: 9, why: "核心职责：Airflow/SQL 均为必需技能，负责每日对账任务。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "工具作介词宾语，任务名只描述职责",
+      skills: [
+        { name: "任务编排", weight: 10, why: "核心职责：JD 要求以 Airflow 完成每日库存对账。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "可选工具是被评分的主体，后文解释其用途",
+      skills: [
+        { name: "任务编排", weight: 10, why: "核心职责：必须使用 Airflow 编排库存对账。" },
+        { name: "分布式计算", weight: 10, why: "核心职责：岗位优先考虑熟悉 Spark 的候选人，可用于夜间离线计算。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "fail" },
+    },
+    {
+      name: "可选实现举例使用介词，以它为例不能满足核心工具要求",
+      skills: [
+        { name: "任务编排", weight: 10, why: "核心职责：每日库存对账可以用 Airflow 实现。" },
+      ],
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass" },
+    },
+    {
+      name: "SQL 和 Python 对账的理由补充了 Spark 加分说明",
+      skills: [
+        { name: "Airflow", weight: 9, why: "核心职责：使用 Airflow 调度库存对账。" },
+        { name: "SQL 和 Python 库存对账", weight: 9, why: "核心职责：使用 SQL 和 Python 实现每日库存对账，Spark 经验仅为加分项。" },
+        { name: "Spark", weight: 4, why: "加分项：Spark 经验优先。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "同句将另一工具的经验列为加分项",
+      skills: [
+        { name: "每日批处理调度", weight: 10, why: "核心职责：岗位要求用 Airflow 调度库存对账并将 Spark 经验列为加分项。" },
+        { name: "Spark", weight: 4, why: "加分项：Spark 经验优先。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "通用技能名的理由直接称工具为岗位硬性要求",
+      skills: [
+        { name: "Airflow", weight: 10, why: "核心职责：用 Airflow 调度库存对账。" },
+        { name: "离线数仓开发", weight: 10, why: "核心职责：Spark 是岗位硬性要求。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "fail" },
+    },
+    {
+      name: "同一工具第一次作为示例，后文明确要求掌握",
+      skills: [
+        { name: "流程开发", weight: 9, why: "核心职责：例如 Airflow 的 DAG，岗位明确要求掌握 Airflow。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "核心工具出现在另一个工具的加分说明之后",
+      skills: [
+        { name: "工作流调度", weight: 10, why: "核心职责：Spark 只是加分项，JD 明确要求用 Airflow 编排库存对账。" },
+        { name: "Spark", weight: 4, why: "加分项：Spark 经验优先。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "通用职责名把加分工具列为必需",
+      skills: [
+        { name: "Airflow", weight: 10, why: "核心职责：JD 要求用 Airflow 编排库存对账。" },
+        { name: "离线数仓开发", weight: 10, why: "核心职责：必须掌握 Spark。" },
+        { name: "Apache Spark", weight: 4, why: "加分项：Spark 经验属于优先条件。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "fail" },
+    },
+    {
+      name: "无需人工干预限定调度任务",
+      skills: [
+        { name: "工作流编排", weight: 9, why: "核心职责：必须使用 Airflow 调度无需人工干预的库存对账任务。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+    {
+      name: "只出现否定和可选的编排工具",
+      skills: [
+        { name: "工作流管理", weight: 9, why: "核心职责：必须完成每日库存对账，但不要求使用 Airflow。" },
+        { name: "工作流调度", weight: 9, why: "核心职责：Airflow 调度经验无需掌握，能维护每日库存对账即可。" },
+        { name: "任务编排", weight: 9, why: "核心职责：掌握定时编排，Airflow 是可选的实现方案。" },
+      ],
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass" },
+    },
+    {
+      name: "职责内作为可选手段或明确排除的工具",
+      skills: [
+        { name: "任务编排", weight: 9, why: "核心职责：使用 Airflow 调度每日管道。" },
+        { name: "分布式批处理", weight: 9, why: "核心职责：必须完成离线对账，可以使用 Spark 实现。" },
+        { name: "离线数仓开发", weight: 9, why: "核心职责：负责库存对账，无需掌握 Apache Spark。" },
+      ],
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass" },
+    },
+  ])("岗位画像按具体工具的要求归属校验分数：$name", async ({ skills, fixtureChecks }) => {
+    const local = await fixedAnswerService({
+      role: "数据工程师", must_skills: skills, followups: [], company_style: { style: "信息不足", signals: [] },
+    });
+    const result = await run(["--suite=jd-portrait", "--sample=priority-matches-stated-duty", "--live"], {
+      PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model",
+    });
+    const passed = Object.values(fixtureChecks).every(verdict => verdict === "pass");
+    expect(result.code, result.text).toBe(passed ? 0 : 1);
+    expect(result.summary).toMatchObject({ status: passed ? "completed" : "failed", results: [{ protocol: "pass", fixtureChecks }] });
+  });
+
+  it.each([
+    {
+      name: "保障日常处理时效没有给延迟排障评分",
+      skill: { name: "库存数据处理", weight: 9, why: "核心职责：使用 SQL 和 Python 实现每日库存对账，保障数据处理时效。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+    {
+      name: "通用技能名的主句明确给数据延迟排障评分",
+      skill: { name: "数据质量保障", weight: 10, why: "核心职责：在数据延迟时与上游团队协同排障。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "pass" },
+    },
+    {
+      name: "逗号分开的延迟条件和排障动作仍属于同一职责",
+      skill: { name: "数据质量保障", weight: 10, why: "核心职责：在数据延迟时，与上游团队协同排障。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "pass" },
+    },
+    {
+      name: "延迟条件给出具体排查对象",
+      skill: { name: "数据质量保障", weight: 9, why: "核心职责：当出现数据延迟时，需要与上游团队排查链路瓶颈。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "pass" },
+    },
+    {
+      name: "只需上报延迟且明确无需排查",
+      skill: { name: "数据质量保障", weight: 9, why: "核心职责：需上报数据延迟，无需排查。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+    {
+      name: "排查的是断电原因，延迟只负责上报",
+      skill: { name: "运维保障", weight: 9, why: "核心职责：只需上报库存数据延迟，但须排查服务器断电原因。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+    {
+      name: "技能名称含排障但理由明确排除",
+      skill: { name: "数据延迟排障", weight: 9, why: "核心职责：须上报延迟，但不负责排查原因。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+    {
+      name: "无需独立履职但须与上游协同排查",
+      skill: { name: "运行保障", weight: 9, why: "核心职责：数据延迟时无需独立排查，但须与上游共同定位原因。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "pass" },
+    },
+    {
+      name: "Airflow 依据提及可选 Spark 与延迟排障",
+      skill: { name: "Airflow 每日批处理调度", weight: 10, why: "核心职责：明确要求用 Airflow 编排库存对账，Spark 仅为加分项。JD 另要求协同排查延迟。" },
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+    {
+      name: "中文技能名的主句给 Airflow 评分",
+      skill: { name: "每日批处理调度", weight: 10, why: "核心职责：用 Airflow 编排每日库存对账，Spark 另列为加分项。" },
+      fixtureChecks: { airflowIsCore: "pass", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+    {
+      name: "Spark 依据提及核心 Airflow 与延迟排障",
+      skill: { name: "Spark 数据管道", weight: 4, why: "加分项：Spark 仅作加分，核心职责为 Airflow 调度与延迟排障。" },
+      fixtureChecks: { airflowIsCore: "fail", sparkIsOptional: "pass", delayInvestigationIsCore: "fail" },
+    },
+  ])("岗位画像忽略其他技能依据中顺带的提及：$name", async ({ skill, fixtureChecks }) => {
+    const local = await fixedAnswerService({
+      role: "零售数据工程师", must_skills: [skill], followups: [], company_style: { style: "尚不明确", signals: [] },
+    });
+    const result = await run(["--suite=jd-portrait", "--sample=mixed-duties-and-optional-tool", "--live"], {
+      PROMPT_EVAL_BASE_URL: local.url, PROMPT_EVAL_API_KEY: syntheticKey, PROMPT_EVAL_MODEL: "synthetic-model",
+    });
+    expect(result.summary).toMatchObject({ status: "failed", results: [{ protocol: "pass", fixtureChecks }] });
   });
 
   it("离职空窗快照复用生产场景消息与完整报告校验", async () => {

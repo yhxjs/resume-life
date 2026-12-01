@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BackupManager } from "../backup-manager";
-import { jsonFetch } from "@/lib/fetcher";
 import { confirmDialog } from "@/components/common/confirm-dialog";
 import { encodePasswordHeader } from "../backup-manager-utils";
+import { DATA_GENERATION_HEADER, WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
 
-vi.mock("@/lib/fetcher", () => ({ jsonFetch: vi.fn() }));
 vi.mock("@/components/common/confirm-dialog", () => ({
   confirmDialog: vi.fn(async () => true),
   alertDialog: vi.fn(async () => {}),
@@ -46,13 +45,15 @@ function createBackupFile(name = "resume-life-backup.rlbackup"): File {
 }
 
 beforeEach(() => {
-  vi.mocked(jsonFetch).mockImplementation(async (url: string) => {
-    if (url === "/api/backup/stats") return stats as never;
-    throw new Error(`unexpected request: ${url}`);
-  });
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/backup/stats") {
+      return Response.json(stats, { headers: { [DATA_GENERATION_HEADER]: "initial", [WORKSPACE_BINDING_HEADER]: "a".repeat(64) } });
+    }
     if (url === "/api/backup/validate") {
-      return new Response(JSON.stringify({ ok: true, manifest, stats: { resumes: 3 }, totalRecords: 3 }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, manifest, stats: { resumes: 3 }, totalRecords: 3 }), {
+        status: 200,
+        headers: { [DATA_GENERATION_HEADER]: "initial", [WORKSPACE_BINDING_HEADER]: "a".repeat(64) },
+      });
     }
     if (url === "/api/backup/export") {
       return new Response("BACKUPDATA", {
@@ -138,7 +139,7 @@ describe("BackupManager 数据管理与灾备恢复", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "完全覆盖并恢复系统数据" }));
-    expect(vi.mocked(confirmDialog)).toHaveBeenCalledWith(expect.objectContaining({ danger: true }));
+    await waitFor(() => expect(vi.mocked(confirmDialog)).toHaveBeenCalledWith(expect.objectContaining({ danger: true })));
 
     expect(await screen.findByText(/数据恢复成功/)).toBeTruthy();
     expect(screen.getByText("snap-001")).toBeTruthy();

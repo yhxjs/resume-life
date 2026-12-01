@@ -4,7 +4,7 @@ import JSZip from "jszip";
 import { listenForFetch } from "../support/http-server";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
-const storageKey = "resume-life:resume-import:v1";
+import { importStorageKey } from "./import-storage";
 const prose = '合成人物，仅参与校验，尚未上线。Array<T> &amp; 🙂 {"tableDocument":{"segments":[]}} </resume_source>';
 const labels = ["[表格]", "[第 1 行]", "[第 1 行，第 1 列]", "[表格结束]"];
 const fullText = `${labels.slice(0, 3).join("\n\n")}\n\n${prose}\n\n${labels[3]}\n\n`;
@@ -30,6 +30,7 @@ function modelSource(input: ModelInput): string {
 }
 
 test("真实浏览器 DOCX 来源经失败、刷新和重试保留，改文及主动降级不复活已失效来源", async ({ page, request }, testInfo) => {
+  const storageKey = await importStorageKey(request);
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request);
   expect(baseline.response.ok()).toBe(true);
@@ -131,7 +132,7 @@ test("真实浏览器 DOCX 来源经失败、刷新和重试保留，改文及�
     expect(inputs).toHaveLength(5); expect(extracts).toBe(2);
     expect(parseBodies[5]).toEqual({ text: fullText }); expect(modelSource(inputs[4]!)).toBe(fullText);
     await page.getByRole("button", { name: "确认导入", exact: true }).click();
-    await expect(page).toHaveURL(/\/resumes\/\d+$/);
+    await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
     expect(createBodies).toHaveLength(1);
     expect(JSON.stringify(createBodies[0])).not.toContain("sourceReceipt");
     for (const receipt of [nativeReceipt!, literalReceipt!]) {

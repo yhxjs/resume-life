@@ -26,7 +26,7 @@ for (const item of cases) {
   test(`${item.path} reports failure, stops loading and recovers on retry`, async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await mockApi(page);
+    const { resumeDirectoryHeaders } = await mockApi(page);
     await page.route("**/api/notebook/categories", (route) => route.fulfill({ json: [] }));
     let attempts = 0;
     await page.route(`**${item.api}*`, async (route) => {
@@ -34,7 +34,7 @@ for (const item of cases) {
       attempts += 1;
       await route.fulfill(attempts === 1
         ? { status: 503, json: { error: "测试加载失败，请重试" } }
-        : { json: item.result });
+        : { json: item.result, headers: item.path === "/resumes" ? resumeDirectoryHeaders : undefined });
     });
     await page.goto(item.path);
     const alert = page.getByRole("alert").filter({ hasText: "测试加载失败，请重试" });
@@ -51,7 +51,7 @@ for (const item of cases) {
 for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
   test(`resume error and recovery layout at ${viewport.width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
-    await mockApi(page);
+    const { resumeDirectoryHeaders } = await mockApi(page);
     let attempts = 0;
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -59,7 +59,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       attempts += 1;
       if (attempts === 1) return route.fulfill({ status: 500, json: { error: "简历服务暂不可用，请稍后重试。" } });
       await pending;
-      await route.fulfill({ json: [{ ...syntheticResume().resume, versions: [] }] });
+      await route.fulfill({ json: [{ ...syntheticResume().resume, versions: [] }], headers: resumeDirectoryHeaders });
     });
     await page.goto("/resumes");
     await expect(page.getByRole("main").getByRole("alert")).toBeVisible();

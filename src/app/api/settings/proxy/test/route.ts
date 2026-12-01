@@ -3,8 +3,8 @@ import { parseApiJson } from "@/lib/api-request";
 import { assertTrustedSettingsRequest } from "@/lib/settings-request";
 import { readSettings } from "@/lib/settings";
 import {
-  normalizeProxyConfig,
-  resolveIncomingProxyPassword,
+  proxyFormPassword,
+  resolveFormProxyConfig,
 } from "@/lib/proxy-config";
 import { testProxyEndpoint } from "@/lib/proxy-detect";
 import { errorMessage } from "@/lib/error-message";
@@ -33,17 +33,17 @@ async function handlePost(request: Request) {
         throw new Error(`${key} 必须是字符串`);
       }
     }
-    const saved = readSettings();
-    const config = normalizeProxyConfig({
+    const url = typeof body.proxy_url === "string" ? body.proxy_url : "";
+    const password = proxyFormPassword(url, typeof body.proxy_password === "string" ? body.proxy_password : undefined);
+    // 单独探测代理时无需读取模型密钥。
+    const saved = readSettings({ api_key: "", proxy_password: password });
+    const config = resolveFormProxyConfig({
       // 测试按钮应测试表单中的地址，即使保存的开关当前关闭。
       enabled: true,
-      url: typeof body.proxy_url === "string" ? body.proxy_url : "",
+      url,
       username: typeof body.proxy_username === "string" ? body.proxy_username : "",
-      password: resolveIncomingProxyPassword(
-        typeof body.proxy_password === "string" ? body.proxy_password : "",
-        saved.proxy_password ?? "",
-      ),
-    });
+      password,
+    }, saved);
     const result = await testProxyEndpoint(config);
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {

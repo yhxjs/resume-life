@@ -26,9 +26,21 @@ beforeEach(() => {
   vi.mocked(jsonFetch).mockImplementation(async (url, init) => (init?.method === "DELETE" ? { ok: true } : url === "/api/projects/7" ? detail : [item, another]) as never);
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 100, 20)] as unknown as DOMRectList);
 });
-afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); vi.resetAllMocks(); vi.restoreAllMocks(); });
 
 describe("项目目录的删除范围、只读恢复和页面归属", () => {
+  it.each(["", `?mcpWorkspaceBinding=${"a".repeat(64)}`])("项目卡片和新建后的跳转保留目录绑定 %s", async search => {
+    window.history.replaceState(null, "", `/knowledge${search}`);
+    await setup();
+    const target = `/knowledge/8${search}`;
+    expect(screen.getByRole("link", { name: another.name }).getAttribute("href")).toBe(target);
+    expect(screen.getAllByRole("link", { name: "进入项目档案库" })[1]?.getAttribute("href")).toBe(target);
+    vi.mocked(jsonFetch).mockResolvedValueOnce({ id: 12 });
+    fireEvent.change(input(), { target: { value: "新项目" } });
+    fireEvent.click(screen.getByRole("button", { name: "立即创建" }));
+    await waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith(`/knowledge/12${search}`));
+  });
+
   it("首次目录读取离页即取消，迟到结果不覆盖新实例", async () => {
     const pending = Promise.withResolvers<unknown>(); vi.mocked(jsonFetch).mockReturnValueOnce(pending.promise);
     const old = render(<Page />); const signal = listReads()[0]![1]?.signal; old.unmount(); expect(signal?.aborted).toBe(true);

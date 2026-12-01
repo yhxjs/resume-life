@@ -1,9 +1,86 @@
 import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { DATA_GENERATION_META, WORKSPACE_BINDING_HEADER } from "../../src/lib/data-generation-contract";
 import { MODULE_KEYS, normalizeContent } from "../../src/lib/modules";
-const storageKey = "resume-life:resume-import:v1";
+import { importStorageKey } from "./import-storage";
+import { getWorkspaceBinding } from "./workspace-binding";
+import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
+
+test("恢复备份后在原标签页只读找回旧工作区导入稿和编辑稿", async ({ page, request }) => {
+  const binding = await getWorkspaceBinding(request);
+  await page.goto("/resumes/import");
+  await page.getByLabel("简历原文", { exact: true }).fill("尚未提交的导入原文");
+  const editKey = `resume-life:draft:v2:${binding}:7`;
+  const importKey = await importStorageKey(request);
+  await page.evaluate(key => sessionStorage.setItem(key, JSON.stringify({ title: "未同步的编辑标题" })), editKey);
+  await expect.poll(() => page.evaluate(key => JSON.parse(sessionStorage.getItem(key) ?? "null")?.editor.text, importKey)).toBe("尚未提交的导入原文");
+  const requests: string[] = [];
+  page.on("request", req => {
+    if (/^\/api\/(resumes|import)/.test(new URL(req.url()).pathname) && !["HEAD", "GET"].includes(req.method())) requests.push(req.method());
+  });
+  const backup = await exportEncryptedBackup(request);
+  expect(backup.response.status()).toBe(200);
+  expect((await postEncryptedBackup(request, "/api/backup/restore", backup.bytes, { preserveAiConfig: true })).status()).toBe(200);
+  expect(await getWorkspaceBinding(request)).not.toBe(binding);
+  await page.reload();
+  await expect(page.getByLabel("简历原文", { exact: true })).toHaveValue("");
+  await page.getByRole("link", { name: "查看暂存草稿" }).click();
+  await page.getByRole("button", { name: "查看暂存草稿" }).click();
+  await page.getByRole("button", { name: `工作区 ${binding.slice(0, 8)} · 导入暂存` }).click();
+  const original = page.getByRole("textbox", { name: "导入原文", exact: true });
+  await expect(original).toHaveValue("尚未提交的导入原文");
+  await expect(original).not.toBeEditable();
+  await page.getByRole("button", { name: `工作区 ${binding.slice(0, 8)} · 简历 #7 编辑草稿` }).click();
+  const edited = page.getByRole("textbox", { name: "编辑草稿", exact: true });
+  expect(JSON.parse(await edited.inputValue())).toEqual({ title: "未同步的编辑标题" });
+  await expect(edited).not.toBeEditable();
+  expect(requests).toEqual([]);
+});
+
+test("从旧版导入暂存取回校对稿并按原编号核对回执", async ({ page, request }) => {
+  const binding = await getWorkspaceBinding(request);
+  const token = randomUUID();
+  const draft = { title: "升级前的校对稿", modules: Object.fromEntries(MODULE_KEYS.map(key => [key, normalizeContent(key, undefined)])) };
+  const created = await request.post("/api/resumes", { headers: { "Idempotency-Key": token, [WORKSPACE_BINDING_HEADER]: binding }, data: draft });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  try {
+    const writes: string[] = [];
+    page.on("request", req => {
+      if (new URL(req.url()).pathname.startsWith("/api/resumes") && !["GET", "HEAD"].includes(req.method())) writes.push(req.method());
+    });
+    await page.goto("/resumes/import");
+    const generation = await page.locator(`meta[name="${DATA_GENERATION_META}"]`).getAttribute("content");
+    const raw = JSON.stringify({ version: 1, generation, editor: { source: "paste", text: "旧版原稿", recoveredText: null,
+      ocrInfo: null, manualDraft: false, draft }, pending: { token, snapshot: draft } });
+    const key = "resume-life:resume-import:v1";
+    await page.evaluate(({ key, raw }) => sessionStorage.setItem(key, raw), { key, raw });
+    await page.reload();
+    await expect(page.getByLabel("简历原文", { exact: true })).toHaveValue("");
+    await page.getByRole("link", { name: "查看暂存草稿" }).click();
+    await page.getByRole("button", { name: "查看暂存草稿" }).click();
+    await page.getByRole("button", { name: "旧版导入暂存" }).click();
+    await expect(page.getByRole("textbox", { name: "导入原文", exact: true })).toHaveValue("旧版原稿");
+    const proofread = page.getByRole("textbox", { name: "导入校对稿", exact: true });
+    await expect(proofread).not.toBeEditable();
+    expect(JSON.parse(await proofread.inputValue())).toEqual(draft);
+    const receiptRead = page.waitForResponse(res => new URL(res.url()).pathname === `/api/resumes/requests/${token}`);
+    await page.getByRole("button", { name: "在当前工作区核对原请求" }).click();
+    const receipt = await receiptRead;
+    expect(receipt.status()).toBe(200);
+    expect(receipt.request().method()).toBe("GET");
+    expect(await receipt.request().headerValue(WORKSPACE_BINDING_HEADER)).toBe(binding);
+    await expect(page.getByRole("status").filter({ hasText: `原请求创建了简历 #${id}` })).toBeVisible();
+    expect(await page.evaluate(key => sessionStorage.getItem(key), key)).toBe(raw);
+    expect(writes).toEqual([]);
+  } finally {
+    await request.delete(`/api/resumes/${id}`, { headers: { [WORKSPACE_BINDING_HEADER]: binding } });
+  }
+});
 
 for (const width of [390, 1280]) {
   test(`导入草稿暂存 ${width}px：刷新保留原文和校对富文本，主动清除不删除存档`, async ({ page, request }, testInfo) => {
+    const storageKey = await importStorageKey(request);
     const before = await (await request.get("/api/resumes")).json();
     let parses = 0; let creates = 0;
     const text = String.raw`原文 Array<T> &amp; C:\new\resume
@@ -68,6 +145,7 @@ for (const width of [390, 1280]) {
   });
 
   test(`坏导入暂存 ${width}px：保留原始数据，读取存档后显式确认才重新开始`, async ({ page, request }, testInfo) => {
+    const storageKey = await importStorageKey(request);
     const before = await (await request.get("/api/resumes")).json();
     let creates = 0; let parses = 0;
     await page.route("**/api/import/parse", route => { parses++; return route.abort(); });

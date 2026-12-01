@@ -1,5 +1,7 @@
 import type { ApiFormat } from "./settings-constants";
 import { EMPTY_USAGE, mergeUsage, type LlmUsage } from "./llm-source";
+import { modelEndpointUrl } from "./model-base-url";
+export { normalizeBaseUrl } from "./model-base-url";
 
 export type TextContentPart = { type: "text"; text: string };
 export type ImageContentPart = {
@@ -73,28 +75,17 @@ export function describeNetworkError(error: unknown): string {
 }
 
 /**
- * 规范化 Base URL：
- * 剥离末尾多余斜杠，并防御性剥离用户误填或历史残留的已知 endpoint 后缀
- */
-export function normalizeBaseUrl(baseUrl: string): string {
-  let clean = baseUrl.trim().replace(/\/+$/, "");
-  clean = clean.replace(/\/(chat\/completions|messages|responses)$/, "");
-  return clean.replace(/\/+$/, "");
-}
-
-/**
  * 根据协议格式智能拼接补全请求 URL
  */
 export function buildChatUrl(baseUrl: string, format: ApiFormat): string {
-  const clean = normalizeBaseUrl(baseUrl);
   switch (format) {
     case "anthropic_messages":
-      return `${clean}/messages`;
+      return modelEndpointUrl(baseUrl, "/messages");
     case "openai_responses":
-      return `${clean}/responses`;
+      return modelEndpointUrl(baseUrl, "/responses");
     case "openai_chat":
     default:
-      return `${clean}/chat/completions`;
+      return modelEndpointUrl(baseUrl, "/chat/completions");
   }
 }
 
@@ -102,8 +93,7 @@ export function buildChatUrl(baseUrl: string, format: ApiFormat): string {
  * 拼接模型列表查询 URL
  */
 export function buildModelsUrl(baseUrl: string): string {
-  const clean = normalizeBaseUrl(baseUrl);
-  return `${clean}/models`;
+  return modelEndpointUrl(baseUrl, "/models");
 }
 
 /**

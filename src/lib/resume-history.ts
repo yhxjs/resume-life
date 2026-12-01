@@ -1,9 +1,16 @@
 import { isStoredId } from "@/lib/id-parsing";
 import { isModuleKey } from "@/lib/modules";
+import { WORKSPACE_BINDING_HEADER } from "@/lib/data-generation-contract";
 
 export type ResumeListItem = { id: number; title: string; created_at: string; updated_at: string; versions?: { id: number; version: number; name?: string }[] };
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const positiveId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+export function readResumeListBinding(headers: Headers): string {
+  const binding = headers.get(WORKSPACE_BINDING_HEADER);
+  if (!binding || !/^[a-f0-9]{64}$/.test(binding)) throw new Error("无法确认简历目录所属工作区，请重新加载");
+  return binding;
+}
 
 /** 目录保留历史长标题与缺省版本数组，不按当前创建约束截断。 */
 export function readResumeList(value: unknown): ResumeListItem[] {

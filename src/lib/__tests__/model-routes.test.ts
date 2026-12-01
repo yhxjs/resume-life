@@ -97,7 +97,7 @@ describe.each(cases)("$name 模型输出边界", ({ route, body }) => {
 });
 
 it.each([0, 1, 2])("JD 画像允许保存 %i 个有依据的技能，不为雷达图凑轴", async (count) => {
-  const skills = Array.from({ length: count }, (_, index) => ({ name: `技能${index + 1}`, weight: 8, why: "JD 明确要求" }));
+  const skills = Array.from({ length: count }, (_, index) => ({ name: `技能${index + 1}`, weight: 8, why: "相关能力：JD 多次提及" }));
   boundary.chat.mockResolvedValue(JSON.stringify({
     role: count ? "开发岗位" : "岗位信息不足",
     must_skills: skills,

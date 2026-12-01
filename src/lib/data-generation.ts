@@ -3,8 +3,8 @@ import { withSqliteLockBudget } from "./operation-deadline";
 import type { DatabaseSync } from "node:sqlite";
 
 export class DataGenerationConflictError extends Error {
-  constructor() {
-    super("数据已恢复，请刷新后重新操作");
+  constructor(message = "数据已恢复，请刷新后重新操作") {
+    super(message);
     this.name = "DataGenerationConflictError";
   }
 }

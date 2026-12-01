@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { workspaceHref } from "@/lib/api-fetch";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Loading, LoadError } from "@/components/common/ui-bits";
@@ -37,7 +38,7 @@ function treeOrder(versions: ResumeVersionListItem[]): { version: ResumeVersionL
   return ordered;
 }
 
-export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
+export function ResumeVersionsPage({ resumeId, binding }: { resumeId: string; binding?: string }) {
   const router = useRouter();
   const editable = parseCanonicalStoredId(resumeId) > 0;
   const [data, setData] = useState<VersionsResponse | null>(null);
@@ -82,7 +83,7 @@ export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      await getResumeSaveQueue(resumeId).drain();
+      await getResumeSaveQueue(resumeId, binding).drain();
       const result = await jsonFetch<VersionsResponse>(`/api/resumes/${resumeId}/versions`, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const query = new URLSearchParams(window.location.search);
@@ -96,7 +97,7 @@ export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
     }
     void load().catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
     return () => controller.abort();
-  }, [resumeId, retry]);
+  }, [resumeId, binding, retry]);
 
   const selected = data?.versions.find((version) => version.id === selectedId);
   const compared = data?.versions.find((version) => version.id === compareId);
@@ -137,7 +138,9 @@ export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
     setSelectedId(version.id);
     setCompareId(version.parent_id);
     setView(version.parent_id != null ? "diff" : "preview");
-    window.history.replaceState(null, "", `/resumes/${resumeId}/versions?version=${version.id}`);
+    const url = new URL(window.location.href);
+    url.searchParams.set("version", String(version.id));
+    window.history.replaceState(null, "", url);
   }
 
   async function branch() {
@@ -156,14 +159,14 @@ export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
       setBranching(true);
       setError("");
       // 共享草稿保存继续执行；离页仅停止本页尚未发起的分支及结果应用。
-      await getResumeSaveQueue(resumeId).drain();
+      await getResumeSaveQueue(resumeId, binding).drain();
       if (!owns()) return;
       await jsonFetch(`/api/resumes/${resumeId}/versions/${selected.id}/branch`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draft_revision: data.draft_revision }),
         signal: session.signal,
       });
       if (!owns()) return;
-      router.push(`/resumes/${resumeId}`);
+      router.push(workspaceHref(`/resumes/${resumeId}`, binding));
       navigating = true;
     } catch (reason) {
       if (owns()) setError(errorMessage(reason));
@@ -177,7 +180,9 @@ export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
 
   function published(version: ResumeVersion) {
     // 发布同时改变草稿来源，重新读取服务端的草稿校验值。
-    window.history.replaceState(null, "", `/resumes/${resumeId}/versions?version=${version.id}`);
+    const url = new URL(window.location.href);
+    url.searchParams.set("version", String(version.id));
+    window.history.replaceState(null, "", url);
     setRetry((value) => value + 1);
   }
 
@@ -190,8 +195,8 @@ export function ResumeVersionsPage({ resumeId }: { resumeId: string }) {
 
   return <div className="mx-auto max-w-[1600px] space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
-      <div className="min-w-0"><Link className="text-sm text-primary underline underline-offset-4" href={editable ? `/resumes/${resumeId}` : "/resumes"}>{editable ? "← 返回简历草稿" : "← 返回简历目录"}</Link><h1 className="mt-3 font-serif text-2xl font-bold">简历版本树</h1><p className="mt-2 max-w-prose text-sm leading-relaxed text-muted">查看已发布的内容和排版，对照版本之间的修改。</p></div>
-      {editable && <PublishVersionButton resumeId={resumeId} onPublished={published} />}
+      <div className="min-w-0"><Link className="text-sm text-primary underline underline-offset-4" href={workspaceHref(editable ? `/resumes/${resumeId}` : "/resumes", binding)}>{editable ? "← 返回简历草稿" : "← 返回简历目录"}</Link><h1 className="mt-3 font-serif text-2xl font-bold">简历版本树</h1><p className="mt-2 max-w-prose text-sm leading-relaxed text-muted">查看已发布的内容和排版，对照版本之间的修改。</p></div>
+      {editable && data && <PublishVersionButton resumeId={resumeId} onPublished={published} />}
     </header>
     {(error || snapshotError) && <LoadError message={error || snapshotError} onRetry={() => {
       if (error) { setError(""); setRetry((value) => value + 1); }

@@ -107,11 +107,40 @@ export function normalizeProxyConfig(input: Partial<ProxyConfig>): ProxyConfig {
 }
 
 export function maskProxyPassword(password: string): string {
-  return password ? `${PROXY_PASSWORD_MASK_PREFIX}${password.slice(-4)}` : "";
+  return password ? PROXY_PASSWORD_MASK_PREFIX + (password.length > 4 ? password.slice(-4) : "") : "";
 }
 
 export function resolveIncomingProxyPassword(incoming: string, saved: string): string {
   return incoming.startsWith(PROXY_PASSWORD_MASK_PREFIX) ? saved : incoming;
+}
+
+/** 表单也支持在代理 URL 内填写新密码。省略和空字符串保留各自的语义。 */
+export function proxyFormPassword(url: string | undefined, password: string | undefined): string | undefined {
+  if (password && !password.startsWith(PROXY_PASSWORD_MASK_PREFIX)) return password;
+  return normalizeProxyConfig({ url }).password || password;
+}
+
+function proxyCredentialTarget(url: string): string {
+  try {
+    const parsed = parseProxyUrl(url);
+    return `${parsed.protocol}//${parsed.hostname.toLowerCase()}:${proxyUrlPort(parsed)}`;
+  } catch {
+    // 关闭代理时允许保留未填写完整的地址。
+    return url;
+  }
+}
+
+export function resolveFormProxyConfig(
+  input: Partial<ProxyConfig>,
+  saved: { proxy_url?: string; proxy_password?: string },
+): ProxyConfig {
+  const proxy = normalizeProxyConfig(input);
+  if (input.password !== undefined && !input.password.startsWith(PROXY_PASSWORD_MASK_PREFIX)) return proxy;
+  const savedPassword = saved.proxy_password ?? "";
+  if (savedPassword && proxyCredentialTarget(proxy.url) !== proxyCredentialTarget(saved.proxy_url ?? "")) {
+    throw new Error("更换代理地址时必须重新填写或清空代理密码");
+  }
+  return { ...proxy, password: savedPassword };
 }
 
 /** Convert a settings row into a proxy config while tolerating old mocks/rows. */

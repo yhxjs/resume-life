@@ -11,7 +11,7 @@ describe("简历编辑器职责边界", () => {
     const source = fs.readFileSync(pagePath, "utf8");
     expect(source).not.toContain("use client");
     expect(source).not.toMatch(/\buse(?:State|Effect|Ref|Callback|Params)\b/u);
-    expect(source).toContain("<ResumeEditor key={id} id={id} />");
+    expect(source).toContain("id={id} binding={binding}");
     expect(source.split(/\r?\n/u).length).toBeLessThanOrEqual(20);
   });
 
@@ -21,7 +21,7 @@ describe("简历编辑器职责边界", () => {
 
     const editor = fs.readFileSync(editorPath, "utf8");
     const controller = fs.readFileSync(controllerPath, "utf8");
-    expect(editor).toContain("useResumeEditorController(id)");
+    expect(editor).toContain("useResumeEditorController(id, binding)");
     expect(controller).toContain("export function useResumeEditorController");
   });
 });

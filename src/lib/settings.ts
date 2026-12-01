@@ -2,12 +2,13 @@ import { getDb, inTransaction } from "./db";
 import {
   VALID_API_FORMATS,
   type ApiFormat,
+  type CredentialField,
   VALID_OCR_MODES,
   type OcrMode,
   resolveMaxOutputTokens,
 } from "./settings-constants";
 import { normalizeProxyConfig, PROXY_PASSWORD_MASK_PREFIX, resolveIncomingProxyPassword } from "./proxy-config";
-import { decryptSecret, encryptSecret, SettingsSecretError } from "./secret-store";
+import { decryptSecret, encryptSecret, SettingsSecretError, UnreadableCredentialError } from "./secret-store";
 import { parseHttpBaseUrl } from "./model-base-url";
 
 export * from "./settings-constants";
@@ -36,7 +37,7 @@ export const API_KEY_MASK_PREFIX = "•••";
 
 /** 对外展示用：只保留末 4 位供辨认 */
 export function maskApiKey(key: string): string {
-  return key ? API_KEY_MASK_PREFIX + key.slice(-4) : "";
+  return key ? API_KEY_MASK_PREFIX + (key.length > 4 ? key.slice(-4) : "") : "";
 }
 
 /** PUT 收到脱敏占位符时表示「未修改」，回退为库里的旧值 */
@@ -45,7 +46,10 @@ export function resolveIncomingApiKey(incoming: string, savedKey: string): strin
 }
 
 /** 只有明确填写新凭证或清空时才容许替换失效旧值；脱敏占位符仍须读取旧值。 */
-export function readSettings(replacements: Pick<Partial<SettingsPayload>, "api_key" | "proxy_password"> = {}): SettingsPayload {
+export function readSettings(
+  replacements: Pick<Partial<SettingsPayload>, CredentialField> = {},
+  unreadableFields?: CredentialField[],
+): SettingsPayload {
   const result = {} as SettingsPayload;
   for (const f of SETTINGS_FIELDS) {
     result[f] = "";
@@ -65,6 +69,10 @@ export function readSettings(replacements: Pick<Partial<SettingsPayload>, "api_k
         try {
           result[f] = decryptSecret(row[f] as string);
         } catch (error) {
+          if (unreadableFields && error instanceof UnreadableCredentialError) {
+            unreadableFields.push(f);
+            continue;
+          }
           const incoming = replacements[f];
           const maskPrefix = f === "api_key" ? API_KEY_MASK_PREFIX : PROXY_PASSWORD_MASK_PREFIX;
           if (!(error instanceof SettingsSecretError) || typeof incoming !== "string" || incoming.startsWith(maskPrefix)) throw error;

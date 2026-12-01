@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { gate, mockApi, syntheticResume } from "./synthetic-api";
+import { getWorkspaceBinding } from "./workspace-binding";
 
 test("富文本用 Enter 和 Space 操作颜色与加粗并保留选区", async ({ page }) => {
   await mockApi(page);
@@ -31,6 +32,7 @@ test("跨标签页修改同一简历模块时保留先保存内容和后一个�
   const created = await request.post("/api/resumes", { data: { title: `并发简历 ${Date.now()}` } });
   expect(created.status()).toBe(201);
   const id = (await created.json() as { id: number }).id;
+  const draftKey = `resume-life:draft:v2:${await getWorkspaceBinding(request)}:${id}`;
   const other = await page.context().newPage();
   try {
     await Promise.all([page.goto(`/resumes/${id}`), other.goto(`/resumes/${id}`)]);
@@ -54,7 +56,7 @@ test("跨标签页修改同一简历模块时保留先保存内容和后一个�
     const basic = final.modules.find((module) => module.key === "basic")!.content;
     expect(basic.name).toBe("先保存的姓名");
     expect(basic.email).toBe("");
-    await expect.poll(() => other.evaluate((key) => sessionStorage.getItem(key), `resume-life:draft:${id}`))
+    await expect.poll(() => other.evaluate((key) => sessionStorage.getItem(key), draftKey))
       .toContain("second@example.com");
   } finally {
     await other.close();
@@ -74,17 +76,19 @@ test("immediate Next Link navigation preserves the latest edit on return", async
 
 test("failed saves survive a full reload and recover when the server is available", async ({ page }) => {
   const api = await mockApi(page);
+  const draftKey = `resume-life:draft:v2:${api.binding}:9001`;
   api.failSaves = true;
   await page.goto("/resumes/9001");
   await page.getByLabel("姓名", { exact: true }).fill("失败后恢复姓名");
   await expect(page.getByRole("alert").filter({ hasText: "保存失败" })).toBeVisible();
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), draftKey)).toContain("失败后恢复姓名");
   page.once("dialog", (dialog) => dialog.accept());
   await page.reload();
   await expect(page.getByLabel("姓名", { exact: true })).toHaveValue("失败后恢复姓名");
   api.failSaves = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect.poll(() => api.resume().modules[0]!.content).toMatchObject({ name: "失败后恢复姓名" });
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("resume-life:draft:9001"))).toBeNull();
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), draftKey)).toBeNull();
 });
 
 test("failed template and spacing changes return to the saved preview", async ({ page }) => {

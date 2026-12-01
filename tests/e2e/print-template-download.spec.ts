@@ -10,6 +10,69 @@ async function chooseModern(page: import("@playwright/test").Page) {
   return trigger;
 }
 
+test("目录导出 Markdown 与打印新标签使用同一工作区", async ({ page, request }) => {
+  const title = "目录工作区导出.md";
+  const created = await request.post("/api/resumes", {
+    data: { title, modules: { summary: { text: "设计仓库调度流程并维护数据质量报告。" } } },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const detailPath = `/api/resumes/${id}`;
+  const header = "x-resume-life-workspace-binding";
+  try {
+    const listing = page.waitForResponse(response => new URL(response.url()).pathname === "/api/resumes");
+    await page.goto("/resumes");
+    const binding = (await listing).headers()[header];
+    expect(binding).toMatch(/^[a-f0-9]{64}$/);
+    const card = page.locator("div.group").filter({ has: page.getByRole("link", { name: title, exact: true }) });
+    const [markdown, download] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `${detailPath}/export`),
+      page.waitForEvent("download"),
+      card.getByRole("button", { name: "导出 MD" }).click(),
+    ]);
+    expect(markdown.status()).toBe(200);
+    expect(markdown.request().headers()[header]).toBe(binding);
+    expect(download.suggestedFilename()).toBe(title);
+    const [popup, detail] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.context().waitForEvent("response", {
+        predicate: response => new URL(response.url()).pathname === detailPath && response.request().method() === "GET",
+      }),
+      card.getByRole("link", { name: "导出 PDF" }).click(),
+    ]);
+    expect(new URL(popup.url()).searchParams.get("mcpWorkspaceBinding")).toBe(binding);
+    expect(detail.status()).toBe(200);
+    expect(detail.request().headers()[header]).toBe(binding);
+    await expect(popup.getByRole("button", { name: /直接下载 PDF/ })).toBeVisible();
+    const editorUrl = `/resumes/${id}?mcpWorkspaceBinding=${binding}`;
+    await expect(popup.getByRole("link", { name: /返回编辑/ })).toHaveAttribute("href", editorUrl);
+    await popup.close();
+    const [editor, editorDetail] = await Promise.all([
+      page.context().waitForEvent("page"),
+      page.context().waitForEvent("response", {
+        predicate: response => new URL(response.url()).pathname === detailPath && response.request().method() === "GET",
+      }),
+      card.getByRole("link", { name: title, exact: true }).click({ modifiers: ["ControlOrMeta"] }),
+    ]);
+    expect(editorDetail.status()).toBe(200);
+    expect(editorDetail.request().headers()[header]).toBe(binding);
+    const [versions, versionList] = await Promise.all([
+      editor.context().waitForEvent("page"),
+      page.context().waitForEvent("response", {
+        predicate: response => new URL(response.url()).pathname === `${detailPath}/versions` && response.request().method() === "GET",
+      }),
+      editor.getByRole("link", { name: "查看版本树" }).click({ modifiers: ["ControlOrMeta"] }),
+    ]);
+    expect(versionList.status()).toBe(200);
+    expect(versionList.request().headers()[header]).toBe(binding);
+    await expect(versions.getByRole("link", { name: /返回简历草稿/ })).toHaveAttribute("href", editorUrl);
+    await versions.close();
+    await editor.close();
+  } finally {
+    expect((await request.delete(detailPath)).ok()).toBe(true);
+  }
+});
+
 test("真实打印页模板切换携带加载世代并持久保存", async ({ page, request }) => {
   const created = await request.post("/api/resumes", { data: { title: "E2E 打印模板世代" } });
   expect(created.status()).toBe(201);

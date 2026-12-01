@@ -26,8 +26,7 @@ export function createIntroRecord(input: { resumeId: number; versionId: number; 
 }
 
 /** Web 与 MCP 读取同一原稿；异常版本保留原文，不用生成时的长度限制裁剪历史。 */
-export function loadIntroRecord(id: number) {
-  const db = getDb();
+export function loadIntroRecord(id: number, db = getDb()) {
   const intro = db.prepare(`SELECT i.id, i.resume_id, i.resume_version_id, i.jd, i.created_at,
     COALESCE(json_extract(rv.snapshot, '$.title'), r.title) AS resume_title,
     rv.version AS resume_version, rv.name AS resume_version_name

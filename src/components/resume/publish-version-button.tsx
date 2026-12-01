@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { workspaceHref } from "@/lib/api-fetch";
 import { Modal } from "@/components/common/modal";
 import { btnGhost, btnPrimary, inputCls, textareaShortCls } from "@/lib/ui";
 import { jsonFetch } from "@/lib/fetcher";
@@ -72,7 +73,7 @@ export function PublishVersionButton({ resumeId, onPublished }: { resumeId: stri
       setDescription("");
       if (onPublished) onPublished(version);
       else {
-        router.push(`/resumes/${resumeId}/versions?version=${version.id}`);
+        router.push(workspaceHref(`/resumes/${resumeId}/versions?version=${version.id}`));
         navigating = true;
       }
     } catch (reason) {

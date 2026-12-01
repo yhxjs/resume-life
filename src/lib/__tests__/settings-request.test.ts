@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const settingsState = vi.hoisted(() => ({ writeSettings: vi.fn() }));
+const settingsState = vi.hoisted(() => ({ baseUrl: "https://model.invalid/v1", writeSettings: vi.fn() }));
 vi.mock("../settings", () => ({
   API_KEY_MASK_PREFIX: "masked_",
   SETTINGS_FIELDS: ["base_url", "api_key", "api_format", "model_parse", "model_summary", "model_question", "model_evaluate"],
   maskApiKey: (value: string) => value ? `masked_${value.slice(-4)}` : "",
   resolveIncomingApiKey: (incoming: string, saved: string) => incoming.startsWith("masked_") ? saved : incoming,
-  readSettings: () => ({ base_url: "https://model.invalid/v1", api_key: "synthetic", model_parse: "fake", api_format: "openai_chat" }),
+  readSettings: () => ({ base_url: settingsState.baseUrl, api_key: "synthetic", model_parse: "fake", api_format: "openai_chat" }),
   writeSettings: settingsState.writeSettings,
 }));
 import { PUT as saveSettings } from "../../app/api/settings/route";
@@ -17,6 +17,7 @@ import { assertTrustedSettingsRequest } from "../settings-request";
 const upstream = vi.fn();
 beforeEach(() => {
   upstream.mockReset();
+  settingsState.baseUrl = "https://model.invalid/v1";
   settingsState.writeSettings.mockReset();
   vi.stubGlobal("fetch", upstream);
 });
@@ -63,6 +64,25 @@ describe.each([{ name: "models", route: models }, { name: "test", route: testMod
     expect(upstream).not.toHaveBeenCalled();
     upstream.mockResolvedValueOnce(Response.json({ data: [{ id: "local" }], choices: [{ message: { content: "ok" } }] }));
     expect((await route(request(JSON.stringify({ base_url: "http://127.0.0.1:12345/v1", api_key: "fresh" })))).status).toBe(200);
+  });
+
+  it.each([{ api_key: "" }, { api_key: "   " }, { base_url: "" }, { base_url: "   " }, { api_format: "" }])("显式清空配置时不发送使用旧值的探测请求 %j", async (fields) => {
+    const response = await route(request(JSON.stringify(fields)));
+    expect(response.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("显式清空模型名后只允许拉取模型列表", async () => {
+    upstream.mockResolvedValueOnce(Response.json({ data: [{ id: "available" }] }));
+    const response = await route(request(JSON.stringify({ model: "  " })));
+    if (route === testModel) {
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain("请至少填写一个模型名");
+      expect(upstream).not.toHaveBeenCalled();
+    } else {
+      expect(response.status).toBe(200);
+      expect((await response.json()).models).toEqual(["available"]);
+    }
   });
 
   it("不自动跟随模型网关重定向", async () => {
@@ -192,6 +212,32 @@ describe.each([
   { name: "settings/models", route: models },
   { name: "settings/test", route: testModel },
 ])("$name Base URL 协议合同", ({ name, route }) => {
+  it.each([
+    { path: "/v1/chat/completions///?route=one/#changed", status: 200 },
+    { path: "/v1?route=two/", status: 400 },
+    { path: "/v1?route=one", status: 400 },
+  ])("脱敏密钥按实际请求目标判断能否复用 $path", async ({ path, status }) => {
+    settingsState.baseUrl = "https://model.invalid/v1?route=one/#original";
+    upstream.mockResolvedValue(Response.json({ data: [{ id: "fake" }], choices: [{ message: { content: "ok" } }] }));
+    const response = await route(new Request("http://localhost/settings", {
+      method: name === "settings PUT" ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_url: `https://model.invalid${path}`, api_key: "masked_etic" }),
+    }));
+
+    expect(response.status).toBe(status);
+    if (status === 400) {
+      expect((await response.json()).error).toContain("重新填写 API Key");
+      expect(upstream).not.toHaveBeenCalled();
+      expect(settingsState.writeSettings).not.toHaveBeenCalled();
+    } else if (name === "settings PUT") {
+      expect(settingsState.writeSettings).toHaveBeenCalledWith(expect.objectContaining({ api_key: "synthetic" }));
+    } else {
+      const endpoint = name === "settings/models" ? "models" : "chat/completions";
+      expect(upstream.mock.calls[0]![0]).toBe(`https://model.invalid/v1/${endpoint}?route=one/`);
+    }
+  });
+
   it.each(baseUrlCases)("校验 $baseUrl", async ({ baseUrl, accepted }) => {
     upstream.mockResolvedValue(Response.json({
       data: [{ id: "fake" }],

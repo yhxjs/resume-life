@@ -1,25 +1,13 @@
 import * as z from "zod/v4";
 import { cancelMcpJob, getMcpJob, getMcpJobResult, listMcpJobs } from "@/lib/mcp-jobs";
-import { recoverMcpArtifact } from "@/lib/mcp-artifacts";
-import { recoverRepositoryCapture } from "@/lib/mcp-project-materials";
-import { recoverFileExtraction } from "@/lib/mcp-file-import";
+import { recoverJobResult } from "@/lib/mcp-job-recovery";
+export { recoverJobResult } from "@/lib/mcp-job-recovery";
 import { contextPageInput } from "./content-tools";
 import { edit, json, read, revision, write } from "./records";
 import type { McpTools } from "./tools";
 import { toolAccess } from "./config.mjs";
 
-export const MCP_JOB_OPERATIONS = {
-  extract_uploaded_file: ["get_mcp_upload", "get_file_extraction"],
-  export_resume: ["get_resume", "get_resume_export_context"],
-  export_portfolio: ["get_resume", "get_project", "get_portfolio_context"],
-  capture_project_repository: ["get_project", "list_project_materials", "get_project_material_context", "get_repository_catalog"],
-} as const;
-export function recoverJobResult(operation: string, key: string) {
-  if (operation === "extract_uploaded_file") return recoverFileExtraction(key);
-  if (operation === "export_resume" || operation === "export_portfolio") return recoverMcpArtifact(operation, key);
-  if (operation === "capture_project_repository") return recoverRepositoryCapture(key);
-  return undefined;
-}
+export { MCP_JOB_OPERATIONS } from "./job-policy.mjs";
 export function registerJobTools(tools: McpTools) {
   const permits = (name: string) => tools.permits(name as keyof typeof toolAccess);
   tools.register("start_mcp_job", { title: "提交持久任务", description: "异步执行已授权的导出、仓库采集或文件提取。arguments 使用原工具完整输入及原幂等键；同键返回同一任务。连接关闭不主动取消任务，重连后查询状态。", annotations: write,

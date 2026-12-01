@@ -10,7 +10,7 @@ test("上场计划检查缺项、逐项生成与练习，刷新后保留独立�
     let raw = "";
     for await (const chunk of incoming) raw += chunk;
     modelInputs.push(raw);
-    const portrait = { role: "前端工程师", must_skills: [{ name: "React", weight: 9, why: "JD 明确要求 React" }], followups: [{ topic: "组件状态", questions: ["组件状态应放在哪里？"] }], company_style: { style: "未明确", signals: [] } };
+    const portrait = { role: "前端工程师", must_skills: [{ name: "React", weight: 9, why: "核心职责：JD 明确要求 React" }], followups: [{ topic: "组件状态", questions: ["组件状态应放在哪里？"] }], company_style: { style: "未明确", signals: [] } };
     outgoing.writeHead(200, { "Content-Type": "text/event-stream" });
     outgoing.end(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(portrait) } }] })}\n\ndata: [DONE]\n\n`);
   });
