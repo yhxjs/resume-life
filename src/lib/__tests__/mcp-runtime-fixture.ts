@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 export function dropMcpRuntimeV18(db: DatabaseSync) {
+  db.exec("DROP TABLE IF EXISTS application_sources");
   db.exec(`DROP INDEX IF EXISTS idx_mcp_jobs_cancelled; DROP INDEX IF EXISTS idx_mcp_jobs_invalidated;
     DROP TRIGGER IF EXISTS mcp_job_filter_insert; DROP TRIGGER IF EXISTS mcp_job_filter_generation;
     DROP TRIGGER IF EXISTS mcp_job_filter_restore_insert; DROP TRIGGER IF EXISTS mcp_job_filter_restore_update;

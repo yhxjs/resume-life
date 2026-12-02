@@ -141,7 +141,8 @@ describe("简历创建的持久请求回执", () => {
     expect(records[0].tables).not.toContain("resume_creation_requests");
     expect(records.some(record => record.table === "resume_creation_requests")).toBe(false);
     records[0].dbVersion = version;
-    records[0].tables = records[0].tables.filter((table: string) => table !== "application_interview_recap_contexts" && table !== "project_material_table_provenance" && table !== "application_preparation_plans" && table !== "interview_question_graphs" && table !== "notebook_notes" && table !== "project_repository_evidence");
+    records[0].tables = records[0].tables.filter((table: string) => table !== "application_interview_recap_contexts" && table !== "project_material_table_provenance" && table !== "application_preparation_plans" && table !== "interview_question_graphs" && table !== "notebook_notes" && table !== "project_repository_evidence" && table !== "application_sources");
+    delete records.at(-1).stats.application_sources;
     delete records.at(-1).stats.application_interview_recap_contexts;
     delete records.at(-1).stats.project_material_table_provenance;
     delete records.at(-1).stats.application_preparation_plans;

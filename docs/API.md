@@ -184,6 +184,10 @@
 
 ## 投递快照
 
+浏览器采集可在 `POST /api/applications` 中提供 `source_url`。地址须为 HTTP 或 HTTPS，长度上限为 8192 字符。服务端去除 `utm_*`、`gclid`、`fbclid` 参数以及 `#apply`、`#description`、`#details`、`#top` 锚点，保留职位编号所在的其他参数与片段。同一原链接重复创建返回 `409` 和已有 `applicationId`。`GET /api/applications?sourceUrl=...` 返回 `{application:{id,company,role}|null}`。列表及详情包含 `source_url`，旧记录为 `null`。
+
+扩展确认投递时向 `PATCH /api/applications/[id]` 发送 `{confirm_submission:updated_at,resume_id,resume_version_id}`。服务端核对读取时的更新时间、意向阶段和首次投递状态，再原子更新关联发布版并生成快照。状态已变化返回 `409`，用户重新读取后核对。该请求沿用会话、来源、工作区和数据世代校验。
+
 `POST /api/applications` 与 `PATCH /api/applications/[id]` 的 `resume_id`、`resume_version_id`、`interview_id` 和 `interview_series_id` 指定记录时须为 JSON 数字类型的正安全整数，格式无效返回 `400`。`resume_id`、`interview_id` 和 `interview_series_id` 可传 `null` 或空字符串解除关联。新绑定一份简历时，省略版本会选用它最新的发布版。PATCH 保留同一简历且省略版本时沿用已绑定版本；显式清空版本则重新选择该简历最新的发布版。
 
 投递 POST/PATCH 的请求体必须为 JSON 对象；提供的 `company`、`role`、`salary_range`、`jd`、`next_interview_at`、`notes` 必须为字符串，错误类型（含显式 null）返回 400，不丢弃字段后创建或部分更新记录、阶段及投递快照。领域写入也执行相同校验。省略可选字段仍沿用创建默认值或 PATCH 保持原值；空字符串仍可清空可选文字，公司与岗位仍要求非空。首尾空白按既有规则清理，内部空格、换行、标签和实体字面量保持原样。文字字段的 null 拒绝与上述关联 ID 的 null 清空语义分别处理。
@@ -311,11 +315,13 @@
 
 `GET /api/resumes/[id]/versions` 返回 `{ versions, base_version_id, draft_revision }`；列表仅包含版本 ID、所属简历 ID、版本号、父节点、名称、说明和发布时间，不含 `snapshot`。正文和排版快照经 `GET /api/resumes/[id]/versions/[versionId]` 按需读取。`POST` 接受 `{ name, description?, draft_revision }`，发布成功后将草稿来源推进到新版本。`POST .../[versionId]/branch` 接受 `{ draft_revision }`，将历史版本载入草稿；并发修改返回 409，不覆盖新草稿。版本本身没有编辑或删除接口。
 
+`GET /api/resumes/[id]?format=autofill` 返回已保存草稿的 `{title,groups}`。传入 `version` 时使用该简历的指定发布版，每组包含 `type`、`title` 和 `{key,label,value}` 字段，富文本转换为保留换行的纯文本。草稿包含无法解析的模块时返回 `422`，版本参数格式无效返回 `400`，找不到简历或所属版本返回 `404`。
+
 ### 数据库与备份兼容
 
-数据库结构版本为 `18`，包含业务表、本机运行表、认证表、索引、触发器与搜索结构。空数据库在事务中初始化；完整 v1 至 v17 数据库经校验后原子升级，保留已有业务、MCP 草稿与回执，失败回滚。已有 v18 数据库也必须通过完整结构与外键校验；其他版本或结构不匹配时拒绝打开。
+数据库结构版本为 `19`，包含业务表、本机运行表、认证表、索引、触发器与搜索结构。空数据库在事务中初始化。完整 v1 至 v18 数据库经校验后原子升级，保留已有业务、MCP 草稿与回执，失败回滚。已有 v19 数据库也须通过完整结构与外键校验。
 
-加密备份接受 manifest 格式 `1.0.0`、加密容器头 `1` 和数据库版本 `1` 至 `18`，必须包含对应版本的全部业务表、序列、头像清单与结束计数。以下表随其引入版本开始进入备份；更早版本恢复后保持为空，不从当前资料或正文外观补造历史，旧格式也不能夹带新表。
+加密备份接受 manifest 格式 `1.0.0`、加密容器头 `1` 和数据库版本 `1` 至 `19`，必须包含对应版本的全部业务表、序列、头像清单与结束计数。以下表随其引入版本开始进入备份；更早版本恢复后保持为空，不从当前资料或正文外观补造历史，旧格式也不能夹带新表。
 
 | 引入版本 | 业务内容 |
 | --- | --- |
@@ -325,6 +331,7 @@
 | v8 | 面试题目图谱及撤销快照 `interview_question_graphs` |
 | v11 | 独立补充笔记 `notebook_notes`，原题快照保留 |
 | v13 | 仓库证据历史 `project_repository_evidence`，包含原文与材料快照 |
+| v19 | 投递的职位原链接 `application_sources` |
 
 来源记录须通过严格 JSON 结构、正文哈希、项目归属及 UTF-16 标识范围校验，导出、暂存和恢复提交前均检查，损坏记录整份拒绝且不覆盖现库。合法来源 JSON 原样往返；无记录表示未知，明确的空标识数组仍保留。
 

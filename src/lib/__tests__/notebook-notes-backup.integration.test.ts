@@ -60,7 +60,7 @@ it("backs up independent notes, restores their exact content and invalidates old
 
 it("restores a v10 backup with empty supplementary notes while preserving the original notebook snapshot", async () => {
   const input = await records();
-  const absent = new Set(["notebook_notes", "project_repository_evidence"]);
+  const absent = new Set(["notebook_notes", "project_repository_evidence", "application_sources"]);
   const noteRows = input.filter(record => record.kind === "row" && absent.has(record.table)).length;
   const legacy = input.filter(record => record.kind !== "row" || !absent.has(record.table)).map(record => {
     if (record.kind === "manifest") {
@@ -68,7 +68,7 @@ it("restores a v10 backup with empty supplementary notes while preserving the or
       return { ...record, dbVersion: 10, tables: record.tables.filter(table => !absent.has(table)), sequences };
     }
     if (record.kind === "end") {
-      const stats = { ...record.stats }; delete stats.notebook_notes; delete stats.project_repository_evidence;
+      const stats = { ...record.stats }; delete stats.notebook_notes; delete stats.project_repository_evidence; delete stats.application_sources;
       return { ...record, stats, totalRecords: record.totalRecords - noteRows };
     }
     return record;

@@ -36,6 +36,8 @@ interface SeriesOption {
 
 interface ApplicationDialogProps {
   initialData?: Application | null;
+  capture?: { company: string; role: string; jd: string; source_url: string };
+  onDuplicate?: () => void;
   defaultStage?: ApplicationStage;
   stageOverride?: ApplicationStage;
   initialInterviewDate?: Date;
@@ -50,6 +52,8 @@ export function ApplicationDialog(props: ApplicationDialogProps) {
 
 function ApplicationDialogContent({
   initialData,
+  capture,
+  onDuplicate,
   defaultStage = "interested",
   stageOverride,
   initialInterviewDate,
@@ -65,8 +69,8 @@ function ApplicationDialogContent({
   const errorRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useModalFocus(true, close, '[data-initial-focus]');
 
-  const [company, setCompany] = useState(initialData?.company ?? "");
-  const [role, setRole] = useState(initialData?.role ?? "");
+  const [company, setCompany] = useState(initialData?.company ?? capture?.company ?? "");
+  const [role, setRole] = useState(initialData?.role ?? capture?.role ?? "");
   const [salaryRange, setSalaryRange] = useState(initialData?.salary_range ?? "");
   const [stage, setStage] = useState<ApplicationStage>(stageOverride ?? initialData?.stage ?? defaultStage);
   const [batchName, setBatchName] = useState(initialData?.batch_name ?? "");
@@ -77,7 +81,7 @@ function ApplicationDialogContent({
   const [resumeId, setResumeId] = useState<string>(
     initialData?.resume_id ? String(initialData.resume_id) : ""
   );
-  const [jd, setJd] = useState(initialData?.jd ?? "");
+  const [jd, setJd] = useState(initialData?.jd ?? capture?.jd ?? "");
   const [interviewId, setInterviewId] = useState<string>(
     initialData?.interview_id ? String(initialData.interview_id) : ""
   );
@@ -150,6 +154,7 @@ function ApplicationDialogContent({
       payload = {
         company: company.trim(),
         role: role.trim(),
+        ...(!isEdit && capture && { source_url: capture.source_url }),
         salary_range: salaryRange.trim(),
         stage,
         ...(batchName !== initialData?.batch_name && { batch_name: batchName.trim() }),
@@ -193,6 +198,7 @@ function ApplicationDialogContent({
       if (!isCurrent(controller)) return;
       if (err instanceof HttpError && err.status >= 400 && err.status < 500 && err.status !== 408) {
         pendingSave.current = null; setError(errorMessage(err));
+        if (!isEdit && capture && err.status === 409 && err.message === "该职位已有投递记录") onDuplicate?.();
       } else {
         unknownResult.current = true; setUnconfirmed(true);
         setError(`保存结果尚未确认：${errorMessage(err)}。可能已写入，请先核对投递记录，避免重复保存；草稿已保留。`);
@@ -531,6 +537,7 @@ function ApplicationDialogContent({
           <div>
             <div className="flex items-center justify-between">
               <label htmlFor={`${formId}-jd`} className={labelCls}>岗位 JD / 职位要求</label>
+              {initialData && capture && jd !== capture.jd && <button type="button" className={btnGhost} onClick={() => setJd(capture.jd)}>采用本次选中的 JD</button>}
               <span className="text-[11px] text-faint">用于复习、针对性模考与考点画像</span>
             </div>
             <textarea
@@ -543,6 +550,7 @@ function ApplicationDialogContent({
           </div>
 
           {/* 备注 / 面试手记 */}
+          {(initialData?.source_url || capture?.source_url) && <a className="text-sm text-primary hover:underline" href={initialData?.source_url ?? capture?.source_url} target="_blank" rel="noreferrer">打开职位原链接 ↗</a>}
           <div>
             <label htmlFor={`${formId}-notes`} className={labelCls}>投递备注 / 面试要点手记</label>
             <textarea

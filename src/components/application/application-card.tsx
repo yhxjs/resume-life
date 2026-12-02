@@ -115,6 +115,7 @@ export function ApplicationCard({
               {app.company}
             </h3>
             <p className="text-xs font-medium text-muted truncate mt-0.5">{app.role}</p>
+            {app.source_url && <a className="text-xs text-primary hover:underline" href={app.source_url} target="_blank" rel="noreferrer">职位原链接 ↗</a>}
           </div>
 
           {/* 右上角操作按键 */}

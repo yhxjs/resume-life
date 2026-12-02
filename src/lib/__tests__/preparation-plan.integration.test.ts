@@ -186,7 +186,7 @@ it("清单包含在备份中，旧备份恢复为空清单，删除岗位会级�
   const chunks: Buffer[] = [];
   for await (const chunk of createBackupRecordStream(db)) chunks.push(chunk);
   const records = Buffer.concat(chunks).toString("utf8").trim().split("\n").map(line => JSON.parse(line));
-  const legacyRecords = records.filter(record => record.table !== "application_preparation_plans" && record.table !== "interview_question_graphs" && record.table !== "notebook_notes" && record.table !== "project_repository_evidence").map(record => {
+  const legacyRecords = records.filter(record => record.table !== "application_preparation_plans" && record.table !== "interview_question_graphs" && record.table !== "notebook_notes" && record.table !== "project_repository_evidence" && record.table !== "application_sources").map(record => {
     if (record.kind === "manifest") {
       const tables = backupTablesForDbVersion(6, record.tables);
       return { ...record, dbVersion: 6, tables, sequences: Object.fromEntries(Object.entries(record.sequences).filter(([table]) => tables.includes(table))) };
@@ -196,11 +196,13 @@ it("清单包含在备份中，旧备份恢复为空清单，删除岗位会级�
       const graphCount = record.stats.interview_question_graphs;
       const noteCount = record.stats.notebook_notes;
       const evidenceCount = record.stats.project_repository_evidence;
+      const sourceCount = record.stats.application_sources;
       delete record.stats.application_preparation_plans;
       delete record.stats.interview_question_graphs;
       delete record.stats.notebook_notes;
       delete record.stats.project_repository_evidence;
-      return { ...record, totalRecords: record.totalRecords - count - graphCount - noteCount - evidenceCount };
+      delete record.stats.application_sources;
+      return { ...record, totalRecords: record.totalRecords - count - graphCount - noteCount - evidenceCount - sourceCount };
     }
     return record;
   });

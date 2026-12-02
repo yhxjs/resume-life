@@ -1,6 +1,7 @@
 import { escapeLike, getDb, inTransaction, now } from "@/lib/db";
 import { linkApplicationNotebooks } from "@/lib/application-notebook";
 import { resolveResumeVersionId } from "@/lib/resume-versions";
+import { jobSourceUrl } from "./job-source-url";
 import { loadResume, type ResumeWithModules } from "@/lib/resumes";
 import { assertBackupRecordBytes, BackupLimitError } from "@/lib/backup-limits";
 import { calculateBatchFunnelMetrics, calculateFunnelMetrics } from "@/lib/application-funnel";
@@ -37,6 +38,50 @@ export * from "@/lib/applications-types";
  * 与之相对，其余异常一律视为内部故障（500 + requestId），避免把持久层错误伪装成 4xx。
  */
 export class ApplicationInputError extends Error {}
+
+export class DuplicateApplicationSource extends ApplicationInputError {
+  constructor(readonly applicationId: number) { super("该职位已有投递记录"); }
+}
+
+export class ApplicationSubmissionChanged extends Error {}
+
+export function confirmBrowserSubmission(id: number, updatedAt: unknown, resumeId: unknown, versionId: unknown) {
+  if (typeof updatedAt !== "string" || !updatedAt || typeof resumeId !== "number" || typeof versionId !== "number") {
+    throw new ApplicationInputError("请核对岗位并选择本次使用的简历发布版");
+  }
+  const ids = parseApplicationRelatedIds({ resume_id: resumeId, resume_version_id: versionId });
+  return inTransaction(() => {
+    const current = getApplicationById(id);
+    if (!current || current.updated_at !== updatedAt || current.stage !== "interested" || current.submitted_at) {
+      throw new ApplicationSubmissionChanged("投递记录已变化，请重新核对当前阶段和简历版本");
+    }
+    return updateApplication(id, { stage: "applied", resume_id: ids.resume_id, resume_version_id: ids.resume_version_id });
+  });
+}
+
+function checkedSource(value: unknown) {
+  const url = jobSourceUrl(value);
+  if (!url) throw new ApplicationInputError("职位原链接必须是有效的 HTTP 或 HTTPS 地址");
+  return url;
+}
+
+export function findApplicationSource(value: unknown): { id: number; company: string; role: string } | null {
+  const url = checkedSource(value);
+  const db = getDb();
+  const exact = db.prepare(`SELECT a.id, a.company, a.role FROM application_sources s
+    JOIN applications a ON a.id=s.application_id WHERE s.url=?`).get(url) as
+    { id: number; company: string; role: string } | undefined;
+  if (exact) return exact;
+  // Older records may contain %20 or unescaped ~. Compare their queries using the current encoding.
+  const parsed = new URL(url);
+  const candidates = db.prepare(`SELECT a.id, a.company, a.role, s.url FROM application_sources s
+    JOIN applications a ON a.id=s.application_id WHERE s.url LIKE ? ESCAPE '\\' ORDER BY a.id`)
+    .iterate(`${escapeLike(parsed.origin + parsed.pathname)}?%`) as Iterable<{ id: number; company: string; role: string; url: string }>;
+  for (const { url: storedUrl, ...application } of candidates) {
+    if (jobSourceUrl(storedUrl) === url) return application;
+  }
+  return null;
+}
 
 /** 只有创建入口传 fallback：保留省略/null/空串默认值；PATCH 显式提供必须合法。 */
 export function parseApplicationStage(value: unknown, fallback?: ApplicationStage): ApplicationStage {
@@ -166,6 +211,7 @@ type RawApplicationInterviewRow = {
 // 看板和统计只取快照时间；正文仍按需读取。近期面试视图替换时间投影，不额外暴露 SQL 辅助列。
 function applicationColumns(nextTime = "a.next_interview_at") {
   return `a.id, a.company, a.role, a.salary_range, a.stage,
+    (SELECT url FROM application_sources WHERE application_id=a.id) AS source_url,
     a.resume_id, a.resume_version_id, a.jd, a.interview_id, a.interview_series_id, ${nextTime} AS next_interview_at,
     a.notes, a.created_at, a.updated_at, a.submitted_at,
     a.flow_status, a.batch_name, a.hiring_stage, a.stage_changed_at,
@@ -487,7 +533,11 @@ export function createApplication(input: CreateApplicationInput): Application {
   assertApplicationTextInput(input);
   input = { ...input, stage: parseApplicationStage(input.stage, "interested"), ...parseApplicationRelatedIds(input) };
   return inTransaction(() => {
+    const url = input.source_url === undefined ? null : checkedSource(input.source_url);
+    const prior = url && findApplicationSource(url);
+    if (prior) throw new DuplicateApplicationSource(prior.id);
     const app = insertApplication(input);
+    if (url) getDb().prepare("INSERT INTO application_sources(application_id,url) VALUES (?,?)").run(app.id, url);
     linkApplicationNotebooks(getDb(), app.id);
     saveLifecycle(app.id, input);
     if (app.stage === "applied") captureSubmission(app);

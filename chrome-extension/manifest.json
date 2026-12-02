@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "简历奕生 · 求职助手",
+  "version": "1.0.0",
+  "description": "保存选中的职位描述，选择本机简历并填写当前网页的申请表。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["contextMenus", "activeTab", "scripting", "storage", "clipboardWrite"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": {
+    "default_title": "打开简历浮窗",
+    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": false },
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/applications*", "http://localhost/applications*"],
+    "js": ["board.js"],
+    "run_at": "document_start"
+  }],
+  "web_accessible_resources": [{ "resources": ["panel.html"], "matches": ["http://*/*", "https://*/*"] }]
+}

@@ -1,4 +1,5 @@
 import { isStoredProjectSummary } from "./summary";
+import { jobSourceUrl } from "./job-source-url";
 import { createHash } from "node:crypto";
 import { isPreparationCompletion } from "./preparation-plan-types";
 import type { DatabaseSync } from "node:sqlite";
@@ -286,6 +287,7 @@ const fields: Record<string, Record<string, Check>> = {
 
 /** 返回损坏的列名，供备份入口附上表名与行标识；成功时不改写输入。 */
 export function invalidDomainColumn(table: string, row: Record<string, unknown>): string | undefined {
+  if (table === "application_sources" && (!row.url || jobSourceUrl(row.url, { preserveQueryEncoding: true }) !== row.url)) return "url";
   if (table === "interview_question_graphs") {
     if (typeof row.question !== "string") return "question";
     if (!Number.isSafeInteger(row.revision) || (row.revision as number) < 0) return "revision";

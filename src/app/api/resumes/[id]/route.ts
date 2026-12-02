@@ -17,6 +17,7 @@ import { avatarUrlFromContent, removeUnreferencedUploadsByUrls } from "@/lib/upl
 import { loadCustomTemplate } from "@/lib/custom-templates";
 import { writeResumeDraftContent } from "@/lib/resume-draft-store";
 import { writeResumeLayout } from "@/lib/resume-layout-store";
+import { resumeAutofillGroups } from "@/lib/resume-autofill";
 
 async function handleGet(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -24,8 +25,16 @@ async function handleGet(_req: Request, { params }: { params: Promise<{ id: stri
   if (!Number.isInteger(numericId)) {
     return NextResponse.json({ error: "无效的简历 ID" }, { status: 400 });
   }
-  const data = loadResume(numericId);
+  const query = new URL(_req.url).searchParams;
+  const autofill = query.get("format") === "autofill";
+  const version = autofill && query.has("version") ? parseCanonicalStoredId(query.get("version")!) : null;
+  if (version !== null && !Number.isSafeInteger(version)) return NextResponse.json({ error: "简历版本无效" }, { status: 400 });
+  const data = loadResume(numericId, version);
   if (!data) return NextResponse.json({ error: "简历不存在" }, { status: 404 });
+  if (autofill) {
+    if (data.corruptedKeys.length) return NextResponse.json({ error: "请先修复简历中的损坏模块" }, { status: 422 });
+    return NextResponse.json({ title: data.resume.title, groups: resumeAutofillGroups(data.modules) });
+  }
   return NextResponse.json(data);
 }
 

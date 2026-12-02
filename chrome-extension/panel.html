@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>简历资料与网页填表</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+<main>
+  <div id="source">
+    <label>简历<select id="resume"><option value="">选择简历</option></select></label>
+    <label>版本<select id="version" disabled><option>请选择简历</option></select></label>
+  </div>
+  <div id="connection" hidden><button id="login">打开本机看板</button> <button id="retry">重新读取</button></div>
+  <div class="tabs" role="tablist" aria-label="简历工具">
+    <button id="form-tab" role="tab" aria-selected="true" aria-controls="form-pane">填写网页</button>
+    <button id="copy-tab" role="tab" aria-selected="false" aria-controls="copy-pane">简历资料</button>
+  </div>
+  <section id="form-pane" role="tabpanel" aria-labelledby="form-tab">
+    <div class="actions"><button id="fill" class="primary" disabled>填入本页</button><button id="scan">重新识别</button></div>
+    <div id="fields"></div><div id="frames"></div>
+  </section>
+  <section id="copy-pane" role="tabpanel" aria-labelledby="copy-tab" hidden><div id="library"></div></section>
+  <section id="application" hidden><h2>看板投递</h2><p id="job"></p><button id="mark">在看板标记已投递</button>
+    <div id="confirm" hidden><p id="confirm-text"></p><button id="commit" class="primary">确认标记已投递</button> <button id="cancel">取消</button></div>
+  </section>
+</main><p id="status" role="status" aria-live="polite"></p>
+<div id="field-preview" role="tooltip" hidden><strong id="field-preview-label"></strong><div id="field-preview-text"></div></div>
+<script src="panel.js" type="module"></script>
+</body></html>

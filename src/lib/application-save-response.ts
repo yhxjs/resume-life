@@ -6,6 +6,7 @@ export function readSavedApplication(value: unknown, expectedId: number | null, 
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("投递保存响应不完整");
   const saved = value as Application;
   validateExistingApplication(saved, expectedId ?? saved.id);
+  if (input.source_url !== undefined && saved.source_url !== input.source_url) throw new Error("投递记录的职位原链接不符");
   const fields = ["company", "role", "salary_range", "stage", "batch_name", "jd", "notes", "next_interview_at", "terminal_stage", "terminal_reason"] as const;
   if (fields.some(key => input[key] !== undefined && saved[key] !== input[key])
     || (["resume_id", "resume_version_id", "interview_id", "interview_series_id"] as const).some(key => input[key] !== undefined && (saved[key] ?? null) !== input[key])) {

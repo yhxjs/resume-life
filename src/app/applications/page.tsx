@@ -20,6 +20,7 @@ import { useCursorList } from "@/hooks/use-cursor-list";
 import { useCompositionInput } from "@/hooks/use-composition-input";
 import { ApplicationCard } from "@/components/application/application-card";
 import { ApplicationDialog } from "@/components/application/application-dialog";
+import { BrowserCapture } from "@/components/application/browser-capture";
 import { ApplicationInterviewRoundDialog } from "@/components/application/application-interview-round-dialog";
 import { ApplicationViewSwitcher } from "@/components/application/application-view-switcher";
 import { ApplicationCalendarView } from "@/components/application/calendar-view/application-calendar-view";
@@ -48,6 +49,7 @@ export default function ApplicationsPage() {
   // 根布局已调用 connection()；服务端首屏与客户端使用同一个 URL 视图。
   const searchParams = useSearchParams();
   const urlView = searchParams.get("view");
+  const captureToken = searchParams.get("jdCapture");
   const viewMode: ApplicationViewMode = urlView === "calendar" || urlView === "funnel" ? urlView : "kanban";
   const viewId = useId();
 
@@ -85,7 +87,7 @@ export default function ApplicationsPage() {
   const [working, setWorking] = useState(false);
   const deletionFeedback = useRef<HTMLDivElement | null>(null);
   const deletion = useApplicationDeletion(refreshAfterMutation);
-  const mutationsDisabled = deletion.busy || working || dialogOpen || roundDialogOpen;
+  const mutationsDisabled = deletion.busy || working || dialogOpen || roundDialogOpen || Boolean(captureToken);
   const deleteDisabled = working || dialogOpen || roundDialogOpen || (deletion.busy && deletion.phase !== "confirming");
 
   const {
@@ -401,6 +403,11 @@ export default function ApplicationsPage() {
       </div>
 
       <div id={`${viewId}-panel`} role="tabpanel" aria-labelledby={`${viewId}-${viewMode}`} tabIndex={0} className="space-y-6 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+      {captureToken && <BrowserCapture key={captureToken} token={captureToken} onSaved={refreshAfterMutation} onClose={() => {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("jdCapture");
+        window.history.replaceState(null, "", url);
+      }} />}
       {statsLoading && (
         <p role="status" aria-label={stats ? "正在更新投递统计…" : "正在加载投递统计…"} className="text-sm text-muted">
           {stats ? "正在更新投递统计，当前显示上次读取的统计。" : "正在加载投递统计…"}

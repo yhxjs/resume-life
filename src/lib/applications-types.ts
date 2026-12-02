@@ -201,6 +201,7 @@ export interface UpdateApplicationInterviewInput {
 
 export interface Application {
   id: number;
+  source_url?: string | null;
   company: string;
   role: string;
   salary_range: string;
@@ -276,6 +277,7 @@ export interface ApplicationVersions {
 
 export interface CreateApplicationInput {
   company: string;
+  source_url?: string;
   role: string;
   salary_range?: string;
   stage?: ApplicationStage;

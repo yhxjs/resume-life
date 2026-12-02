@@ -19,6 +19,19 @@ afterEach(() => {
 });
 
 describe("当前版本数据库契约", () => {
+  it("v18 升级保留业务和会话，职位来源从空表开始", () => {
+    initializeDatabase(database);
+    database.exec("DROP TABLE application_sources; PRAGMA user_version=18");
+    database.exec("INSERT INTO applications(company,role,stage,created_at,updated_at) VALUES('原公司','原岗位','interested','','')");
+    const rows = database.prepare("SELECT * FROM applications").all();
+    const sessions = database.prepare("SELECT * FROM auth_sessions").all();
+    initializeDatabase(database);
+    expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
+    expect(database.prepare("SELECT * FROM applications").all()).toEqual(rows);
+    expect(database.prepare("SELECT * FROM auth_sessions").all()).toEqual(sessions);
+    expect(database.prepare("SELECT * FROM application_sources").all()).toEqual([]);
+  });
+
   it("upgrades v17 and indexes interleaved generations without changing prior jobs", () => {
     initializeDatabase(database);
     dropMcpRuntimeV18(database);
@@ -68,12 +81,13 @@ describe("当前版本数据库契约", () => {
     expect(database.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
   });
 
-  it.each([0, 15, 16, 17, 18])("opens v%s for Web use when optional MCP retention configuration is invalid", version => {
+  it.each([0, 15, 16, 17, 18, 19])("opens v%s for Web use when optional MCP retention configuration is invalid", version => {
     if (version > 0) {
       initializeDatabase(database);
       database.exec("INSERT INTO resumes(title,created_at,updated_at) VALUES ('保留草稿','','')");
       if (version < 17) { dropMcpRuntimeV17(database); database.exec(`PRAGMA user_version=${version}`); }
       if (version === 17) { dropMcpRuntimeV18(database); database.exec("PRAGMA user_version=17"); }
+      if (version === 18) database.exec("DROP TABLE application_sources; PRAGMA user_version=18");
       if (version === 15) database.exec("DROP TABLE mcp_cache_retention; PRAGMA user_version=15");
       else database.exec("DELETE FROM mcp_cache_retention");
     }
@@ -328,8 +342,8 @@ describe("当前版本数据库契约", () => {
     validateDatabaseSchema(database);
   });
 
-  it("创建完整 v18 结构并可重复打开，不回填或修改业务数据", () => {
-    expect(CURRENT_DB_VERSION).toBe(18);
+  it("创建完整 v19 结构并可重复打开，不回填或修改业务数据", () => {
+    expect(CURRENT_DB_VERSION).toBe(19);
     initializeDatabase(database);
     database.exec("INSERT INTO resumes (id, title, created_at, updated_at) VALUES (1, '演示简历', '', '')");
     const before = database.prepare("SELECT * FROM resumes").all();

@@ -3,7 +3,13 @@ import { createSearchIndexes, SEARCH_INDEX_OBJECT_NAMES } from "./search-index";
 import { createMcpSearchEpochs } from "./mcp-search-epochs";
 import { DEFAULT_CACHE_TTL_HOURS, readMcpCachePolicy } from "../mcp/cache-config.mjs";
 
-export const CURRENT_DB_VERSION = 18;
+export const CURRENT_DB_VERSION = 19;
+
+const APPLICATION_SOURCE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS application_sources (
+  application_id INTEGER PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
+  url TEXT NOT NULL UNIQUE
+);`;
 
 // A restore changes the meaning of every prior generation. Keep a seekable
 // index of invalidated rows even for migrated databases with interleaved jobs.
@@ -845,6 +851,7 @@ ${PREPARATION_PLAN_SCHEMA_SQL}
 ${MCP_STATE_SCHEMA_SQL}
 ${MCP_JOB_FILTER_SQL}
 ${NOTEBOOK_NOTES_SCHEMA_SQL}
+${APPLICATION_SOURCE_SCHEMA_SQL}
 `;
 
 const INDEX_STATEMENT = /CREATE (?:UNIQUE )?INDEX IF NOT EXISTS[\s\S]*?;\s*/g;
@@ -934,7 +941,8 @@ export function validateDatabaseSchema(database: DatabaseSync, version = CURRENT
     !(version < 14 && ["mcp_runtime_identity", "mcp_search_epochs", "mcp_job_progress"].includes(table)) &&
     !(version < 15 && table === "mcp_job_record_links") &&
     !(version < 16 && table === "mcp_cache_retention") &&
-    !(version < 17 && table === "mcp_operation_result_chunks");
+    !(version < 17 && table === "mcp_operation_result_chunks") &&
+    !(version < 19 && table === "application_sources");
   const expectedTables = [...EXPECTED_SCHEMA.keys()].filter(included);
   const actualTables = (database
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -1058,6 +1066,7 @@ export function initializeDatabase(database: DatabaseSync): void {
       database.exec(MCP_STATE_SCHEMA_SQL);
       database.exec(MCP_JOB_FILTER_SQL);
       database.exec(NOTEBOOK_NOTES_SCHEMA_SQL);
+      database.exec(APPLICATION_SOURCE_SCHEMA_SQL);
       createMcpSearchEpochs(database);
       database.exec("INSERT OR IGNORE INTO mcp_runtime_identity(id,instance_id) VALUES(1,lower(hex(randomblob(32))))");
       initializeLegacyCacheRetention(database);

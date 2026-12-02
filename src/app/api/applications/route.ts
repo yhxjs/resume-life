@@ -4,6 +4,8 @@ import { parseApiJson } from "@/lib/api-request";
 import { NextResponse } from "next/server";
 import {
   ApplicationInputError,
+  DuplicateApplicationSource,
+  findApplicationSource,
   assertApplicationTextInput,
   parseApplicationStage,
   createApplication,
@@ -16,6 +18,14 @@ import { parsePaginationParams } from "@/lib/cursor-pagination";
 
 async function handleGet(req: Request) {
   const url = new URL(req.url);
+  if (url.searchParams.has("sourceUrl")) {
+    try {
+      return NextResponse.json({ application: findApplicationSource(url.searchParams.get("sourceUrl")) });
+    } catch (err) {
+      if (err instanceof ApplicationInputError) return NextResponse.json({ error: err.message }, { status: 400 });
+      throw err;
+    }
+  }
   const pagination = parsePaginationParams(url.searchParams, "updatedAt");
   if (!pagination.ok) return pagination.response;
   const { limit, updatedAtCursor: cursor } = pagination;
@@ -40,6 +50,7 @@ async function handlePost(req: Request) {
   if (!parsedBody.ok) return parsedBody.response;
   const body = parsedBody.data as {
     company?: unknown;
+    source_url?: string;
     role?: unknown;
     salary_range?: unknown;
     stage?: unknown;
@@ -72,6 +83,7 @@ async function handlePost(req: Request) {
       ...parseApplicationRelatedIds(body),
       company,
       role,
+      source_url: body.source_url,
       salary_range: typeof body.salary_range === "string" ? body.salary_range : "",
       stage: parseApplicationStage(body.stage, "interested"),
       jd: typeof body.jd === "string" ? body.jd : "",
@@ -80,6 +92,9 @@ async function handlePost(req: Request) {
     });
     return NextResponse.json(app, { status: 201 });
   } catch (err) {
+    if (err instanceof DuplicateApplicationSource) {
+      return NextResponse.json({ error: err.message, applicationId: err.applicationId }, { status: 409 });
+    }
     if (err instanceof ApplicationInputError || err instanceof ResumeVersionError) {
       return NextResponse.json({ error: err.message }, { status: err instanceof ResumeVersionError ? err.status : 400 });
     }

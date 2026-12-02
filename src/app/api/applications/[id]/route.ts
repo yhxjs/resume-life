@@ -5,6 +5,8 @@ import { parseApiJson } from "@/lib/api-request";
 import { NextResponse } from "next/server";
 import {
   ApplicationInputError,
+  ApplicationSubmissionChanged,
+  confirmBrowserSubmission,
   assertApplicationTextInput,
   parseApplicationStage,
   deleteApplication,
@@ -47,6 +49,7 @@ async function handlePatch(
   if (!parsedBody.ok) return parsedBody.response;
   const body = parsedBody.data as {
     company?: unknown;
+    confirm_submission?: unknown;
     role?: unknown;
     salary_range?: unknown;
     stage?: unknown;
@@ -68,6 +71,9 @@ async function handlePatch(
   }
 
   try {
+    if ("confirm_submission" in body) {
+      return NextResponse.json(confirmBrowserSubmission(id, body.confirm_submission, body.resume_id, body.resume_version_id));
+    }
     assertApplicationTextInput(body);
     const updated = updateApplication(id, {
       ...parseApplicationLifecycleInput(body),
@@ -82,6 +88,7 @@ async function handlePatch(
     });
     return NextResponse.json(updated);
   } catch (err) {
+    if (err instanceof ApplicationSubmissionChanged) return NextResponse.json({ error: err.message }, { status: 409 });
     if (err instanceof ApplicationInputError || err instanceof ResumeVersionError) {
       return NextResponse.json({ error: err.message }, { status: err instanceof ResumeVersionError ? err.status : 400 });
     }

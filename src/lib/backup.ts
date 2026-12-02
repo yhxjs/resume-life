@@ -31,6 +31,7 @@ export const TABLES_CLEAR_ORDER = [
   "resignation_gap_remedies",
   "application_interviews",
   "application_stage_history",
+  "application_sources",
   "applications",
   "salary_negotiation_turns",
   "salary_negotiations",
@@ -70,7 +71,8 @@ export function backupTablesForDbVersion(version: number, tables: readonly strin
     !(version < 7 && table === "application_preparation_plans") &&
     !(version < 8 && table === "interview_question_graphs") &&
     !(version < 11 && table === "notebook_notes") &&
-    !(version < 13 && table === "project_repository_evidence"));
+    !(version < 13 && table === "project_repository_evidence") &&
+    !(version < 19 && table === "application_sources"));
 }
 
 /** 拥有 AUTOINCREMENT 自增主键的表清单 */
