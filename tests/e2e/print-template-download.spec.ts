@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { expect, test, type Locator } from "@playwright/test";
 import { gate, mockApi } from "./synthetic-api";
 
 async function chooseModern(page: import("@playwright/test").Page) {
@@ -10,8 +11,19 @@ async function chooseModern(page: import("@playwright/test").Page) {
   return trigger;
 }
 
+async function openWorkspaceLinkInNewTab(link: Locator, apiPath: string) {
+  const href = await link.getAttribute("href");
+  if (!href) throw new Error("工作区链接缺少 href");
+  const tab = await link.page().context().newPage();
+  const [response] = await Promise.all([
+    tab.waitForResponse(response => new URL(response.url()).pathname === apiPath && response.request().method() === "GET"),
+    tab.goto(href),
+  ]);
+  return { tab, response };
+}
+
 test("目录导出 Markdown 与打印新标签使用同一工作区", async ({ page, request }) => {
-  const title = "目录工作区导出.md";
+  const title = `目录工作区导出-${randomUUID()}.md`;
   const created = await request.post("/api/resumes", {
     data: { title, modules: { summary: { text: "设计仓库调度流程并维护数据质量报告。" } } },
   });
@@ -47,22 +59,14 @@ test("目录导出 Markdown 与打印新标签使用同一工作区", async ({ p
     const editorUrl = `/resumes/${id}?mcpWorkspaceBinding=${binding}`;
     await expect(popup.getByRole("link", { name: /返回编辑/ })).toHaveAttribute("href", editorUrl);
     await popup.close();
-    const [editor, editorDetail] = await Promise.all([
-      page.context().waitForEvent("page"),
-      page.context().waitForEvent("response", {
-        predicate: response => new URL(response.url()).pathname === detailPath && response.request().method() === "GET",
-      }),
-      card.getByRole("link", { name: title, exact: true }).click({ modifiers: ["ControlOrMeta"] }),
-    ]);
+    const editorLink = card.getByRole("link", { name: title, exact: true });
+    await expect(editorLink).toHaveAttribute("href", editorUrl);
+    const { tab: editor, response: editorDetail } = await openWorkspaceLinkInNewTab(editorLink, detailPath);
     expect(editorDetail.status()).toBe(200);
     expect(editorDetail.request().headers()[header]).toBe(binding);
-    const [versions, versionList] = await Promise.all([
-      editor.context().waitForEvent("page"),
-      page.context().waitForEvent("response", {
-        predicate: response => new URL(response.url()).pathname === `${detailPath}/versions` && response.request().method() === "GET",
-      }),
-      editor.getByRole("link", { name: "查看版本树" }).click({ modifiers: ["ControlOrMeta"] }),
-    ]);
+    const { tab: versions, response: versionList } = await openWorkspaceLinkInNewTab(
+      editor.getByRole("link", { name: "查看版本树" }), `${detailPath}/versions`,
+    );
     expect(versionList.status()).toBe(200);
     expect(versionList.request().headers()[header]).toBe(binding);
     await expect(versions.getByRole("link", { name: /返回简历草稿/ })).toHaveAttribute("href", editorUrl);
