@@ -7,14 +7,14 @@
 - Node.js `>=24.21.0 <25`；
 - 可写的绝对数据目录；POSIX 系统应让服务账户独占该目录，应用会将新建目录设为 `0700`、文件设为 `0600`；
 - 所有非测试运行（包括本机 `npm run dev`）保存 AI API Key 或代理密码前必须设置独立、随机且不写入备份的 `RESUME_LIFE_SETTINGS_KEY`，重启时沿用同一个值；仅手动使用且不保存凭证时可留空；
-- 运行浏览器测试或 PDF 相关检查时安装 Chromium；
+- 使用服务端 PDF 导出时，在运行服务的同一账户下安装 Playwright Chromium。
 - 第一次准备 OCR 模型时可访问 npm CDN。
 
 ## 备份资源限制
 
 备份导出、校验和恢复共用一个跨进程任务名额，同一数据目录最多运行一个重型备份任务；超额请求返回 429 和 Retry-After。每个任务最多运行 30 分钟，连续 60 秒没有传输进展会停止；未开始下载响应时超时返回 408，已开始下载时会中断响应流。客户端取消会停止上传读取/导出生产器，清理完成后释放名额；异常退出的租约最多约 31 分钟后自动回收。正常大备份若超过总时长，应先缩减无用数据或在确认资源容量后调整代码预算，反向代理的超时不应比这些应用限制更短。
 
-导出连接关闭或暂存清理失败时，进程会每秒重试清理并续租，直到资源释放后才归还名额；重试不会再次执行恢复。持续返回 429 时应根据服务端清理日志排查目录权限、磁盘与占用句柄，修复后会自动恢复准入。进程退出后的租约从最后续租时间起最多约 31 分钟回收。
+导出连接或暂存资源清理失败时，进程会每秒重试清理并续租，直到释放资源后才归还名额。持续返回 429 时，根据服务端日志排查目录权限、磁盘空间和文件占用。
 
 ## PowerShell
 
@@ -29,7 +29,6 @@ $env:RESUME_LIFE_SETTINGS_KEY = "从密钥管理器注入的随机高熵值"
 $env:RESUME_LIFE_OCR_DATA_DIR = "C:\data\resume-life-ocr"
 npm run setup:ocr
 npx playwright install chromium
-npm run check:release
 npm run build
 npm start
 ```
@@ -44,12 +43,13 @@ export RESUME_LIFE_SETTINGS_KEY="从密钥管理器注入的随机高熵值"
 export RESUME_LIFE_OCR_DATA_DIR=/var/lib/resume-life-ocr
 npm run setup:ocr
 npx playwright install chromium
-npm run check:release
 npm run build
 npm start
 ```
 
 `npm start` 使用现有脚本绑定回环地址。不要把真实数据库、上传目录、OCR 模型或 `.env` 文件复制到公开发布包。
+
+Linux 缺少浏览器运行库时，使用 `npx playwright install --with-deps chromium` 安装。发布前的验证命令见 [贡献指南](../CONTRIBUTING.md)。
 
 本机开发可按 README 的一次性命令生成项目根目录下的 `.env.local`，已有文件不会被覆盖；服务部署应从独立密钥管理器或受保护的启动环境注入同一密钥。不要在每次启动时重新生成密钥，缺失时设置保存会返回明确的 `RESUME_LIFE_SETTINGS_KEY` 配置提示；配置后重启应用再保存。
 

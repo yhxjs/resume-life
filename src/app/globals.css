@@ -34,7 +34,7 @@
   --danger-wash: oklch(0.958 0.02 26);
   --on-danger: oklch(1 0 0);
 
-  /* 墨绿 chrome：品牌占据导航与页脚（light 与 dark 共用同一组） */
+  /* 墨绿导航和品牌令牌 */
   --chrome: oklch(0.29 0.028 128);
   --chrome-ink: oklch(0.94 0.015 110);
   --chrome-muted: oklch(0.75 0.03 115);

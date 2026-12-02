@@ -23,14 +23,14 @@
 
 ## 依赖补丁与限时审计政策
 
-2026-11-18 的审计基线中，官方 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) 将 picomatch ≤4.0.7 的单分支重复 extglob ReDoS 列为 high，当时尚无修复版本。该次原始完整 audit 报告有 14 个开发依赖传播节点，生产 audit 为零；后续状态以每次保存的原始报告为准。
+本项目为锁定的 picomatch 4.0.7 安装针对 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) 的缓解补丁。
 
 安装钩子 `scripts/patch-picomatch.mjs` 按版本与原始/修补后 `lib/parse.js` SHA-256 验证全部锁文件及实际加载副本，在重复 extglob 内增加无界 wildcard 检测，沿用上游的危险模式字面匹配回退。`+(*a)` 等模式因此按字面匹配；普通通配、转义、字符类及已验证的安全嵌套模式保持。`maxExtglobRecursion:false` 不能关闭这项防护。
 
-`npm run audit:dependencies` 每次保存原始报告、验证文件完整性并运行有 1.5 秒期限的行为检查。项目保留 picomatch 原名、4.0.7 版本和 MIT 许可；不会把原始 audit 中的条目称为零漏洞。
+`npm run audit:dependencies` 检查实际加载的补丁副本及行为，并按生产依赖和完整依赖分别应用审计门槛。补丁保留上游包名、版本和 MIT 许可。
 
-经单独审查批准的 [精确政策](.github/dependency-audit-policy.json) 只适用于该 GHSA 在冻结的开发依赖图上的传播，**2026-12-18 08:00（香港时间）到期**。锁文件、版本、位置、依赖边、补丁哈希或行为验证不匹配时阻断；新的公告、未知副本和未知传播关系也阻断。原始生产 moderate、完整依赖 high 门槛保持。政策与补丁证据随 CI 制品保留。
+[依赖审计政策](.github/dependency-audit-policy.json) 仅适用于该公告在审核过的开发依赖图上的传播，**2026-12-18 08:00（香港时间）到期**。生产依赖的审计门槛为 moderate，完整依赖为 high。遇到达到门槛且不适用例外的公告，或已审核的锁文件、版本、位置、依赖关系、补丁完整性及行为验证不匹配时，检查失败。
 
 该补丁针对已审查的 wildcard-in-repeated-extglob 缺陷，不能作为任意正则或 glob 都安全的保证。上游提供兼容修复后，应验证正式升级、更新锁文件并移除临时补丁和政策；不得延长到期日或扩大范围来绕过失败。
 
-2026-12-01，针对 [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) 的 Windows 批处理命令注入问题，主项目和 MCP Host 验证环境的锁文件将 `cross-spawn` 从 7.0.6 升至 7.1.2。锁文件复核确认仅此包发生变化，并更新精确政策的锁文件哈希；picomatch 的 14 个例外节点、依赖边、补丁和到期时间保持原值。该新公告不适用审计例外。
+主项目与 MCP Host 检查依赖都锁定 `cross-spawn@7.1.2`，用于处理 [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)。该公告不适用审计例外。

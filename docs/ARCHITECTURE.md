@@ -1,6 +1,6 @@
 # 架构说明
 
-简历奕生（resume-life）是一个 Next.js 全栈单体应用，面向本机单用户使用。数据默认保存在 SQLite，页面、API、领域模块和本地文件解析都在同一个 Node.js 进程中运行。
+简历奕生是面向本机单用户的 Next.js 全栈应用。页面和 API 复用 SQLite 领域模块。文件解析使用独立子进程或 Worker，本机 MCP 通过独立 stdio 入口访问同一数据目录。
 
 ## 总体结构
 
@@ -11,7 +11,7 @@ flowchart TD
   Domain --> DB[(SQLite WAL 数据库)]
   Domain --> Files[数据目录与上传文件]
   API --> LLM[safe-llm 统一调用]
-  API --> Parser[PDF DOCX 文本与图片解析沙箱]
+  API --> Parser[PDF DOCX 文本与图片解析]
   Parser --> OCR[离线 Tesseract.js OCR]
   CLI[repo-scanner CLI] -->|提示词 stdin| Process[受限子进程]
   Agent[本机 MCP Agent] -->|stdio JSON-RPC| MCP[MCP Server]
@@ -44,7 +44,7 @@ PDF、DOCX 和图片导入在大小、页数、字符数及临时目录边界内
 
 备份导出、校验和恢复拥有独立的校验与事务边界。上传文件先经过类型、大小、名称和路径检查。
 
-普通 API 通过 `data-generation.ts` 的请求上下文固定数据世代；模型返回、流事件发送和数据库事务提交前都复核世代。成功恢复更换持久世代，旧任务返回冲突或 SSE 错误，不能写回恢复后的复用 ID。恢复端点显式退出这层保护，以便完成自身的世代替换。介绍版本的三种写路径集中在 `intro-versions.ts`，修订令牌绑定世代与原始版本快照，事务内通过 CAS 拒绝旧标签页覆盖。
+普通 API 使用 `data-generation.ts` 固定请求的数据世代，并在模型返回、发送流事件及事务提交前复核。恢复入口校验浏览器提交的世代，恢复事务再次校验工作区和世代，成功后切换至新世代。旧任务收到冲突或 SSE 错误。自我介绍的版本修订令牌也绑定数据世代与原始版本快照，避免旧标签页覆盖记录。
 
 根布局在 `connection()` 之后读取当前世代并输出 meta，避免构建期读运行数据。客户端 `apiFetch` 为文档固定该值，JSON/SSE/上传/下载统一携带世代头；API 包装器在 handler 之前拒绝旧文档，再由事务保护争锁期间的恢复。后台响应和 SPA 更新不能自动推进旧文档世代，恢复后需整页刷新；脚本调用可显式携带响应世代头获得同样保护。
 
@@ -76,7 +76,7 @@ stdio 直接读取本机数据，OS 用户、文件权限和 Agent 配置构成�
 
 默认服务只监听 `127.0.0.1`，应用有内置单用户登录，没有注册、多用户或租户隔离。首次初始化的授权与写入在同一事务检查，登录使用有界异步密码校验和失败限速。反向代理部署仍需要 TLS、访问控制与备份策略，显式配置允许的 Host 和 Secure Cookie。详见 [部署说明](DEPLOYMENT.md)、[API 契约](API.md) 和现有 ADR：
 
-- [原单用户无认证决策（已部分替代）](ADR.md#adr-0001)
+- [单用户数据模型](ADR.md#adr-0001)
 - [单用户登录与受限 CLI 材料](ADR.md#adr-0004)
 - [Next.js 单体与 SQLite](ADR.md#adr-0002)
 - [收藏时保存笔记快照](ADR.md#adr-0003)

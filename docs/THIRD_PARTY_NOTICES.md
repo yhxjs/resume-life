@@ -4,9 +4,9 @@
 
 ## 运行时依赖
 
-以下条目于 2026-11-18 按当前锁文件、Windows 安装包元数据和包内许可文件重新核对；不是全部传递依赖的许可清单：
+以下列出项目直接使用及需要单独说明的依赖。完整依赖版本见项目锁文件。
 
-| 依赖 | 已核对版本 | 包内声明 | 许可文件 |
+| 依赖 | 锁定版本 | 包内声明 | 许可文件 |
 | --- | --- | --- | --- |
 | `@fontsource-variable/geist` | `5.3.0` | `OFL-1.1` | `LICENSE` |
 | `@fontsource-variable/geist-mono` | `5.3.0` | `OFL-1.1` | `LICENSE` |
@@ -22,7 +22,7 @@
 | `tsx` | `4.23.15` | `MIT` | `LICENSE` |
 | `zod` | `4.6.7` | `MIT` | `LICENSE` |
 
-2026-11-23 补充核对 MCP 相关包：以上三项按安装包元数据和许可文件记录；测试使用的 `@modelcontextprotocol/client@2.4.0` 同样声明 Apache-2.0。MCP SDK 的 LICENSE 说明许可迁移中尚未取得重新许可同意的历史贡献仍受原 MIT 许可约束，分发时须保留完整 LICENSE。
+测试使用的 `@modelcontextprotocol/client@2.4.0` 同样声明 Apache-2.0。MCP SDK 的 LICENSE 说明许可迁移中尚未取得重新许可同意的历史贡献仍受原 MIT 许可约束，分发时须保留完整 LICENSE。
 
 两个字体包的许可文件包含 Geist Project Authors 的版权声明及 SIL Open Font License 1.1 完整文本。字体许可不因主项目采用 MIT 而改变。
 

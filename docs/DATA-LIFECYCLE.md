@@ -8,7 +8,7 @@
 |------|----------|----------|---------------|
 | 简历、投递、面试、题库和工具结果 | `resume-life.db` | 直到用户显式删除或清空数据目录 | 使用页面/API 删除；完全清除时停服后删除整个数据目录 |
 | 上传头像 | `data/uploads` | 与数据库引用一致；未引用文件不作为业务数据 | 删除引用后按上传存储清理；完整清除随数据目录删除 |
-| LLM 调用计量 | `llm_call_logs` | 最近 180 天 | 每天首次调用前自动清理过期记录 |
+| LLM 调用计量 | `llm_call_logs` | 180 天 | 每个 UTC 日首次成功写入计量后清理过期记录 |
 | 错题补充笔记 | `notebook_notes` | 与错题收藏一致，进入业务备份 | 保存空串清空内容；删除错题级联删除笔记，来源练习/面试记录保留 |
 | MCP 临时草稿/响应正文 | `mcp_drafts`、`mcp_generation_requests.response_json` | 草稿 24 小时、最多 100 条；不进入业务备份 | 生成和空闲维护清理失效正文；恢复事务清空，失败回滚 |
 | MCP 请求墓碑/操作记录 | `mcp_creation_receipts`、`mcp_generation_requests`、`mcp_generation_progress`、`mcp_operation_logs` | 请求元数据持续保留；操作记录最多 5000 条，不进入业务备份 | 恢复使旧请求失效并保留防重墓碑；完整清除随数据目录删除 |
@@ -51,4 +51,4 @@ AI API Key 和代理密码使用 `RESUME_LIFE_SETTINGS_KEY` 做 AES-256-GCM 加�
 
 1. 定期检查数据库、上传目录、快照和外部备份的访问权限与保留期限。
 2. 删除或轮转 `RESUME_LIFE_SETTINGS_KEY` 前先完成凭证迁移/轮换，否则旧密文无法读取。
-3. 执行完整清除后，用文件清单和 SQLite `PRAGMA integrity_check` 验证没有遗留运行时副本。
+3. 执行完整清除后，核对数据目录、外部备份、系统临时恢复目录、浏览器存储和下载目录。

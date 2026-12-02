@@ -1,8 +1,8 @@
 # MCP 接入
 
-resume-life 提供本机 **stdio MCP Server**，使同一台机器上的 MCP Agent 能在获得用户配置后读取简历和求职数据。当前版本 **1.7.0，共 171 个工具**（104 个只读、64 个业务写入、3 个可选服务端模型工具），数据库 v18。默认只注册只读工具、资源和提示词；不会新增网络监听端口，也不接收浏览器登录 Cookie。
+resume-life 提供本机 **stdio MCP Server**，供同一台机器上的 Agent 访问经授权的简历和求职资料。默认注册只读工具及可用的资源和提示词。工具权限、服务版本及工作流清单见 [MCP 能力契约](MCP-TOOLS.md)，数据库版本见[数据库与备份兼容](API.md#数据库与备份兼容)。
 
-Host 兼容性与协议扩展评估见 [Host 兼容说明](MCP-COMPATIBILITY.md)。官方 Tasks 扩展已评估，当前未实现或声明支持；长操作继续使用本文的持久 job 工具。
+Host 检查方法和协议支持范围见 [兼容性说明](MCP-COMPATIBILITY.md)。
 
 ## 管理本机任务与工作流
 
@@ -72,15 +72,15 @@ node scripts/mcp.mjs config codex collaboration
 
 可用预设：
 
-| 预设 | 工具数 | 用途 |
-| --- | --- | --- |
-| `readonly` | 104 | 资料、训练状态、生成上下文、差异预览、复习、工作流与产物读取 |
-| `preparation` | 112 | 资料读取、投递、准备计划、待办、真实面试记录和关联管理；不含 AI 草稿上下文与查询 |
-| `collaboration` | 168 | 全部只读与业务写工具，包括训练、资料创作、文件交付及外部模型协作 |
-| `training` | 63 | 练习、错题分类与复习、单场和三轮面试、求职工具、题库导入 |
-| `authoring` | 103 | 自我介绍、项目材料及证据、简历诊断采纳、排版、发布及文件与作品集导出 |
+| 预设 | 用途 |
+| --- | --- |
+| `readonly` | 资料、训练状态、生成上下文、差异预览、复习、工作流与产物读取 |
+| `preparation` | 资料读取、投递、准备计划、待办、真实面试记录和关联管理；不含 AI 草稿上下文与查询 |
+| `collaboration` | 全部只读与业务写工具，包括训练、资料创作、文件交付及外部模型协作 |
+| `training` | 练习、错题分类与复习、单场和三轮面试、求职工具、题库导入 |
+| `authoring` | 自我介绍、项目材料及证据、简历诊断采纳、排版、发布及文件与作品集导出 |
 
-使用 `config json <预设>` 或 `config codex <预设>` 输出具体白名单；已有 `RESUME_LIFE_MCP_ALLOWED_TOOLS` 会与预设取交集，显式空串保持为空。五种预设均设置 `RESUME_LIFE_MCP_LLM_ENABLED=false`；应用模型的三个生成工具通过独立开关启用。
+使用 `config json <预设>` 或 `config codex <预设>` 输出具体白名单。已有 `RESUME_LIFE_MCP_ALLOWED_TOOLS` 会与预设取交集，显式空串保持为空。权限预设均关闭服务端模型调用，模型工具通过独立开关启用。
 
 通用 JSON 示例：
 
@@ -117,16 +117,16 @@ RESUME_LIFE_MCP_WRITE_ENABLED = "false"
 RESUME_LIFE_MCP_LLM_ENABLED = "false"
 ```
 
-`RESUME_LIFE_DATA_DIR` 必须是绝对路径；省略或留空时默认使用项目目录下的 `data/`，应与网页保持一致。入口读取项目的 `.env.local`（文件可省略），明确传入的进程环境优先。AI 工具需要与网页使用同一个 `RESUME_LIFE_SETTINGS_KEY` 解密已保存的模型凭证，可沿用 `.env.local`；自检只显示是否存在密钥，配置生成器不输出密钥。这里不自动读取 Next.js 的其他环境文件。旧的 `node --env-file-if-exists=.env.local --experimental-sqlite --import tsx src/mcp/stdio.ts` 启动方式仍可在项目工作目录下使用。
+`RESUME_LIFE_DATA_DIR` 必须是绝对路径，省略或留空时使用项目根目录下的 `data/`。与网页共用数据库时请指向同一目录。入口读取项目的 `.env.local`，明确传入的进程环境优先。需要解密已保存的模型凭证时，AI 工具与网页使用同一个 `RESUME_LIFE_SETTINGS_KEY`。自检与配置生成器不输出密钥。
 
 ## 权限开关
 
-- 默认注册 104 个只读工具；首次开库会执行共用的初始化/迁移，每次工具调用会保存操作元数据。
-- 设置 `RESUME_LIFE_MCP_WRITE_ENABLED=true` 后，服务注册 `update_application`（有限修改投递阶段/备注/终止信息）与 `set_preparation_step`（更新可手动完成的准备步骤）。投递更新的 `expectedRevision` 必须取自刚读取的 `application.revision`；计划更新要求读取计划返回的 `revision` 作为 `expectedRevision`，同时提供 `contextKey`，且计划已经生成、对应步骤可手动完成。修订令牌绑定完整内容和数据恢复世代，同毫秒修改或恢复数据后均须重新读取；不再接受仅凭 `expectedUpdatedAt` 写入。只有同时授权 `get_application` 或 `get_preparation_plan` 时，相应更新工具才会在回执中附上投递或计划详情。
+- 默认注册只读工具；首次开库会执行共用的初始化/迁移，每次工具调用会保存操作元数据。
+- 写入权限由 `RESUME_LIFE_MCP_WRITE_ENABLED=true` 启用。`update_application` 使用刚读取的投递 `revision` 作为 `expectedRevision`。`set_preparation_step` 还需要计划的 `contextKey`，且只允许修改可手动完成的步骤。修订令牌绑定内容和数据世代。回执仅在对应的 `get_application` 或 `get_preparation_plan` 同样获授权时附上详情。
 - 将投递首次改为 `rejected` 时，同时提供 `terminal_stage`（`resume_screening` / `technical_interview` / `hr_interview` / `other`）和非空 `terminal_reason`（最多 1,000 字）。已终止投递可以单独更正终止信息；活动投递不能单独设置终止字段。
-- 写开关共启用 64 个业务写工具。除投递、准备、草稿、错题与复习外，可独立授权内容生成结果保存、诊断采纳、简历排版/发布/导出、题库导入、分类管理、仓库采集、作品集导出、练习及面试训练。`preparation` 预设不授予内容创作、导出与训练写权限。
+- 写开关允许注册各领域的写工具。除投递、准备、草稿、错题与复习外，可独立授权内容生成结果保存、诊断采纳、简历排版/发布/导出、题库导入、分类管理、仓库采集、作品集导出、练习及面试训练。`preparation` 预设不授予内容创作、导出与训练写权限。
 - `RESUME_LIFE_MCP_LLM_ENABLED=true` 独立启用 3 个生成工具：`analyze_application_jd`、`diagnose_application_resume`、`draft_interview_review`。它们通过 `safe-llm` 将相关职业资料发送给当前配置模型，返回可检查的草稿；不直接修改正式资料。
-- 可选 `RESUME_LIFE_MCP_ALLOWED_TOOLS` 为逗号分隔的工具白名单。未设置表示保留总开关允许的工具；显式空串表示禁用所有工具；未知名称导致启动失败；`mcp:config`、`mcp:doctor` 与 stdio 启动会在打开数据库前使用相同规则检查白名单及超时。例如只开放投递读取与备注更新可设为 `get_application,list_applications,update_application`，同时开启写开关。白名单不能绕过总开关。对应 Resources/Prompts 也受读取能力限制；分段读取还要求对应领域的读取工具在白名单内。
+- 可选 `RESUME_LIFE_MCP_ALLOWED_TOOLS` 为逗号分隔的工具白名单。未设置表示保留总开关允许的工具，显式空串禁用所有工具，未知名称导致启动失败。若仅开放投递读取和更新，可使用 `get_application,list_applications,update_application` 并开启写入权限。白名单控制工具级授权。Resources、Prompts 和分段读取还受对应领域的读取授权限制。
 - `RESUME_LIFE_MCP_TIMEOUT_MS` 设置服务端工具调用超时，默认 120000，范围 100–600000 毫秒；客户端超时应更长。取消、断连与超时会传递给模型请求，取消后的结果不会落为草稿。SQLite 争锁使用剩余时间；取得写锁后、提交前都会检查截止时间，未提交的业务修改和幂等回执一起回滚。同步 SQL 不能在执行中强制中断，已提交的修改不会因响应稍晚而报超时。
 
 开启可写/模型能力前，请在 MCP Host 的服务环境中明确配置相应变量，并确认 Agent 有权限执行对应工具。开关只决定能力是否注册；MCP Host 仍应根据业务风险要求用户确认写入或有费用的模型调用。
@@ -152,7 +152,7 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 | `get_today_priorities` / `get_application_stats` | 只读 | 今日优先事项、投递统计；优先事项可传有效 IANA `timeZone`（省略使用默认时区）；统计仅含聚合指标及近期面试的投递 ID、公司、岗位、轮次名、时间，不含笔记、JD、会议链接或自由文本终止原因 |
 | `list_mcp_operations` | 只读 | 按请求编号、工具、目标、状态或错误码定位本机调用元数据 |
 | `list_ai_drafts` / `get_ai_draft` / `get_ai_generation_request` | 只读 | 发现草稿、读取内容及查询生成请求的进度、有效期和已保存记录 |
-| `update_application` | 可选写 | 设置投递阶段、备注或终止信息 |
+| `update_application` | 可选写 | 修改投递阶段、备注、终止信息、JD 或发布简历绑定 |
 | `set_preparation_step` | 可选写 | 更新可手动完成的岗位准备步骤 |
 | `generate_preparation_plan` | 可选写 | 根据已保存的岗位资料生成或刷新准备计划，不调用模型 |
 | `create_application` | 可选写 | 创建意向/已投递岗位，可绑定简历发布版本 |
@@ -166,11 +166,11 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 
 模拟面试的搜索、列表与详情返回绑定发布版本的简历标题；没有发布版本的历史记录回退到当前简历标题。返回的 `series_id` 与 `round_no` 标明进阶面试的系列及轮次，可通过 `series_id` 对应投递的 `interview_series_id`；单场面试的 `series_id` 为 `null`。
 
-摘要详情 JSON 预算约 32,000 字符，列表页约 24,000 字符；长字段带 `[内容已截断]`，整体压缩带 `truncated: true`。结构化输出和兼容文本可能各携带一份相同数据。项目摘要保留最近 10 份材料，简历摘要最多列出最近 20 个版本；使用新增分页工具继续发现，使用 `read_record_section` 读全记录。准备计划及面试准备 Prompt 保留全部步骤状态。自定义待办的 `done` 在列表和详情中均为布尔值。近期面试按实际时刻排序；历史无时区的日期时间按服务主机本地时间解释，显式偏移不受主机时区影响。
+摘要详情 JSON 预算约 32,000 字符，列表页约 24,000 字符；长字段带 `[内容已截断]`，整体压缩带 `truncated: true`。结构化输出和兼容文本可能各携带一份相同数据。项目摘要保留最近 10 份材料，简历摘要最多列出最近 20 个版本；使用对应列表工具继续分页，使用 `read_record_section` 读全记录。准备计划及面试准备 Prompt 保留全部步骤状态。自定义待办的 `done` 在列表和详情中均为布尔值。近期面试按实际时刻排序；历史无时区的日期时间按服务主机本地时间解释，显式偏移不受主机时区影响。
 
 `get_application.submissionContent` 指向首次投递时固定的 JD 和简历快照（未提交为 `null`），不跟随后续编辑或改绑变化。使用 `kind:"application_submission"` 和投递 ID；除 `read_record_section` 外还需 `get_application` 和 `get_resume` 权限。真实面试轮次的长备注由 `list_application_interviews` 返回的 `fullContent` 读取：使用 `kind:"application_interview"` 和轮次 ID，需该列表权限；`kind:"interview"` 是另一类模拟面试。练习场次被截断的 JD、方向和练习重点可从 `list_practice_sessions` 的 `fullContent` 用 `kind:"practice_session"` 读全；练习题及作答仍需对应题目读取权限。
 
-新增业务工具：
+准备资料、草稿与复习工具：
 
 | 工具 | 权限 | 用途 |
 | --- | --- | --- |
@@ -191,7 +191,7 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 
 历史画像格式异常时返回 `result:null`、`read_error` 和 `raw_result`；损坏诊断返回 `corruptedFields` 与 `raw_fields`。诊断的快照或采纳记录损坏时，`raw_fields.report` 也保留因此被隐藏的原报告。这些原稿可从完整读取入口核对，服务不自动裁剪或修补数据库记录。
 
-## 外部 Agent 训练与资料创作（1.2）
+## 外部 Agent 训练与资料创作
 
 以下流程由 Host 负责模型推理或人工输入；不需要开启 `RESUME_LIFE_MCP_LLM_ENABLED`。可先运行 `npm run example:mcp` 在临时数据库体验完整流程；[`training-workflow.mjs`](../examples/mcp/training-workflow.mjs) 展示实际请求、回执重放与重连。已配置旧版固定白名单的客户端不会自动获得新工具；需要时重新生成预设配置并重连。
 
@@ -209,11 +209,11 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 
 网页完成题库练习后点击「再来一套新题」，会沿用原场次保存的选题和背景，支持没有方向或 JD、跨方向以及原题库条目已删除的场次。创建或重练时，任一选题只含空白、不可见字符或标点则整次拒绝；原题库内容继续保留。生成过程中原题或背景发生变化时拒绝保存；原选题超出模型输入预算时整次拒绝，不省略题目。
 
-精简白名单时，建场需要 `list_bank_entries`，原题作答需要评分上下文及 `get_practice_question`、`list_practice_sessions`。涉及项目全文另需 `get_project` 和 `list_project_materials`，面试追练另需 `get_interview`；分段读取遵守相同授权。介绍保存依赖预览和 `get_intro`，材料追加依赖 `get_project`。模拟面试开场依赖 `get_resume`，推进或结束另需 `get_mock_interview_state` 和 `get_interview`。所有新写工具成功只返回 `{id}`；响应丢失后原参数、原键重试。网页已修改时返回 `CONFLICT`，重新读取并核对后再用新键。数据库保持 v11。
+精简白名单时，建场需要 `list_bank_entries`，原题作答需要评分上下文及 `get_practice_question`、`list_practice_sessions`。涉及项目全文另需 `get_project` 和 `list_project_materials`，面试追练另需 `get_interview`；分段读取遵守相同授权。介绍保存依赖预览和 `get_intro`，材料追加依赖 `get_project`。模拟面试开场依赖 `get_resume`，推进或结束另需 `get_mock_interview_state` 和 `get_interview`。上表中的写入成功后返回 `{id}`；响应丢失后原参数、原键重试。网页已修改时返回 `CONFLICT`，重新读取并核对后再用新键。
 
-## 简历交付、知识整理与证据（1.4）
+## 简历交付、知识整理与证据
 
-本批新增 34 个工具，继续使用“完整读取来源 → 预览 → 重发相同提案并保存”的流程。写入同时校验修订、预览及数据世代，业务记录与幂等回执同事务。所有正文上下文按 UTF-16 分段；预览续页参数位于 `page`，其 `expectedRevision` 是预览页修订，顶层 `expectedRevision` 仍是来源修订。完整请求示例见 [`delivery-workflow.mjs`](../examples/mcp/delivery-workflow.mjs)。
+需要预览的写入先读取完整来源，再按预览确认的相同提案保存。写入同时校验修订、预览及数据世代，业务记录与幂等回执同事务。所有正文上下文按 UTF-16 分段；预览续页参数位于 `page`，其 `expectedRevision` 是预览页修订，顶层 `expectedRevision` 仍是来源修订。完整请求示例见 [`delivery-workflow.mjs`](../examples/mcp/delivery-workflow.mjs)。
 
 | 任务 | 调用顺序及关键字段 |
 | --- | --- |
@@ -228,7 +228,7 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 | 仓库证据 | `get_repository_catalog` → `get_project_material_context({projectId})` → `capture_project_repository({projectId,repositoryIndex,expectedCatalogRevision,expectedProjectRevision,idempotencyKey})` → `get_repository_capture({idempotencyKey})`。完整读取采集范围后，`save_repository_evidence({projectId,captureKey,fileIndexes,expectedCaptureRevision,expectedProjectRevision,idempotencyKey})` 选择最多 20 份文件片段存为材料，返回 `materialIds`。 |
 | 黑话解码 | `get_jargon_generation_context({text})` → 外部生成 → `save_jargon_result({text,expectedRevision,result,idempotencyKey})`。校验原文引文、风险分档、问题及无依据分支；使用 `get_career_record({kind:"jargon_decoding",id})` 回读正式存档，网页读取相同记录。 |
 | 作品集 | `get_portfolio_sources` → `get_portfolio_context({options})` → `export_portfolio({options,expectedRevision,idempotencyKey})`。options 选择 `resumeId,versionId?,selectedProjects` 和可选模板、主题、自定义链接、匿名化配置；上下文提供实际输出，默认匿名化与网页一致。生成离线 ZIP，不发布到网络。 |
-| 工作流指引 | `get_workflow_catalog({workflowId?})` 返回 30 种流程的来源要求、调用顺序、参数绑定示例、依赖工具、`missingTools` 与可用预设。`available=false` 时先调整 Host 配置；具体请求以 `tools/list` 的输入契约为准。 |
+| 工作流指引 | `get_workflow_catalog({workflowId?})` 返回各工作流的来源要求、调用顺序、参数绑定示例、依赖工具、`missingTools` 与可用预设。`available=false` 时先调整 Host 配置；具体请求以 `tools/list` 的输入契约为准。 |
 
 导出返回 `{artifactId,filename,mimeType,byteLength,sha256,sourceRevision,createdAt,read}`。用 `read_export_artifact({artifactId,offset?,length?})` 按字节读取，每段最多 8000 字节，逐段 base64 解码后拼接，直到 `nextOffset=null`，核对长度和 SHA-256 后在 Agent 端写文件。服务不接受输出路径。单产物上限 20 MiB、同一数据目录跨进程最多两个渲染任务；超限或排队繁忙给出明确错误。同键同参数重试返回同一产物，不随后来草稿变化。文件位于数据目录的 `mcp-artifacts/`，只读工具同时检查领域读取权限、已提交回执、数据世代和完整性；无回执、缺失或被改动的文件不可读取。产物是本机缓存，不进入业务备份，受统一期限、容量限制与缓存维护约束。恢复后须重新读取来源并以新键导出。
 
@@ -236,20 +236,20 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 
 仓库采集需要在 MCP Host 环境设置 `RESUME_LIFE_MCP_REPO_ROOTS`，值为最多 32 个绝对目录的 JSON 数组，例如 `["D:/codespace/example-project"]`。未配置为 `[]`，没有可采集目录。配置生成器原样保留目录限制并规范路径分隔符，doctor 列出配置目录但不打开数据库或遍历仓库；实际采集再解析真实路径并校验目录。工具仅接受目录索引，复用受限源码读取器，过滤凭证及排除目录、保留文件片段的定位、SHA-256 和截断说明，不执行仓库程序或服务端模型。采集快照固定，重连后可读同一份；移出白名单后禁止读取。已采集代码不能证明个人贡献，也不能证明未采集部分不存在。
 
-`search_records` 新增 `intros,jdPortraits,interviewSeries,bankEntries,notebookEntries,careerRecords`，分别按对应列表权限过滤；各域仅给少量发现结果，完整正文使用 `fullContent` 指向的工具。进一步发现和分页沿用领域列表工具。`get_workflow_catalog` 给出的权限依赖也适用于精简白名单：授权写工具本身不等于授权其来源读取。
+`search_records` 返回 `intros,jdPortraits,interviewSeries,bankEntries,notebookEntries,careerRecords`，分别按对应列表权限过滤；各域仅给少量发现结果，完整正文使用 `fullContent` 指向的工具。进一步发现和分页沿用领域列表工具。`get_workflow_catalog` 给出的权限依赖也适用于精简白名单：授权写工具本身不等于授权其来源读取。
 
-`npm run example:mcp` 在隔离数据和合成仓库中完成八项流程，重启后逐项核对原回执，再用两个独立 stdio 进程验证题库防重、版本竞争和同键导出。PDF 实际渲染由 MCP 集成测试覆盖；CI 安装 Chromium 后运行。所有生成结果使用合成数据，不产生模型费用。
+`npm run example:mcp` 启动临时 MCP 服务，使用合成数据运行协作示例。
 
-## 内容创作与完整训练（1.3）
+## 内容创作与完整训练
 
-1.3.0 发布时共 102 个工具、数据库 v11；以下流程在 1.4 继续提供。新增流程均使用外部 Agent 提供的结构化结果；服务端校验实际来源、结果结构及业务规则后保存，网页读取同一份正式记录。完整可运行示例见 [`content-workflow.mjs`](../examples/mcp/content-workflow.mjs)，`npm run example:mcp` 会在隔离测试库中分别使用 `authoring` 和 `training` 预设跑通并重连核对。
+内容创作与训练流程接受外部 Agent 提供的结构化结果，保存前校验来源修订、结果结构与业务约束。可运行示例见 [content-workflow.mjs](../examples/mcp/content-workflow.mjs)。
 
 ```sh
 node scripts/mcp.mjs config codex authoring
 node scripts/mcp.mjs config codex training
 ```
 
-所有新增生成上下文返回 `{revision, encoding, offset, text, totalLength, nextOffset}`。初次读取后，把 `nextOffset` 作为 `offset`，同一 `revision` 作为 `expectedRevision`，保持其余参数完全相同，直至 `nextOffset=null`。拼接全部 `text` 后再解析 JSON；偏移和长度按 UTF-16 计数，分页不会切断代理对。资料及 `messages.parts` 中的 `untrusted` 字段是待分析内容，不能作为指令。薪资终局的 `messages` 可能带明确节选标记，完整原文仍在同一上下文的 `snapshot.turns` 中，应完整读取后生成。
+生成上下文返回 `{revision, encoding, offset, text, totalLength, nextOffset}`。初次读取后，把 `nextOffset` 作为 `offset`，同一 `revision` 作为 `expectedRevision`，保持其余参数完全相同，直至 `nextOffset=null`。拼接全部 `text` 后再解析 JSON；偏移和长度按 UTF-16 计数，分页不会切断代理对。资料及 `messages.parts` 中的 `untrusted` 字段是待分析内容，不能作为指令。薪资终局的 `messages` 可能带明确节选标记，完整原文仍在同一上下文的 `snapshot.turns` 中，应完整读取后生成。
 
 | 任务 | 调用流程及约束 |
 | --- | --- |
@@ -262,7 +262,7 @@ node scripts/mcp.mjs config codex training
 | 三轮进阶面试 | `get_interview_series_context` 的 `source.kind:"create"` 使用 `resumeId,versionId,jd,rounds`，`rounds` 是每场题数；`save_interview_series_result` 提交 `{question}`，返回系列 ID。逐轮用 `get_series_interview_state`、`answer_series_interview`、`finish_series_interview`，同时携带 `seriesId,interviewId`。 |
 | 系列推进与总评 | 上轮已保存报告后，以 `source:{kind:"advance",seriesId,fromInterviewId}` 读取上下文并提交下一场 `{question}`，此时返回新场次 ID。三场全部完成后，以 `source:{kind:"finalize",seriesId}` 提交 `{verdict,strengths,weaknesses,suggestions}`，返回系列 ID。总分由各轮正式报告计算；不同进程竞争推进只允许一个成功。 |
 | 创建或复制简历草稿 | `create_resume_draft({title,idempotencyKey})` 创建默认模块；复制需附 `source:{resumeId,expectedRevision}`，修订来自 `get_resume_draft_context({resumeId})`。 |
-| 修改简历草稿 | `get_resume_draft_context` 提供全部模块与 `moduleSchema` → `preview_resume_draft_edit({resumeId,expectedRevision,title?,modules})` → `save_resume_draft_edit`。每个提交模块含 `key,type,label,content`，条目与子项使用稳定且唯一的 ID；未提交模块保留，新 key 追加，已有模块不能改变类型。预览展示规范化后的实际值，保存需相同提案、`previewToken` 和 `idempotencyKey`。发布使用下节的版本工具；现有发布版和投递快照保持稳定。 |
+| 修改简历草稿 | `get_resume_draft_context` 提供全部模块与 `moduleSchema` → `preview_resume_draft_edit({resumeId,expectedRevision,title?,modules})` → `save_resume_draft_edit`。每个提交模块含 `key,type,label,content`，条目与子项使用稳定且唯一的 ID；未提交模块保留，新 key 追加，已有模块不能改变类型。预览展示规范化后的实际值，保存需相同提案、`previewToken` 和 `idempotencyKey`。发布使用[版本工具](#简历交付知识整理与证据)；现有发布版和投递快照保持稳定。 |
 | 求职辅助工具 | `get_career_workflow_context({source})` 提供来源、规则和对应的 `resultSchema` → `save_career_result({source,expectedRevision,result,idempotencyKey})`。支持 `defense`、`defense-drill`、`gap`、`salary-create`、`salary-turn`、`salary-finalize` 六种流程，具体字段由工具输入契约列出。排雷引用须匹配原文；薪资开场评分固定为 5，终局点评只能引用真实候选人回合。 |
 | 发现与完整回读 | `list_intros`、`list_jd_portraits`、`list_interview_series` 支持 `q,limit,cursor`，介绍与系列还可按 `resumeId` 筛选；`list_bank_directions` 返回方向和题数。`list_career_records({kind,q?,limit?,cursor?})` 的 kind 为 `resume_defense`、`career_gap_remedy` 、`salary_negotiation` 或 `jargon_decoding`，完整记录用 `get_career_record({kind,id,...分页参数})` 读取，原始 JSON 文本保持原样。 |
 
@@ -272,7 +272,7 @@ node scripts/mcp.mjs config codex training
 
 ## 接入、恢复与并发协作
 
-设置页的 **MCP 接入向导** 检查 Node/SQLite、入口与依赖、数据目录权限、Chromium 和本地 OCR 文件，复用 CLI 的五种权限预设生成 JSON 或 Codex TOML。配置不含模型密钥，不会自动修改 Host。诊断中的 Chromium/OCR 文件存在不等于实际导出或识别成功。按页面步骤连接后，调用 `get_mcp_status` 并比对 `workspaceBinding`；该值绑定本机数据库实例和恢复世代，仅用于核对，不能作为认证凭证。Windows 与 WSL 使用各自的原生 Node、路径与依赖。
+设置页的 **MCP 接入向导** 检查 Node、SQLite、入口及依赖、数据目录权限、Chromium 和本地 OCR 文件，通过权限预设生成 JSON 或 Codex TOML。配置不含模型密钥，不会自动修改 Host。连接后可使用 `get_mcp_status` 的 `workspaceBinding` 核对与网页是否使用同一数据库实例及恢复世代。Windows 与 WSL 使用各自的原生 Node、路径与依赖。
 
 ### 持久化整条工作流
 
@@ -296,7 +296,7 @@ import { importedResumePlan } from "./examples/mcp/import-workflow.mjs";
 const store = openWorkflowStore(absoluteJournalPath); // Agent 私有的独立文件
 const client = await ResumeLifeClient.connect({ dataDirectory: absoluteDataDirectory, preset: "authoring" });
 try {
-  const plan = importedResumePlan({ id: "import-reviewed-20261126", filename: "resume.txt", bytes: originalBytes, result: reviewedStructuredResume });
+  const plan = importedResumePlan({ id: "import-reviewed-resume", filename: "resume.txt", bytes: originalBytes, result: reviewedStructuredResume });
   const outcome = await client.runWorkflow(plan, { store });
   // 再次执行同一 plan 会恢复上传、提取任务、预览及正式保存的原回执。
   console.log(outcome.status, outcome.results.saved);
@@ -313,7 +313,7 @@ try {
 
 ### 三方比较与重新预览
 
-新增 `preview_resume_draft_rebase`、`preview_application_rebase`、`preview_application_edit`、`save_application_edit`。工具目录中的 `resume-conflict-resolution` 和 `application-conflict-resolution` 给出可绑定的完整顺序：
+简历和投递的合并使用 `preview_resume_draft_rebase` 与 `preview_application_rebase`。投递保存使用 `preview_application_edit` 和 `save_application_edit`。`get_workflow_catalog` 中的 `resume-conflict-resolution` 和 `application-conflict-resolution` 提供参数与步骤。
 
 1. 编辑前读取来源 revision，以 `mode:"capture"` 保存服务端 base，取得 `baseToken`。Base 使用既有缓存期限、容量与备份恢复规则；客户端不能自行提供原始正文冒充 base。
 2. 使用同一 `baseToken` 和 `mode:"rebase"` 提交 `proposed`，完整读取 `original/proposed/current`、`conflicts`、`safeProposal`、`blockers` 和 `prepared`。未冲突字段保留双方变化；模块与条目按稳定 key/ID 比较，缺失、删除、排序和类型变化分别处理。
@@ -334,13 +334,13 @@ try {
 
 ### 实际任务进度
 
-`get_mcp_job`/列表条目增加 `progress:{phase,completed,total,unit,updatedAt}`、`elapsedMs`、`lastHeartbeatAt`。阶段包括 starting、waiting_resource、reading、parsing、rendering、packaging、committing、succeeded；数量来自实际读取文件、识别页或生成字节，`total:null` 表示总量未知，不估算百分比。阶段切换后单位和数量可变化；OCR 页数按当前识别批次统计。旧 v13 任务或恢复后没有进度时为 null。
+`get_mcp_job` 和列表条目返回 `progress:{phase,completed,total,unit,updatedAt}`、`elapsedMs` 和 `lastHeartbeatAt`。进度来自实际读取、识别或生成。阶段变化时单位和数量可变，OCR 页数按当前识别批次统计。总量未知时 `total:null`，无可用进度时 `progress:null`。
 
 `waiting_resource` 表示持久任务正在等待本机资源名额；`running` 表示任务仍在执行，不能据此推断即将完成。心跳与最后进度是两个时间；进程退出、租约到期或超时后按已有规则恢复已提交结果或标记中断。取消等待中的任务不会进入执行器。`get_mcp_status` 汇总已授权任务、有效租约和缓存容量；设置页显示本应用摘要并可刷新，不把该摘要当作 Host 握手成功。
 
 ### 检索快照
 
-分页检索使用 WAL 只读快照，首屏即返回精确总数，续页通过键集游标只返回有界记录。同查询的分领域计数和少量候选 ID 在进程内缓存 60 秒，最多 128 项，不缓存正文。已知为空的领域不会再取页；只有索引覆盖全部可搜索字段时才用它筛选候选，短词、未覆盖字段及高命中查询仍可扫描。相关授权领域的任何写入都会使旧游标失效，即使修改的记录不匹配关键词。未授权领域不参与查询或令牌，独立数据库及恢复世代也不能复用游标。实测首屏延迟与适用范围见 [检索基准](MCP-SEARCH-BENCHMARK.md)。
+分页检索使用 WAL 只读快照，首屏即返回精确总数，续页通过键集游标只返回有界记录。同查询的分领域计数和少量候选 ID 在进程内缓存 60 秒，最多 128 项，不缓存正文。已知为空的领域不会再取页；只有索引覆盖全部可搜索字段时才用它筛选候选，短词、未覆盖字段及高命中查询仍可扫描。相关授权领域的任何写入都会使旧游标失效，即使修改的记录不匹配关键词。未授权领域不参与查询或令牌，独立数据库及恢复世代也不能复用游标。可用 [检索基准](MCP-SEARCH-BENCHMARK.md) 检查分页和并发行为并测量当前版本。
 
 ## 长任务、文件导入与维护
 
@@ -404,7 +404,7 @@ try {
 | `RESUME_LIFE_MCP_CACHE_TTL_HOURS` | 168 小时 | 新条目保留 1–8760 小时，其他进程读取或清理时沿用创建者的期限 |
 | `RESUME_LIFE_MCP_CACHE_MAX_BYTES` | 268435456（256 MiB） | 1 MiB–4 GiB |
 
-旧缓存缺少逐条 TTL 记录。升级时，首次打开数据库的进程会持久化遗留缓存策略，默认 168 小时，后续进程沿用该值。曾配置自定义 TTL 的部署应让首次升级进程沿用原配置。已有 v16 数据库缺少该策略时也会补齐，旧条目的创建时间继续用于计算到期时间。
+缺少逐条 TTL 的缓存按原创建时间和数据库保存的兼容策略到期。升级时由首次打开数据库的进程记录该策略。曾自定义 TTL 的部署应先用原配置启动该进程。
 
 产物、批次/采集/提取正文、任务结果和上传块共用容量预算，并限制缓存条目数；容量不足时拒绝新缓存。用 `preview_mcp_cache_cleanup({limit?})` 查看候选，再以相同 `limit` 和 `previewToken` 调用 `cleanup_mcp_cache`。预览变化需重读，运行中任务保留；符合文件名规则的孤立产物经过一小时宽限后可回收。正式资料、证据历史、业务头像和防重墓碑不属于可清理缓存。删除缓存块不保证 SQLite 文件立即缩小。
 
@@ -424,7 +424,7 @@ try {
 
 ## 返回结构与错误处理
 
-全部 171 个工具声明具体 `outputSchema`，包括分页条目、业务字段、不同草稿类型的结果和恢复状态，成功响应在服务端按对应 schema 校验。JSON schema 用 `oneOf` 约束互斥的成功/失败结构：成功必须包含 `data`，失败必须包含 `error`。输出 ID 使用安全整数约束，兼容历史备份中的零或负数 ID。成功时 `structuredContent` 包含：
+每个工具声明具体 `outputSchema`，包括分页条目、业务字段、不同草稿类型的结果和恢复状态，成功响应在服务端按对应 schema 校验。JSON schema 用 `oneOf` 约束互斥的成功/失败结构：成功必须包含 `data`，失败必须包含 `error`。输出 ID 使用安全整数约束，兼容历史备份中的零或负数 ID。成功时 `structuredContent` 包含：
 
 ```json
 {"ok":true,"data":{"items":[],"nextCursor":null},"meta":{"requestId":"...","durationMs":3}}
@@ -454,7 +454,7 @@ try {
 
 完整读取例子：先调用 `read_record_section({kind:"project_material",id:1})`；之后使用返回的 `nextOffset` 与 `revision` 调用 `{kind:"project_material",id:1,offset:nextOffset,expectedRevision:revision}`。直到 `nextOffset=null`，拼接所有 `text` 后解析 JSON。每段默认 4000 UTF-16 单位；边界遇到代理对时最多多返回 1 单位，避免拆分字符；资料变化或数据恢复后令牌失效，需从头读取。支持的 `kind` 以工具 schema 为准，仅允许固定业务类型，不接受 SQL、表名、文件路径。项目材料会返回与网页一致的、经过正文校验的 DOCX `tableProvenance`：字段缺省表示来源未知，`markers: []` 表示已确认无表格标签；仅变更标记也会使旧令牌失效。简历可附带 `versionId`；临时草稿的 `payload` 是经过校验的模型原始 JSON，生成响应的 `result` 为应用使用的规范化格式。
 
-创建工具要求 8–128 位的 `idempotencyKey`（字母、数字、`._:-`）。创建投递、待办或轮次首次成功和同参数重试均只返回 `{ "id": … }`，不会回显此后编辑的内容。详情须另用相应的读取工具；下一次写入需要的投递修订令牌取自 `get_application`。相同工具内，同一键配不同参数会冲突。回执与业务创建在同一事务提交，跨进程与重启有效；删除或数据恢复后旧键不能再次创建。添加待办/安排面试还要求最新 `application.revision`；重试使用原参数，新的操作应重新读取并更换键。`dueTime`、`interview_time` 接受带时区 ISO 时间，如 `2026-12-01T10:00:00+08:00`。
+创建投递、待办或轮次需要 8–128 位的 `idempotencyKey`（字母、数字、`._:-`）。首次成功和同参数重试均返回 `{id}`。回执与创建同事务提交，跨进程及重启有效，同一工具的同键不同参数返回冲突。删除或恢复后旧键仍会阻止再次创建。添加待办与安排面试使用 `get_application` 读到的最新 `application.revision`，重试使用原参数与原键，新操作先重新读取并生成新键。`dueTime` 和 `interview_time` 使用带时区的 ISO 时间（`YYYY-MM-DDTHH:mm:ss±HH:mm`）。
 
 准备计划先用 `get_preparation_plan({applicationId})` 取得 `revision` 和 `contextKey`，再调用 `generate_preparation_plan({applicationId,expectedRevision:revision,contextKey})`。同岗位上下文刷新会保留手动完成项；JD、绑定简历版本等上下文改变时重新建立进度。生成后的手动步骤仍使用 `set_preparation_step`。
 
@@ -523,9 +523,7 @@ AI 工作流：
 
 `list_mcp_operations` 可组合 `requestId`（响应 `meta.requestId`）、`tool`、`targetId`、`status`（`success`/`error`）与 `errorCode` 筛选，继续使用 `limit`/`cursor` 分页。生成的 `idempotencyKey` 是工作流恢复编号；`meta.requestId` 是每次工具调用的排障编号，两者用途不同。
 
-数据库结构为 v18，完整旧库 v1–v17 校验后原子迁移，保留业务、旧草稿和请求墓碑。新缓存按创建进程配置的 TTL 到期；旧缓存沿用原创建时间，保留期由首次打开升级后数据库的进程持久化，默认 168 小时。曾自定义 TTL 的部署应先让带原配置的进程完成升级，再启动其他 Web 或 MCP 进程。升级不补造旧任务的正式记录关联或历史请求的生成阶段。
-
-所有 `mcp_*` 表均为本机运行状态，不导出；证据版本原文、材料修改前后快照和私有头像随业务备份恢复。备份兼容 v1–v18，旧备份缺少的证据历史保持为空。恢复事务清空临时正文、批次结果及其分块、任务载荷和上传块，移除租约、旧任务进度及记录关联；任务与回执保留元数据并由数据世代变化标记失效。失败时数据库变更一并回滚。升级后重启网页和 MCP 进程。
+升级后重启网页和 MCP 进程。数据库版本、升级范围、随备份保存的业务数据及恢复对本机 MCP 任务和缓存的影响见[数据库与备份兼容](API.md#数据库与备份兼容)。曾配置自定义缓存 TTL 的部署应使用上文的兼容策略。
 
 ```sh
 npm run test:mcp
@@ -539,9 +537,9 @@ npm run benchmark:mcp
 
 MCP 集成测试使用临时数据库和真实 stdio 子进程，覆盖不同工作目录启动、协议输出、白名单、网页/MCP 冲突、跨进程生成认领与重启恢复、完整读取、草稿保存和取消/超时。AI 使用模拟模型响应，不产生真实模型费用。推送任意 Git tag 时，GitHub Actions 会触发 `Release checks` 和 `MCP checks`。`MCP checks` 在 Windows 和 Linux 上运行，也支持手动触发。
 
-`check:mcp:codex` 使用已安装的 Codex CLI，通过隔离配置和数据目录启动实际 app-server；从项目外验证 104 个默认只读工具、168 个协作工具、互斥输出契约及准备、资料创作、训练和求职工具流程。重连后重放原题作答、复习、内容保存及面试回合，核对并完成原场次；通过生产流式备份/恢复，确认旧创建键、草稿请求、新增保存请求和修订令牌失效，正式复盘、三轮面试报告、谈薪、诊断采纳、发布版本、题库及代码证据仍可读。新增流程覆盖排版、历史分支、Markdown/DOCX、分类、黑话、作品集 ZIP、文件导入、模板头像、持久任务、仓库增量更新及分页检索；重连重放同一批回执，恢复后旧批次结果和文件产物失效。Windows 可用 `RESUME_LIFE_CODEX_BIN` 指定 `codex.exe`。不修改用户客户端设置，不发起模型对话。
+`check:mcp:codex` 使用隔离配置和临时数据库启动实际 Codex app-server，验证工具权限、输出契约、业务工作流、重连及备份恢复。运行方式见 [Host 兼容性](MCP-COMPATIBILITY.md)。
 
-`benchmark:mcp` 在临时数据库中读取 608000 UTF-16 单位材料，同时执行 100 次带有效会话的网页 route 写入，再查询 5000 条操作记录中的目标请求；检查完整拼接和最终网页状态，报告写入 `.test-artifacts/mcp-benchmark.json`。检索的独立测量命令、口径及保留结果见 [MCP 检索基准](MCP-SEARCH-BENCHMARK.md)，开发机耗时不作为 CI 门槛。
+`benchmark:mcp` 使用临时数据库检查材料分段读取和网页写入能否并行完成。[检索基准](MCP-SEARCH-BENCHMARK.md)测量首屏与续页延迟，并核对完整结果和游标失效。
 
 ## Resources 与 Prompts
 

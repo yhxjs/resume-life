@@ -105,14 +105,6 @@ try {
   ].join("\n");
   if (process.argv.includes("--write")) fs.writeFileSync(destination, output);
   else assert.equal(fs.readFileSync(destination, "utf8").replaceAll("\r\n", "\n"), output, "MCP 能力契约文档已过期");
-  const docs = fs.readFileSync(path.join(root, "docs/MCP.md"), "utf8");
-  assert.ok(docs.includes(MCP_SERVER_VERSION) && docs.includes(String(tools.length) + " 个工具"), "MCP.md version/count mismatch");
-  assert.ok(docs.includes(counts.read + " 个只读、" + counts.write + " 个业务写入、" + counts.llm + " 个可选服务端模型工具"), "MCP.md permission counts mismatch");
-  for (const [name, preset] of Object.entries(mcpPresets)) {
-    assert.ok(docs.includes("| " + quote(name) + " | " + preset.tools.length + " |"), "MCP.md preset count mismatch: " + name);
-  }
-  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
-  assert.ok(readme.includes(counts.read + " 个只读工具、" + counts.write + " 个可选写工具和 " + counts.llm + " 个可选模型生成工具"), "README permission counts mismatch");
   console.log(JSON.stringify({ ok: true, tools: tools.length, workflows: flows.length, counts }));
 } finally {
   await client.close();

@@ -40,7 +40,7 @@
 
 | 场景 | 可以做什么 |
 | --- | --- |
-| 简历管理 | PDF / Word / 文本导入、结构化编辑、不可变发布版本与历史分叉、岗位诊断、脱敏导出 PDF / DOCX / Markdown |
+| 简历管理 | PDF / Word / 文本 / 图片导入、结构化编辑、不可变发布版本与历史分叉、岗位诊断、脱敏导出 PDF / DOCX / Markdown |
 | 样式工厂 | 内置与自定义模板、AI 样式生成、实时 A4 预览 |
 | 知识库 | 项目材料与仓库扫描、按文件/材料行定位原文、五维总结、增量对比与版本记录、摘取成果到简历 |
 | 模拟面试 | 基于 JD 与已发布简历动态出题、追问与评分；进阶三轮面试及跨轮总评 |
@@ -80,7 +80,7 @@ npx playwright install chromium
 npm run dev
 ```
 
-打开 [http://127.0.0.1:3714](http://127.0.0.1:3714)，初始化本机用户名和密码。首次启动会在 `data/` 创建数据库。
+打开 [http://127.0.0.1:3714](http://127.0.0.1:3714)，初始化本机用户名和密码。首次访问需要数据库的功能时会创建数据库。
 
 - **保管密钥**：生成 `.env.local` 的命令只执行一次，已有文件会拒绝覆盖。已有配置时，将独立生成的随机密钥填入 `RESUME_LIFE_SETTINGS_KEY`。重启时沿用同一密钥，并与数据库、备份分开保管。
 - **准备 OCR**：`setup:ocr` 首次从 jsDelivr 下载中英文语言包，校验大小与 SHA-256；识别时使用本地模型。CDN 不可达时可按 [OCR 下载与路径排障](docs/TROUBLESHOOTING.md#10-本地-ocr-语言包) 从官方 npm 获取同版本模型。准备与运行时须使用同一 OCR 目录。
@@ -105,7 +105,7 @@ npm start
 | 环境变量 | 用途 |
 | --- | --- |
 | `RESUME_LIFE_SETTINGS_KEY` | AI API Key 与代理密码的加密密钥；所有非测试运行保存凭证前必填，随机生成并在重启时保持一致 |
-| `RESUME_LIFE_DATA_DIR` | 数据库、头像与恢复前快照的绝对目录；默认 `<项目根目录>/data` |
+| `RESUME_LIFE_DATA_DIR` | 数据库、头像与恢复前快照目录，必须为绝对路径。Web 默认使用进程工作目录下的 `data/`，MCP 默认使用项目根目录下的 `data/`。从其他目录启动时请显式指定同一路径 |
 | `RESUME_LIFE_OCR_DATA_DIR` | OCR 模型的绝对目录；默认当前工作目录 |
 | `RESUME_LIFE_ALLOWED_HOSTS` | 额外允许的 Host，逗号分隔；本机使用通常留空 |
 | `RESUME_LIFE_SECURE_COOKIES` | HTTPS 反向代理部署时设为 `true`；本机 HTTP 留空 |
@@ -120,7 +120,7 @@ npm start
 - **AI 数据流向**：相关简历、JD、项目材料和作答会发送至你选择的模型服务。使用前确认服务的隐私政策、数据处理方式及调用费用。
 - **凭证保护**：数据库中的 API Key 和代理密码使用 `RESUME_LIFE_SETTINGS_KEY` 做 AES-256-GCM 加密；同时用操作系统权限保护数据目录。
 - **分享范围**：发布或分享前排除 `data/`、环境文件、上传头像、模型文件，以及含真实信息的截图与备份。
-- **MCP Agent 接入**：本机 stdio Server 提供 104 个只读工具、64 个可选写工具和 3 个可选模型生成工具。外部 Agent 可管理岗位准备、生成和修改自我介绍、归档项目总结、采纳诊断建议、调整简历排版、发布版本并导出 Markdown/PDF/DOCX、整理题库与分类、采集仓库证据、生成离线作品集、生成练习并作答复习、主持单场或三轮面试，以及开展简历防御、空档沟通和模拟谈薪。支持受限文件导入、自定义模板与头像、仓库增量证据与历史追溯、分页检索、持久任务与缓存维护；提供设置页接入向导、工作流 CLI 的暂停与恢复、简历/投递/材料/自我介绍三方合并、任务与缓存管理及五种权限预设。默认只读，外部协作不需要服务端模型凭证，详见 [MCP 接入](docs/MCP.md)。
+- **MCP Agent 接入**。本机 stdio 服务默认只读。启用对应权限后，Agent 可处理简历、投递、项目材料和面试等资料，以外部模型生成的内容可在确认后存档，无需在应用内配置同一个模型。设置页可生成接入配置和管理任务，工作流 CLI 支持暂停和恢复。配置见 [MCP 接入](docs/MCP.md)，工具和权限见 [MCP 能力契约](docs/MCP-TOOLS.md)。
 - **仓库扫描**：源码采集按白名单和预算过滤后发送至本机 CLI；CLI 在空临时目录运行，内置 Codex / Claude 模式关闭模型文件、命令和外部工具。支持配置并切换其他 CLI 或 SDK 包装脚本，详见 [自定义客户端](docs/CUSTOM-CLI.md)。自定义客户端需自行关闭工具调用；扫描前仍需清理业务秘密。内置 Codex 模式跳过用户自定义 model/provider 等配置，需要自定义服务时可使用自定义客户端、Claude CLI 或应用内 API；详见 [仓库扫描架构](docs/ARCHITECTURE.md#repo-scanner)。
 
 ### 备份与恢复
@@ -143,9 +143,9 @@ npm run check:page-coverage
 
 `check:release` 依次运行依赖审计、公开资产检查、单元测试、lint、类型检查、生产构建、构建追踪和 E2E。覆盖率门槛为行 85%、函数 78%、分支 77%；页面与布局报告须覆盖当前完整清单，行覆盖率至少 80%、文件命中率至少 90%，关键入口须命中。测试使用独立临时数据库，完整开发准备及单项命令见 [贡献指南](CONTRIBUTING.md)。
 
-`npm ci` 会执行固定哈希的 picomatch 安装期补丁，保留上游身份和许可证。`npm run audit:dependencies` 保存原始审计报告并核对补丁与精确政策。2026-11-18 的原始完整报告有 **14 个 high 开发依赖传播节点**，生产依赖为零；限时例外于 **2026-12-18 08:00（香港时间）**到期。新增公告、依赖图变化、哈希漂移或到期均会阻断，详情见 [安全政策](SECURITY.md)。
+`npm ci` 会安装 picomatch 安全补丁。`npm run audit:dependencies` 核对补丁与审计政策，并保存原始生产和完整依赖报告。例外的范围、到期日和阻断条件见[安全政策](SECURITY.md)。
 
-[GitHub Actions](https://github.com/yhxjs/resume-life/actions/workflows/check.yml) 在 Git tag 推送时运行 Linux 完整发布检查及 Windows 检查。验证状态以对应提交的实际运行结果为准。
+推送 Git 标签会触发 [Release checks](https://github.com/yhxjs/resume-life/actions/workflows/check.yml) 和 [MCP checks](https://github.com/yhxjs/resume-life/actions/workflows/mcp.yml)。两套工作流均在 Linux 和 Windows 上运行，结果以对应标签的运行记录为准。
 
 ## 文档
 

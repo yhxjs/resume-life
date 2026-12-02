@@ -4,14 +4,7 @@
 
 ## 1. 先看这三处
 
-1. 启动日志里的环境摘要：
-
-   ```
-   [server-info] {"level":"info","operation":"startup","context":{"node":"v24.21.0","platform":"win32"}}
-   [server-info] {"level":"info","operation":"db.open","context":{"resource":"existing-database","dataDirConfigured":true,"journalMode":"wal","dbVersion":5}}
-   ```
-
-   `resource` 为 `new-database` 表示这次启动新建了一个空库——通常意味着数据目录选错了（见第 2 节）。
+1. 在进程的启动日志中查找 `startup`，确认实际使用的 Node 版本和平台。打开数据库后，`db.open` 会记录数据库版本 `dbVersion`、日志模式 `journalMode` 及数据目录配置状态 `dataDirConfigured`。如果原本已有数据却看到 `resource=new-database`，请检查第 2 节的数据目录设置。
 
 2. 健康检查：
 
@@ -21,11 +14,11 @@
 
    返回 200 且 `db.journalMode` 为 `wal`、`db.storageWritable` 为 `true` 才算正常。返回 503 时响应体只有 `status`、`message`、`timestamp`、`requestId`，**不含 `db`**；用 `requestId` 去日志里搜同一条，查看固定的 `stage` 和 `errorCode`。
 
-   503 的三类常见根因与处置：
+   根据服务端日志和数据目录状态排查。
 
    - 日志 `stage=storage-write`：检查磁盘空间和服务账户对数据目录的写权限；`errorCode=ENOSPC` 表示磁盘写满，`EACCES` / `EPERM` / `EROFS` 可提示权限或只读文件系统。清理 `data/backups/` 里的旧快照（见第 4 节的轮转目录）或其他大文件、检查磁盘配额后重试；数据目录在只读挂载点上时，把 `RESUME_LIFE_DATA_DIR` 指到可写位置。未识别的系统错误仍可能为 `unknown`，需结合操作系统检查。
    - 日志 `stage=database-wal`：检查 WAL 是否可用（常见于把数据目录放到网络盘或不支持 WAL 的文件系统）；停服后把数据目录迁回本地磁盘，重启即可重新以 WAL 打开；启动日志里也会有一条 `db.journalMode`（`wal-not-active`）的 warn 可供确认。失败响应没有 `db.journalMode`，不要从 503 JSON 中寻找该字段。
-  - 数据库文件本身不可写（被其他进程占用或权限变化）：关闭占用进程、修复权限后重启；Windows 下注意杀毒/同步软件的文件锁。
+   - 数据库文件本身不可写（被其他进程占用或权限变化）：关闭占用进程、修复权限后重启；Windows 下注意杀毒/同步软件的文件锁。
    - 认证和模型预算还会使用同目录的 `process-budgets.db`、`-wal` 和 `-shm` 文件，它们也必须允许服务账户读写。
 
 3. 出错日志。服务端异常统一是 `[server-error] {...}` 单行 JSON：
@@ -91,25 +84,23 @@
 
 数据库升级与备份恢复都会校验完整结构，损坏的来源记录整份拒绝。当前版本、兼容范围与旧格式资料的处理规则见 [数据库与备份兼容](API.md#数据库与备份兼容)。
 
-旧缓存沿用原创建时间，保留期由首次打开升级后数据库的进程持久化，默认 168 小时。曾自定义 TTL 的部署应先让带原配置的进程完成升级，再启动其他 Web 或 MCP 进程。本机谈薪、简历创建和导入来源回执不导出，恢复时清除并切换数据世代。
-
-本机 MCP 的所有 `mcp_*` 表不进入用户业务备份。升级保留已有草稿、创建回执和请求墓碑，不补造历史生成阶段。恢复后保留防重墓碑，清除临时草稿、生成响应缓存及批量结果；旧文件产物因世代改变不可继续读取，恢复失败一并回滚。升级代码后重启网页和 MCP 进程。可用 `get_mcp_status`、`get_ai_generation_request` 及响应 `meta.requestId` 对应的操作记录定位异常，详见 [MCP 接入](MCP.md)。
+升级后重启 Web 和 MCP 进程。可用 `get_mcp_status`、`get_ai_generation_request` 及响应中的 `meta.requestId` 定位 MCP 异常。旧缓存的保留规则与排查入口见 [MCP 接入](MCP.md#操作记录升级与验证)。
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | 提示密码至少 12 个字符 | 备份密码长度下限 | 换更长的密码；密码无法找回，也不要写进脚本历史 |
-| 拒绝 JSON 文件 | 只接受首版 `.rlbackup` 加密容器 | 在设置页导出 `.rlbackup` 文件，并使用导出时的密码恢复 |
-| 恢复被拒并提示版本不符 | 当前接受 manifest `1.0.0`、加密头 `1` 和数据库结构版本 `1` 至 `18` 的完整业务备份；三个版本号分别描述容器格式、加密封装和数据库结构 | 使用完整加密备份；v1 至 v17 业务备份可恢复到 v18，旧版本缺少的复盘来源快照、材料表格来源、岗位准备清单、题目图谱、补充笔记与仓库证据历史保持为空，本机创建回执不迁入，其他格式仍不自动转换 |
+| 拒绝 JSON 文件 | 恢复需要 `.rlbackup` 加密容器 | 在设置页导出 `.rlbackup` 文件并用原密码恢复 |
+| 恢复被拒并提示版本不符 | 加密封装、备份清单或数据库结构不在支持范围内 | 核对 [数据库与备份兼容](API.md#数据库与备份兼容) |
 | 恢复失败且原数据未变 | 校验在系统临时目录中的隔离 SQLite 数据库与文件暂存区完成，失败不触碰现库 | 检查临时目录权限与可用空间，或换完整备份文件；库内数据完好 |
 | 提示快照目录不可写 | 恢复前必须成功创建灾备快照 | 修复 `data/backups` 权限或磁盘空间后重试 |
 | 提示「头像文件不完整」或「分块长度与清单不符」 | 备份文件被截断或传输损坏，`file` 记录与 manifest 里的清单对不上 | 换一份完整的备份文件重试；不要手工裁剪容器内容 |
 | 头像无法读取 | 已引用头像的私有文件缺失或不可读 | 核对 `data/uploads/` 权限，必要时重新上传头像；本机头像 URL 只接受 `/api/uploads/…` |
 
-备份容器只携带数据库引用的 `data/uploads/` 头像文件（1 MiB 分块、随密文加密），恢复时先写文件再换数据，因此不会出现「库里有指针但文件不存在」。恢复会隔离新数据库不再引用的本机头像，提交成功后清理，失败时放回；若备份里某张已引用头像缺失分块，整次恢复会被拒绝，而不是静默恢复出半张图。
+备份携带可读取的、被简历引用的 `data/uploads/` 头像。备份清单中登记的头像必须通过完整性校验，并在数据库事务提交前写入。恢复会隔离目标库不再引用的本机头像，提交后清理，失败时放回。导出前已缺失的头像无法从备份补回。
 
 每次恢复前都会创建 SQLite 灾备快照，并把当时可读取的已引用头像保存到同名的 `.uploads` 目录。最多保留 5 份，数据库与头像的合计预算为 `max(数据库文件大小 × 3, 256 MiB)`；超预算时会先清理最旧的整份快照。原本已丢失的头像无法由快照补回。
 
-恢复头像会在 `data/uploads/.restore-<UUID>/` 先保存旧文件副本、新文件与持久清单；同一个恢复标记随数据库事务提交。若恢复期间进程被直接终止，下次打开数据库时会在写锁内核对标记：未提交则还原旧头像，已提交则清理暂存。再次恢复也会先完成上一次的补偿，补偿过程中再次退出可继续重试。清单或副本损坏时会停止打开数据库，保留目录和灾备快照供手动回退，不要自行删除这些恢复目录。已覆盖进程硬退出场景；Windows 文件内容会强制落盘，但 Node 不支持在该平台同步目录，真实掉电后的磁盘元数据持久性仍取决于文件系统。
+恢复头像会在 `data/uploads/.restore-<UUID>/` 保存旧文件副本、新文件与清单。恢复标记随数据库事务提交。若进程在恢复期间退出，下次打开数据库时会检查标记并还原未提交的头像改动，或清理已提交任务的暂存文件。清单或副本损坏时会停止打开数据库，保留目录和快照供手动回退。Windows 会同步文件内容，掉电后的目录元数据持久性仍取决于文件系统。
 
 恢复时解密数据会短暂写入系统临时目录的 `resume-life-restore-*`，其中可能包含简历、联系方式和 API Key。POSIX 下暂存目录为 `0700`，owner、staging SQLite 和头像分块为 `0600`；正常完成时目录立即删除。若进程异常退出，应用下次启动及之后每小时会清理创建超过 24 小时、所属进程已退出且身份核对通过的目录。无法核对所有者身份的目录不会自动删除；确认没有服务仍在使用后，再手动检查并清理。
 
@@ -166,28 +157,15 @@ try {
 - **响应超过字节上限**：每次 SSE 请求的响应体按 fetch 解压后交付的字节累计，上限为 8 MiB；读取到导致越界的数据块后整块拒绝。可见正文最多 2 MiB，单个 SSE 事件按换行规范化后的 UTF-8 计算最多 256 KiB，非流式响应体仍最多 2 MiB。推理字段、重复元数据、未知事件与心跳都消耗 SSE 响应体预算，所以正文很短也可能触限。该错误按协议失败记录，不自动重试；字节限制与输出 token 预算、超时各自独立。
 - **499**：请求已被取消（用户离开页面或点了取消）。属于正常路径，不是故障。
 - **模型列表拉取失败**：`POST /api/settings/models` 对上游失败返回 502，与「配置无效」的 400 区分开。
-- **用量看板的历史范围**：调用计量日志只保留最近 180 天，更早的记录会在每天首次调用时自动清理（清理会记一条 `llm.metering.pruned`）。需要长期留档请在清理前自行导出。
+- 每个 UTC 日首次成功写入调用计量后会清理超过 180 天的记录。有记录被删除时，日志中会出现 `llm.metering.pruned`。
 
 ## 6. 搜索变慢
 
-全局搜索仍以原有的 `LIKE '%关键词%'` 判断命中和排序，但对不少于 3 个 Unicode 字符、且不包含 `%`、`_`、反斜杠或双引号的关键词，先通过 SQLite FTS5 三元组索引筛出候选行，避免扫描所有长文本。较短的中文词和含转义字符的关键词保持原有的 `LIKE` 扫描，不会因为索引而漏搜。
+全局搜索使用 `LIKE` 确认匹配。查询至少包含 3 个 Unicode 码点且不含 `%`、`_`、反斜杠或双引号时，先通过 SQLite FTS5 三元组索引筛选候选。较短的查询和包含上述字符的查询使用 `LIKE` 扫描。
 
-应用已有的边界：
+每类最多返回 8 条结果，查询词截取前 100 个 UTF-16 代码单元。耗时达到 500 ms 时，可通过 `search.slow` 日志查看耗时和返回条数。搜索索引由数据库触发器同步，属于可重建的派生数据。短查询在大库中变慢时，可增加关键词长度以使用索引。
 
-- 每个分类 `LIMIT 8`，输入截断到 100 字符。
-- 查询耗时 ≥ 500 ms 时记录一条告警，便于判断是否已经触到上限：
-
-  ```
-  [server-warn] {"level":"warn","operation":"search.slow","requestId":"...","durationMs":1743,"context":{"queryLength":4,"thresholdMs":500,"resultCount":24}}
-  ```
-
-- **可用性**：运行环境需满足仓库规定的 Node 24.21.0 及其 SQLite FTS5；较旧的 Node 23.x 不受支持。
-- **同步方式**：八张被搜索的业务表各自通过数据库触发器维护派生索引，首次启动时会为旧库回填。备份格式和数据库版本保持不变；备份恢复会自动更新索引，缺失的索引可在下次启动时重建。
-- **限制**：不足 3 字的查询不能使用三元组索引；`LIKE` 的 `ESCAPE` 子句也不能走该索引，所以 `%`、`_`、反斜杠和双引号查询使用原查询。仍应关注 `search.slow`，尤其是大量短词搜索。
-
-每类结果仍限制 8 条，输入仍截断到 100 字符。
-
-`/api/review` 的复盘聚合按作答主键分批读取并累计统计，已评分作答超过 10000 条时仍会全部计入。
+复盘看板对练习和模拟面试各纳入最近 10,000 条有效已评分作答。超出时页面提示统计范围，原记录保留。
 
 ## 7. 端口与访问范围
 
@@ -234,14 +212,12 @@ node --experimental-sqlite node_modules/next/dist/bin/next start --hostname 127.
 
 ### 文件解析的沙箱与超时
 
-解析 PDF / Word 都不会阻塞主进程：两者都在受限沙箱里跑，超时或崩溃只影响那一次导入。
+PDF 文本提取在独立子进程运行，Word 文本提取在独立 Worker 运行。两者使用独立的超时和堆内存上限。
 
 | 类型 | 沙箱 | 上限 |
 | --- | --- | --- |
 | PDF | 独立子进程 | 10 秒 / 堆内存 512 MiB |
 | Word（docx） | 独立 Worker | 10 秒 / 堆内存 128 MiB |
-
-PDF 之所以用子进程而不是 Worker：pdf-parse 在 Node 下走 pdfjs 的 legacy 构建，该构建加载进 `worker_threads` 会以约一半的概率让整个进程段错误（SIGSEGV），实测 pdfjs-dist 5.4.296 在 Node 23.1 与 24.21 上均可复现。
 
 超过上限时导入会失败并提示「文件内容无法解析」。若确认文件本身正常，通常是页数或嵌套结构过于复杂——把 PDF 拆小或另存为更简单的版本后重试。
 
@@ -269,7 +245,7 @@ npm audit --audit-level=high --registry=https://registry.npmjs.org
 
 部分 npm 镜像未实现审计接口，会返回 `404 NOT_IMPLEMENTED`；这表示检查未完成，不能视为没有漏洞。上面的命令直接使用官方审计接口。
 
-2026-11-18 的原始完整审计报告有 14 个 high 开发依赖传播节点，均源自 GHSA-fc5q-39xc-vjpf；生产依赖为零。上游尚无修复版。本项目保留同名 4.0.7，通过安装期固定哈希补丁和经批准的限时精确政策执行发布检查，详情见 [SECURITY.md](../SECURITY.md)。原始 npm audit 仍可能返回非零，不能把它的报告改称零漏洞。
+安装钩子会核对并修补锁定的 picomatch 副本。发布检查应用[安全政策](../SECURITY.md)中的限时例外，原始 npm 审计报告仍记录上游公告。
 
 日常与发布检查使用：
 
@@ -277,9 +253,9 @@ npm audit --audit-level=high --registry=https://registry.npmjs.org
 npm run audit:dependencies
 ```
 
-报告保存在 `.test-artifacts/dependency-audit/`。若跳过了安装脚本，先执行 `node scripts/patch-picomatch.mjs`，再运行 `npm run check:dependency-security`。若提示版本、文件哈希或锁文件漂移，应确认完整安装并审查依赖变更；不能删掉门禁或改写政策来放行。到期后需验证正式修复或重新开展安全审查，当前政策不会自动延期。
+若跳过了安装脚本，先执行 `node scripts/patch-picomatch.mjs`，再运行 `npm run check:dependency-security`。若提示版本、文件哈希或锁文件不匹配，请确认依赖按锁文件完整安装并核查变更。例外的有效期及适用条件以 [安全政策](../SECURITY.md#依赖补丁与限时审计政策) 为准。
 
-不要使用 `npm audit fix --force` 自动降级 ESLint、Vitest 或 Next 配置；保持锁文件和 vendor 适配器，经过兼容验证后再采用上游更新。上述数量是当日快照，后续以实际报告为准。
+不要使用 `npm audit fix --force` 自动降级 ESLint、Vitest 或 Next 配置；保持锁文件和 vendor 适配器，经过兼容验证后再采用上游更新。
 
 ## 10. 本地 OCR 语言包
 
@@ -287,28 +263,13 @@ npm run audit:dependencies
 
 ### CDN 下载失败
 
-若出现 `fetch failed`、`ECONNRESET` 或超时，先检查能否访问脚本中指定的 jsDelivr 地址。无法访问 CDN、但可访问官方 npm registry 时，可以获取相同的 `@tesseract.js-data/eng@1.0.0` 和 `@tesseract.js-data/chi_sim@1.0.0` 包，提取固定模型并交给原准备函数校验。以下步骤在项目根目录执行，需要 Node.js、npm 和 `tar`。
+若无法访问 jsDelivr，但可以访问官方 npm registry，在项目外的临时目录下载相同版本的包。
 
 ```bash
-node -e "for (const language of ['eng', 'chi_sim']) require('node:fs').mkdirSync('.test-artifacts/ocr-download/' + language, { recursive: true })"
-npm pack "@tesseract.js-data/eng@1.0.0" --pack-destination .test-artifacts/ocr-download/eng --registry=https://registry.npmjs.org
-npm pack "@tesseract.js-data/chi_sim@1.0.0" --pack-destination .test-artifacts/ocr-download/chi_sim --registry=https://registry.npmjs.org
-tar -xzf .test-artifacts/ocr-download/eng/tesseract.js-data-eng-1.0.0.tgz -C .test-artifacts/ocr-download/eng package/4.0.0_best_int/eng.traineddata.gz
-tar -xzf .test-artifacts/ocr-download/chi_sim/tesseract.js-data-chi_sim-1.0.0.tgz -C .test-artifacts/ocr-download/chi_sim package/4.0.0_best_int/chi_sim.traineddata.gz
-node --input-type=module -e "
-import fs from 'node:fs';
-import { prepareOcrAssets } from './scripts/prepare-ocr.mjs';
-await prepareOcrAssets({ fetchImpl: async url => {
-  const language = new URL(url).pathname.match(/\/(eng|chi_sim)@1\.0\.0\//)?.[1];
-  if (!language) throw new Error('未审阅的 OCR 模型地址');
-  const filename = '.test-artifacts/ocr-download/' + language + '/package/4.0.0_best_int/' + language + '.traineddata.gz';
-  return new Response(fs.readFileSync(filename));
-} });
-"
-npm run setup:ocr
+npm pack "@tesseract.js-data/eng@1.0.0" "@tesseract.js-data/chi_sim@1.0.0" --registry=https://registry.npmjs.org
 ```
 
-最后一次 `setup:ocr` 应确认两份模型有效。原准备函数在全部模型大小与 SHA-256 通过后才写入，不修改版本、模型哈希或下载器，也不放宽校验。中间包保留在受忽略保护的 `.test-artifacts/`；模型与中间包均不应提交到仓库。
+分别从包内 `package/4.0.0_best_int/` 提取 `eng.traineddata.gz` 和 `chi_sim.traineddata.gz`。解压后，将两个 `.traineddata` 文件放入应用使用的 OCR 目录。回到项目根目录运行 `npm run setup:ocr` 校验，成功后再启动应用。
 
 ### 模型目录或初始化失败
 
