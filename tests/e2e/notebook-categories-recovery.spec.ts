@@ -63,7 +63,7 @@ for (const width of [390, 1280]) {
     } finally { await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题分类 ${width}px：坏读取可恢复，改名与删除未知结果只读核对且复习关联保留`, async ({ page, request }, testInfo) => {
+  test(`错题分类 ${width}px：坏读取可恢复，改名与删除未知结果只读核对且复习关联保留`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let badList = true; let patches = 0; let deletes = 0; let reads = 0; const pending = gate(); const reading = gate();
     try {
@@ -91,7 +91,7 @@ for (const width of [390, 1280]) {
       await manage.getByRole("button", { name: "保存", exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect(manage.getByRole("alert")).toContainText("合成分类核对失败"); await expect(input).toHaveValue(desired); await expect(manage.getByRole("button", { name: "完成", exact: true })).toBeDisabled(); expect(patches).toBe(1);
       const reread = manage.getByRole("button", { name: "重新读取分类状态", exact: true }); await reread.click(); await expect(manage.getByRole("alert")).toContainText("记录不符");
-      await page.screenshot({ path: testInfo.outputPath(`category-rename-unknown-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await reread.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await reading.promise; expect(reads).toBe(3); pending.release();
       const renamed = manage.getByRole("listitem").filter({ has: page.getByText(desired.trim(), { exact: true }) }); await expect(renamed).toBeVisible(); expect(patches).toBe(1);
       await renamed.getByRole("button", { name: "删除", exact: true }).click(); const confirm = page.getByRole("dialog", { name: "删除分类", exact: true }); await expect(confirm).toContainText(`#${data.categoryId}`); await expect(confirm).toContainText("复习历史和求职准备关联继续保留");
@@ -104,7 +104,7 @@ for (const width of [390, 1280]) {
     } finally { pending.release(); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题分类 ${width}px：创建坏回包保留原稿，只读确认唯一名称后刷新，零重复创建`, async ({ page, request }, testInfo) => {
+  test(`错题分类 ${width}px：创建坏回包保留原稿，只读确认唯一名称后刷新，零重复创建`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let posts = 0; let recovering = false; let failRead = true;
     try {
       await seed(request, baseline.bytes); const name = "  新建分类 <T> &amp;  ";
@@ -117,13 +117,13 @@ for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 900 }); await page.goto("/notebook"); await page.getByRole("button", { name: "管理错题分类", exact: true }).click(); const manage = page.getByRole("dialog", { name: "管理分类", exact: true });
       const input = manage.getByRole("textbox", { name: "新分类名称", exact: true }); await input.fill(name); await manage.getByRole("button", { name: "新建", exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect(manage.getByRole("alert")).toContainText("分类操作结果尚未确认"); await expect(input).toHaveValue(name); await expect(manage.getByRole("button", { name: "新建", exact: true })).toBeDisabled(); expect(posts).toBe(1);
-      await page.screenshot({ path: testInfo.outputPath(`category-create-unknown-${width}.png`), animations: "disabled" }); failRead = false;
+      failRead = false;
       await manage.getByRole("button", { name: "重新读取分类状态", exact: true }).click(); await expect(input).toHaveValue(""); await expect(manage.getByText(name.trim(), { exact: true })).toBeVisible();
       expect(posts).toBe(1); const categories = await get(request, root); expect(categories.filter((category: { name: string }) => category.name === name.trim())).toHaveLength(1); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题分类 ${width}px：移动坏确认不清原选择，显式再保存后只读核对同一收藏`, async ({ page, request }, testInfo) => {
+  test(`错题分类 ${width}px：移动坏确认不清原选择，显式再保存后只读核对同一收藏`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let patches = 0; let reads = 0;
     try {
       const data = await seed(request, baseline.bytes); const endpoint = `/api/notebook/${data.entryId}`; const before = await get(request, endpoint); const review = await get(request, `/api/reviews/${data.cardId}`);
@@ -136,13 +136,12 @@ for (const width of [390, 1280]) {
       await dialog.getByRole("button", { name: "保存", exact: true }).click(); await expect(dialog.getByRole("alert")).toContainText("尚未符合本次操作"); await expect(target).toHaveAttribute("aria-pressed", "true"); expect(patches).toBe(1);
       expect(await get(request, endpoint)).toEqual(before); await dialog.getByRole("button", { name: "保存", exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect(dialog.getByRole("alert")).toContainText("记录不符"); await expect(target).toBeDisabled(); await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled(); expect(patches).toBe(2);
-      await page.screenshot({ path: testInfo.outputPath(`category-move-unknown-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "重新读取分类状态", exact: true }).click(); await expect(dialog).toHaveCount(0); expect(patches).toBe(2); expect(reads).toBe(3);
       expect(await get(request, endpoint)).toEqual({ ...before, category_id: data.categoryId + 1 }); expect(await get(request, `/api/reviews/${data.cardId}`)).toEqual(review); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题分类 ${width}px：行内创建与收藏双向互斥，输入法确认不触发创建`, async ({ page, request }, testInfo) => {
+  test(`错题分类 ${width}px：行内创建与收藏双向互斥，输入法确认不触发创建`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); const creating = gate(); const favoriting = gate(); let categoryPosts = 0; let notebookPosts = 0;
     try {
       const data = await seed(request, baseline.bytes); const name = "行内分类 <T> &amp;";
@@ -157,7 +156,7 @@ for (const width of [390, 1280]) {
       await input.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true }); expect(categoryPosts).toBe(0);
       await dialog.getByRole("button", { name: "创建", exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect.poll(() => categoryPosts).toBe(1); const favorite = dialog.getByRole("button", { name: "收藏", exact: true }); await expect(favorite).toBeDisabled(); await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled(); expect(notebookPosts).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath(`category-inline-wait-${width}.png`), animations: "disabled" }); creating.release();
+      creating.release();
       await expect(dialog.getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true"); await favorite.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await expect.poll(() => notebookPosts).toBe(1);
       await expect(dialog.getByRole("button", { name: "+ 新建分类", exact: true })).toBeDisabled(); await expect(dialog.getByRole("button", { name, exact: true })).toBeDisabled(); favoriting.release();
       await expect(dialog).toHaveCount(0); await expect(page.getByRole("button", { name: "取消收藏", exact: true })).toBeVisible(); expect(categoryPosts).toBe(1); expect(notebookPosts).toBe(1);

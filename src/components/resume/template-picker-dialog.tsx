@@ -105,16 +105,6 @@ function TemplateCard({
   );
 }
 
-/**
- * 模板选择弹窗（参照 JadeAI 的全屏磨砂玻璃模态）。
- *
- * 从 template-picker.tsx 拆出来：选择器本身只负责「触发按钮 + 当前模板摘要」，
- * 而弹窗自带一套互不相干的状态（渐隐对比、分类页签、搜索词、焦点围栏），
- * 两者挤在一个组件里时，读触发按钮的逻辑得先翻过整个弹窗的 JSX。
- *
- * 挂载到 document.body 而非就地渲染：层级取 z-[9999]，避免被父级 stacking
- * context 穿透遮挡（编辑器侧栏、打印预览容器都建立过自己的层叠上下文）。
- */
 const emptySubscribe = () => () => {};
 
 export function TemplatePickerDialog({
@@ -159,6 +149,7 @@ export function TemplatePickerDialog({
 
   if (!isClient) return null;
 
+  // 将弹窗挂到 body，避免编辑器侧栏和打印预览的层叠上下文遮挡它。
   return createPortal(
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 md:p-8"
@@ -336,7 +327,7 @@ export function TemplatePickerDialog({
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface/60 px-5 py-3 sm:px-6">
           <div className="flex items-center gap-2 text-xs">
             <span className="text-faint">当前应用模板：</span>
-            <span className="font-semibold text-ink">{currentMeta.label}</span>
+            <output aria-label="当前应用模板" className="font-semibold text-ink">{currentMeta.label}</output>
             {currentMeta.isCustom && (
               <span className="rounded bg-primary-soft px-1 text-[10px] text-primary">自定义</span>
             )}

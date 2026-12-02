@@ -276,10 +276,10 @@ export function ProjectMaterialsPanel({
         {displayedMaterials.length === 0 ? <p className="text-xs text-faint py-2">暂无材料，请在上栏导入你的第一篇技术设计文档。</p> : (
           <div className="space-y-2.5 max-h-80 overflow-y-auto">
             {displayedMaterials.map((material) => (
-              <div key={material.id} className="rounded-xl border border-line/80 bg-surface/30 p-3 text-xs transition-all hover:bg-card hover:border-primary/40">
+              <div key={material.id} role="group" aria-labelledby={`material-title-${material.id}`} className="rounded-xl border border-line/80 bg-surface/30 p-3 text-xs transition-all hover:bg-card hover:border-primary/40">
                 {retainedEditor?.id === material.id && <p className="mb-2 text-[11px] text-muted">当前编辑材料（未在本页列表中）</p>}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1"><div className="font-bold text-ink line-clamp-1">{material.title || "未命名文档"}</div><div className="mt-0.5 text-[10px] text-faint font-mono">{material.source === "file" ? `文件: ${material.filename}` : "纯文本"} · {material.content_length ?? material.content?.length ?? 0} 字</div></div>
+                  <div className="min-w-0 flex-1"><div id={`material-title-${material.id}`} className="font-bold text-ink line-clamp-1">{material.title || "未命名文档"}</div><div className="mt-0.5 text-[10px] text-faint font-mono">{material.source === "file" ? `文件: ${material.filename}` : "纯文本"} · {material.content_length ?? material.content?.length ?? 0} 字</div></div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button type="button" onClick={() => toggleMaterialExpanded(material)} className="text-primary hover:underline px-1 py-0.5">{expanded === material.id ? "收起" : "原文"}</button>
                     <button type="button" onClick={() => startEdit(material)} className="text-muted hover:text-ink px-1 py-0.5">编辑</button>

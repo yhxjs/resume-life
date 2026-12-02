@@ -15,7 +15,7 @@ async function ready(page: Page, kind: Kind) {
 }
 
 for (const width of [390, 1280]) for (const kind of ["local", "discard", "allow"] as const) {
-  test(`草稿确认 ${kind} ${width}px：离页清理、取消焦点及明确确认的实际范围`, async ({ page, request }, testInfo) => {
+  test(`草稿确认 ${kind} ${width}px：离页清理、取消焦点及明确确认的实际范围`, async ({ page, request }) => {
     const importKey = await importStorageKey(request);
     test.setTimeout(60_000); const before = await (await request.get("/api/resumes")).json(); let posts = 0; let savedId = 0;
     try {
@@ -52,7 +52,7 @@ for (const width of [390, 1280]) for (const kind of ["local", "discard", "allow"
       await trigger.click(); const dialog = page.getByRole("dialog", { name: title(kind), exact: true }); await dialog.getByRole("button", { name: "取消", exact: true }).click(); await expect(trigger).toBeFocused();
       await trigger.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); }); await page.keyboard.press("Escape"); await expect(dialog).toHaveCount(0); await expect(trigger).toBeFocused();
       expect(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }))).toEqual(storage); expect(posts).toBe(kind === "allow" ? 1 : 0);
-      await trigger.click(); await page.screenshot({ path: testInfo.outputPath(`draft-confirm-${kind}-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await trigger.click(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await dialog.getByRole("button", { name: kind === "local" ? "清除副本" : kind === "discard" ? "清除暂存" : "允许再次创建", exact: true }).click(); await expect(dialog).toHaveCount(0);
       if (kind === "local") {
         await expect(page.getByRole("status").filter({ hasText: "已清除本机脱敏规则" })).toBeVisible();

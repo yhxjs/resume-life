@@ -18,7 +18,7 @@ const result = {
 
 for (const width of [390, 1280]) {
   for (const { removed, timeout } of [true, false].flatMap(removed => [false, true].map(timeout => ({ removed, timeout })))) {
-    test(`空窗详情 ${width}px：长历史原稿与空白复制边界，${removed ? "真实删除" : "未执行删除"}，${timeout ? "408 超时" : "异常响应"}后核对`, async ({ page, request }, testInfo) => {
+    test(`空窗详情 ${width}px：长历史原稿与空白复制边界，${removed ? "真实删除" : "未执行删除"}，${timeout ? "408 超时" : "异常响应"}后核对`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
       let firstId = 0; const expectedRows: RowRecord[] = [];
@@ -69,7 +69,6 @@ for (const width of [390, 1280]) {
         const labelSize = await roleLabel.evaluate(element => ({ height: element.getBoundingClientRect().height, lineHeight: Number.parseFloat(getComputedStyle(element).lineHeight) }));
         expect(labelSize.height).toBeLessThanOrEqual(labelSize.lineHeight + 1);
         await roleLabel.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`gap-detail-metadata-${removed}-${width}.png`) });
         await expect(page.getByText("历史限定_8", { exact: true })).toBeVisible();
         await expect(page.getByText("保留历史建议_7", { exact: true })).toBeVisible();
         await page.getByRole("button", { name: /一键复制此话术/ }).click();
@@ -86,7 +85,7 @@ for (const width of [390, 1280]) {
           expect(stored).toEqual(expectedRows);
         });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: testInfo.outputPath(`gap-detail-history-${removed}-${width}.png`) });
+        await page.evaluate(() => window.scrollTo(0, 0));
         const remove = page.getByRole("button", { name: "删除报告", exact: true }); await remove.click();
         const dialog = page.getByRole("dialog", { name: "删除报告", exact: true });
         await expect(dialog).toContainText(`#${firstId}「${result.title}_0」`);
@@ -99,7 +98,6 @@ for (const width of [390, 1280]) {
         expect((await request.get(endpoint)).status()).toBe(removed ? 404 : 200);
         expect(await (await request.get(otherEndpoint)).json()).toEqual(other);
         await error.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`gap-detail-delete-unknown-${removed}-${width}.png`) });
         await page.getByRole("button", { name: "重新读取删除状态", exact: true }).click();
         if (!removed) {
           await expect(page.getByRole("alert").filter({ hasText: "记录目前仍存在" })).toBeVisible(); await expect(remove).toBeEnabled();

@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) for (const kind of ["report", "reverse"] as const) for (const damage of ["incomplete", "wrong-owner"] as const) {
-  test(`保存回执 ${width}px ${kind} ${damage}：实际保存后坏回包不冒充确认，只读恢复不重复生成`, async ({ page, request }, testInfo) => {
+  test(`保存回执 ${width}px ${kind} ${damage}：实际保存后坏回包不冒充确认，只读恢复不重复生成`, async ({ page, request }) => {
     test.setTimeout(75_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const question = "  如何核实接口 <T> &amp;\n尚未验证的验收范围？  ";
@@ -68,8 +68,6 @@ for (const width of [390, 1280]) for (const kind of ["report", "reverse"] as con
       else await expect(page.getByText(answer, { exact: true })).toBeVisible();
       if (damage === "wrong-owner") {
         await retry.scrollIntoViewIfNeeded();
-        const screenshot = { path: testInfo.outputPath(`receipt-unknown-${kind}-${width}.png`) };
-        if (kind === "reverse") await region.screenshot(screenshot); else await page.screenshot(screenshot);
       }
       await retry.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); });
       await expect(region.getByRole("alert")).toContainText("回执核对读取暂时失败"); await expect(retry).toBeEnabled();

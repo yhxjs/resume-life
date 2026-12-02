@@ -23,7 +23,7 @@ const originalRole = "Role_".repeat(40) + " C++ / C# <T>";
 
 for (const width of [390, 1280]) {
   for (const loseResponse of [false, true]) {
-    test(`空窗入口 ${width}px：等待保护四项材料，${loseResponse ? "已保存但完成 ID 损坏后核对历史" : "无效模型输出零存档后显式重试"}`, async ({ page, request }, testInfo) => {
+    test(`空窗入口 ${width}px：等待保护四项材料，${loseResponse ? "已保存但完成 ID 损坏后核对历史" : "无效模型输出零存档后显式重试"}`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
       const release = gate(); let calls = 0;
@@ -69,7 +69,6 @@ for (const width of [390, 1280]) {
         expect(writes).toBe(1);
         const waiting = page.getByRole("status").filter({ hasText: "正在整理沟通方案" }); await waiting.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`gap-generation-wait-${loseResponse}-${width}.png`) });
         release.release();
         const error = page.getByRole("alert", { name: "空窗方案生成状态", exact: true });
         await expect(error).toContainText(loseResponse ? "生成响应不完整" : "沟通方案解析失败");
@@ -78,7 +77,7 @@ for (const width of [390, 1280]) {
           const history = page.getByRole("group", { name: `空窗沟通报告 #${savedId}`, exact: true });
           await expect(history).toContainText(originalRole); await expect(history).toContainText(report.title);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`gap-generation-history-${width}.png`) });
+          await error.scrollIntoViewIfNeeded();
           await history.getByRole("link", { name: "查看报告", exact: true }).click();
         } else {
           expect(await (await request.get(endpoint)).json()).toEqual(before);
@@ -100,7 +99,7 @@ for (const width of [390, 1280]) {
     });
   }
 
-  test(`空窗列表删除 ${width}px：取消零写入，实际删除后坏响应与串记录只能只读核对，旧列表不能复活`, async ({ page, request }, testInfo) => {
+  test(`空窗列表删除 ${width}px：取消零写入，实际删除后坏响应与串记录只能只读核对，旧列表不能复活`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let calls = 0;
@@ -158,7 +157,6 @@ for (const width of [390, 1280]) {
       expect((await request.get(`${endpoint}/${ids[0]}`)).status()).toBe(404);
       expect(await (await request.get(`${endpoint}/${ids[1]}`)).json()).toEqual(second);
       await error.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`gap-delete-unknown-${width}.png`) });
       failList = true; await page.getByRole("button", { name: "重新读取删除状态", exact: true }).click();
       await expect(page.getByRole("alert").filter({ hasText: "合成列表失败" })).toBeVisible();
       await expect(page.getByRole("status").filter({ hasText: `已确认记录 #${ids[0]} 不存在` })).toBeVisible(); await expect(first).toHaveCount(0);

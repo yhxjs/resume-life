@@ -3,7 +3,7 @@ import type { NegotiationReport, SalaryNegotiationDetail } from "../../src/lib/s
 import { gate, mockApi } from "./synthetic-api";
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
-  test(`谈薪 ${viewport.width}px：未达成的结束、条件与开局评分边界`, async ({ page }, testInfo) => {
+  test(`谈薪 ${viewport.width}px：未达成的结束、条件与开局评分边界`, async ({ page }) => {
     await mockApi(page);
     const summary = "尚未达成；税前 CNY 月薪 30k × 12，奖金需审批，签字费尚未书面确认。";
     const supplement = "我只认可月薪；奖金、签字费仍待 HR 确认。";
@@ -83,6 +83,5 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 
     expect(turnsSent).toBe(0);
     expect(finalizations).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`salary-report-${viewport.width}.png`), fullPage: true });
   });
 }

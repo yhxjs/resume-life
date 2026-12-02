@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
-  test(`面试排期摘要 ${width}px：真实多轮按投递计数，分钟倒计时随页面时钟更新`, async ({ page, request }, testInfo) => {
+  test(`面试排期摘要 ${width}px：真实多轮按投递计数，分钟倒计时随页面时钟更新`, async ({ page, request }) => {
     const now = new Date(); let id = 0, statsReads = 0;
     const errors: string[] = [], writes: string[] = [];
     const company = "完整公司 <T> &amp; " + "连续长名称_".repeat(12);
@@ -23,23 +23,25 @@ for (const width of [390, 1280]) {
       });
       await page.clock.install({ time: now });
       await page.setViewportSize({ width, height: 900 }); await page.goto("/applications?view=funnel");
-      await page.screenshot({ path: testInfo.outputPath(`schedule-initial-${width}.png`) });
       const summary = page.getByRole("region", { name: /面试排期提醒/ });
       await expect(summary).toContainText("1 条投递");
       await expect(summary).toContainText("每条投递仅显示最近一次排期");
-      await expect(summary).toContainText("仅剩 20m");
-      await expect(page.getByRole("tab", { name: /日程日历/ }).locator("span").last()).toHaveText("1");
+      const countdown = summary.getByText("仅剩 20m", { exact: true });
+      await expect(countdown).toBeVisible();
+      const urgentColor = await countdown.evaluate(el => getComputedStyle(el).backgroundColor);
+      const calendarTab = page.getByRole("tab", { name: /日程日历/ });
+      await expect(calendarTab.getByText("1", { exact: true })).toBeVisible();
       await page.clock.fastForward(5 * 60_000);
       await expect(summary).toContainText("仅剩 15m");
       await page.clock.fastForward(16 * 60_000);
       await expect(summary).toContainText("已到排期时间");
       await expect(summary).not.toContainText("已结束");
-      await expect(summary.locator(".bg-danger")).toHaveCount(0);
-      await expect(page.getByRole("tab", { name: /日程日历/ }).locator(".animate-pulse")).toHaveCount(0);
+      await expect(summary.getByText("已到排期时间", { exact: true })).not.toHaveCSS("background-color", urgentColor);
+      await expect.poll(() => calendarTab.evaluate(el => el.getAnimations({ subtree: true })
+        .filter(animation => animation.effect?.getTiming().iterations === Infinity).length)).toBe(0);
       expect(statsReads).toBe(1); expect(writes).toEqual([]); expect(errors).toEqual([]);
       const name = summary.getByText(company, { exact: true });
       expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`schedule-elapsed-${width}.png`) });
       await summary.getByRole("link", { name: "查看完整日程", exact: true }).click();
       await expect(page.getByRole("tab", { name: /日程日历/ })).toHaveAttribute("aria-selected", "true");
       await page.getByRole("button", { name: /议程清单/ }).click();

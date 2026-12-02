@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { emptyReviewDashboardFixture, reviewDashboardFixture } from "../support/review-dashboard";
 
 for (const width of [390, 1280]) {
-  test(`复盘读取 ${width}px：坏成功回包页内恢复，不伪造零分或空记录`, async ({ page }, testInfo) => {
+  test(`复盘读取 ${width}px：坏成功回包页内恢复，不伪造零分或空记录`, async ({ page }) => {
     const data = reviewDashboardFixture();
     data.sessions[0]!.label += "完整原题字段".repeat(40);
     let reads = 0;
@@ -28,7 +28,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(/还没有已评分的作答记录/)).toHaveCount(0);
       await expect(page.getByRole("status", { name: "加载中…", exact: true })).toHaveCount(0);
       expect(reads).toBe(attempt);
-      if (attempt === 1) await page.screenshot({ path: testInfo.outputPath(`review-reading-error-${width}.png`) });
       await page.getByRole("button", { name: "重试加载", exact: true }).click();
       await expect.poll(() => reads).toBe(attempt + 1);
     }
@@ -40,7 +39,6 @@ for (const width of [390, 1280]) {
     await expect(details).toContainText(data.sessions[0]!.label);
     await expect(details).toContainText("旧时间字面量");
     await details.getByRole("listitem").first().scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`review-reading-recovered-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.reload();
     await expect(page.getByText(/还没有已评分的作答记录/)).toBeVisible();

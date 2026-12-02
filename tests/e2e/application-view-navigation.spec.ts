@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
   for (const [view, label] of [["calendar", "日程日历"], ["funnel", "全周期漏斗"]] as const) {
-    test(`投递视图直达 ${width}px ${view}：首屏与刷新后的选中项一致`, async ({ page }, testInfo) => {
+    test(`投递视图直达 ${width}px ${view}：首屏与刷新后的选中项一致`, async ({ page }) => {
       const writes: string[] = [], errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       page.on("request", req => { if (new URL(req.url()).pathname.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method())) writes.push(req.method()); });
@@ -10,12 +10,9 @@ for (const width of [390, 1280]) {
       const response = await page.goto(`/applications?view=${view}`);
       const initialHtml = await response!.text();
       const serverSelected = await page.evaluate(html => new DOMParser().parseFromString(html, "text/html").querySelector('[role="tab"][aria-selected="true"]')?.textContent, initialHtml);
-      await testInfo.attach("server-selected.txt", { body: serverSelected ?? "", contentType: "text/plain" });
       if (view === "funnel") await expect(page.getByRole("region", { name: "投递统计概览" })).toBeVisible();
       else await expect(page.getByRole("button", { name: /导出日历/ })).toBeVisible();
       const tabs = page.getByRole("tablist", { name: "求职看板视图切换" });
-      await testInfo.attach("initial-tabs.json", { body: JSON.stringify(await tabs.getByRole("tab").evaluateAll(elements => elements.map(el => ({ name: el.textContent, selected: el.getAttribute("aria-selected"), tabIndex: el.tabIndex })))), contentType: "application/json" });
-      await page.screenshot({ path: testInfo.outputPath(`application-${view}-${width}.png`) });
       await expect(tabs.getByRole("tab", { name: new RegExp(label) })).toHaveAttribute("aria-selected", "true");
       expect(serverSelected).toContain(label);
       await expect(tabs.getByRole("tab", { selected: true })).toHaveCount(1);

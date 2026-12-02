@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { PRESET_JARGONS, type JargonDecoderResult } from "../../src/lib/jargon-decoder";
 import { mockApi } from "./synthetic-api";
 
-test("速查不预评公司风险，手机端逐项查看和追加原话无需模型调用", async ({ page }, testInfo) => {
+test("速查不预评公司风险，手机端逐项查看和追加原话无需模型调用", async ({ page }) => {
   await mockApi(page);
   let generationCalls = 0;
   await page.route("**/api/tools/jargon-decodings**", async (route) => {
@@ -28,10 +28,9 @@ test("速查不预评公司风险，手机端逐项查看和追加原话无需�
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
   expect(generationCalls).toBe(0);
-  await page.screenshot({ path: testInfo.outputPath("jargon-presets-mobile.png"), fullPage: true });
 });
 
-test("报告手机端保留未知与原文解释，四维信号不转换为公司事实", async ({ page }, testInfo) => {
+test("报告手机端保留未知与原文解释，四维信号不转换为公司事实", async ({ page }) => {
   await mockApi(page);
   const result: JargonDecoderResult = {
     targetSummary: "合成岗位的值班约定", punchline: "核实值班与补偿，并补充未说明的支持条件", overallRiskScore: 75,
@@ -64,5 +63,4 @@ test("报告手机端保留未知与原文解释，四维信号不转换为公�
   await expect(page.getByText(result.items[0]!.hiddenMeaning, { exact: true })).toBeVisible();
   await expect(page.getByText(/风险可控|相对稳健|主营业务稳固|资源与支撑体系较健全/)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("jargon-report-mobile.png"), fullPage: true });
 });

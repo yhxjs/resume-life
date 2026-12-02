@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "./layout";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import type { ReviewDetail } from "../../src/lib/spaced-repetition-card-types";
 
@@ -41,15 +42,11 @@ async function prepare(page: Page) {
   await page.getByRole("textbox", { name: "本次回答" }).fill(draft);
   await page.getByRole("button", { name: "查看参考并自评" }).click(); await page.getByRole("button", { name: /基本掌握/ }).click();
 }
-async function capture(page: Page, testInfo: TestInfo, name: string) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath(name), fullPage: true });
-}
 
 for (const width of [390, 1280]) test.describe(`复习提交恢复 ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, timezoneId: "Asia/Tokyo" });
 
-  test("串题详情拒绝，实际保存后坏确认、503及串编号只能只读恢复", async ({ page, request }, testInfo) => {
+  test("串题详情拒绝，实际保存后坏确认、503及串编号只能只读恢复", async ({ page, request }) => {
     test.setTimeout(90_000); const seeded = await seed(request);
     try {
       const original = await (await request.get(`/api/notebook/${seeded.notebookId}`)).json(); const other = await getDetail(request, 2);
@@ -74,7 +71,7 @@ for (const width of [390, 1280]) test.describe(`复习提交恢复 ${width}px`, 
       await page.getByRole("button", { name: "保存本次复习" }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect(page.getByRole("button", { name: "重新读取保存状态" })).toBeVisible(); expect(posts).toBe(1);
       await expect(page.getByRole("textbox", { name: "本次回答" })).toHaveValue(draft); await expect(page.getByRole("textbox", { name: "本次回答" })).toBeDisabled();
-      await capture(page, testInfo, `review-unknown-${width}.png`);
+      await expectNoHorizontalOverflow(page);
       await page.getByRole("button", { name: "重新读取保存状态" }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect(page.getByRole("region", { name: "独立回忆复习" }).getByRole("alert")).toContainText("提交不符"); expect(receiptReads).toBe(2); expect(posts).toBe(1);
       await page.getByRole("button", { name: "重新读取保存状态" }).click(); await expect(page.getByText("本次复习已保存", { exact: true })).toBeVisible();
@@ -83,7 +80,7 @@ for (const width of [390, 1280]) test.describe(`复习提交恢复 ${width}px`, 
     } finally { await seeded.restore(); }
   });
 
-  test("404 后原提交稍后完成，显式同编号重试仍只计一次", async ({ page, request }, testInfo) => {
+  test("404 后原提交稍后完成，显式同编号重试仍只计一次", async ({ page, request }) => {
     test.setTimeout(90_000); const seeded = await seed(request);
     try {
       const bodies: Record<string, unknown>[] = [];
@@ -94,7 +91,7 @@ for (const width of [390, 1280]) test.describe(`复习提交恢复 ${width}px`, 
       });
       await page.goto("/reviews?card=1"); await prepare(page); await page.getByRole("button", { name: "保存本次复习" }).click();
       await expect(page.getByRole("button", { name: "重试同一提交" })).toBeVisible(); expect((await getDetail(request)).review_count).toBe(0);
-      await expect(page.getByRole("textbox", { name: "本次回答" })).toHaveValue(draft); await capture(page, testInfo, `review-missing-${width}.png`);
+      await expect(page.getByRole("textbox", { name: "本次回答" })).toHaveValue(draft); await expectNoHorizontalOverflow(page);
       // 模拟原在途提交在404读取之后到达，随后仍重放相同编号与正文。
       const delayed = await request.post("/api/reviews/1", { data: bodies[0] }); expect(delayed.status()).toBe(200);
       await page.getByRole("button", { name: "重试同一提交" }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
@@ -103,7 +100,7 @@ for (const width of [390, 1280]) test.describe(`复习提交恢复 ${width}px`, 
     } finally { await seeded.restore(); }
   });
 
-  test("25条历史的坏续页恢复，真实409保留原稿，重载后显式保存并读取完整新历史", async ({ page, request }, testInfo) => {
+  test("25条历史的坏续页恢复，真实409保留原稿，重载后显式保存并读取完整新历史", async ({ page, request }) => {
     test.setTimeout(90_000); const seeded = await seed(request);
     try {
       for (let index = 0; index < 25; index++) {
@@ -131,7 +128,7 @@ for (const width of [390, 1280]) test.describe(`复习提交恢复 ${width}px`, 
       const elsewhere = await request.post("/api/reviews/1", { data: { answer: "另一页面的新复习", grade: "easy", expected_review_count: 25, request_id: randomUUID(), time_zone: "Asia/Tokyo" } }); expect(elsewhere.status()).toBe(200);
       await page.getByRole("button", { name: "保存本次复习" }).click(); await expect(page.getByRole("button", { name: "重新加载最新进度" })).toBeVisible();
       failReload = true; await page.getByRole("button", { name: "重新加载最新进度" }).click(); await expect(page.getByText("合成最新进度读取失败", { exact: true })).toBeVisible();
-      await expect(page.getByRole("textbox", { name: "本次回答" })).toHaveValue(draft); await capture(page, testInfo, `review-conflict-${width}.png`);
+      await expect(page.getByRole("textbox", { name: "本次回答" })).toHaveValue(draft); await expectNoHorizontalOverflow(page);
       await page.getByRole("button", { name: "重试加载", exact: true }).click(); await expect(page.getByRole("button", { name: "保存本次复习" })).toBeEnabled();
       await expect(page.getByText(/复习进度已变更，本次提交尚未找到/)).toHaveCount(0);
       await page.getByRole("button", { name: "保存本次复习" }).click(); await expect(page.getByText("本次复习已保存", { exact: true })).toBeVisible();

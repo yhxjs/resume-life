@@ -23,7 +23,7 @@ const data = {
 };
 
 for (const width of [320, 390, 1280]) {
-  test(`复盘图表 ${width}px：字可读、场次可翻页、键盘读取精确分数`, async ({ page }, testInfo) => {
+  test(`复盘图表 ${width}px：字可读、场次可翻页、键盘读取精确分数`, async ({ page }) => {
     let reads = 0;
     const writes: string[] = [];
     page.on("request", request => {
@@ -44,8 +44,6 @@ for (const width of [320, 390, 1280]) {
       const text = element as SVGTextElement;
       return parseFloat(getComputedStyle(text).fontSize) * (text.getScreenCTM()?.a ?? 0);
     }));
-    await testInfo.attach("trend-fonts.json", { body: JSON.stringify(await effectiveFontSizes()), contentType: "application/json" });
-    await page.screenshot({ path: testInfo.outputPath(`review-trend-${width}.png`) });
     await expect.poll(async () => Math.min(...await effectiveFontSizes())).toBeGreaterThanOrEqual(11.9);
     expect(await chart.locator("circle, rect").count()).toBeLessThanOrEqual(80);
     const range = page.getByRole("combobox", { name: "选择场次范围", exact: true });
@@ -73,7 +71,6 @@ for (const width of [320, 390, 1280]) {
     await expect(details).toContainText(sessions[0]!.label);
     await expect(older).toBeDisabled();
     await details.getByRole("listitem").first().scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`review-details-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const radar = page.getByRole("table", { name: "四维均分对比", exact: true });
     await expect(radar).toContainText("7.4");
@@ -86,7 +83,6 @@ for (const width of [320, 390, 1280]) {
     expect(titleBounds).not.toBeNull();
     expect(tickBounds).not.toBeNull();
     expect(tickBounds!.y - titleBounds!.y - titleBounds!.height).toBeGreaterThan(3);
-    await page.screenshot({ path: testInfo.outputPath(`review-radar-${width}.png`) });
     await page.setViewportSize({ width: width === 1280 ? 390 : 1280, height: 900 });
     await expect.poll(async () => Math.min(...await effectiveFontSizes())).toBeGreaterThanOrEqual(11.9);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

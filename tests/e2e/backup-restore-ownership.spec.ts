@@ -109,7 +109,7 @@ for (const recovery of ["核对后重试", "刷新后重新校验"] as const) {
 }
 
 for (const width of [390, 1280]) {
-  test(`备份恢复 ${width}px：离页取消确认，返回取消与Escape归还焦点，零覆盖`, async ({ page, request }, testInfo) => {
+  test(`备份恢复 ${width}px：离页取消确认，返回取消与Escape归还焦点，零覆盖`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let writes = 0;
     try {
       const id = await create(request, "取消恢复时必须保留的项目"); const before = await (await request.get(`/api/projects/${id}`)).json();
@@ -117,14 +117,14 @@ for (const width of [390, 1280]) {
       await page.locator('a[href="/"]').first().click(); await expect(page).toHaveURL(/\/$/); await page.goBack(); await select(page, baseline.bytes); await restore(page).click(); await expect(dialog(page)).toBeVisible();
       await page.goForward(); await expect(page).toHaveURL(/\/$/); await expect(page.getByRole("dialog")).toHaveCount(0); await page.goBack(); await select(page, baseline.bytes);
       const button = restore(page); await button.click(); await expect(dialog(page)).toContainText("完整备份 <T> &amp;.rlbackup"); await expect(dialog(page)).toContainText("投递及提交快照"); await expect(dialog(page)).toContainText("灾备"); await expect(dialog(page)).toContainText("保留当前设备");
-      await page.screenshot({ path: testInfo.outputPath(`restore-confirm-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await dialog(page).getByRole("button", { name: "取消", exact: true }).click(); await expect(button).toBeFocused();
       await button.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); }); await expect(dialog(page)).toBeVisible(); await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(button).toBeFocused(); expect(writes).toBe(0);
       expect(await (await request.get(`/api/projects/${id}`)).json()).toEqual(before);
     } finally { await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`备份恢复 ${width}px：真实覆盖坏回复保留未知锁，明确解锁零写入，重新确认后恢复`, async ({ page, request }, testInfo) => {
+  test(`备份恢复 ${width}px：真实覆盖坏回复保留未知锁，明确解锁零写入，重新确认后恢复`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let writes = 0; let rejectStaleRetry = false; const snapshots: string[] = [];
     try {
       const keptId = await create(request, "备份中原项目 <T> &amp;"); const backup = await exportEncryptedBackup(request); expect(backup.response.ok()).toBe(true); const lostId = await create(request, "恢复前新增项目应被覆盖");
@@ -150,7 +150,7 @@ for (const width of [390, 1280]) {
       let markerId = await create(request, "首次恢复后新增项目，解锁确认本身不得删除");
       const allow = page.getByRole("button", { name: "核对后允许再次恢复", exact: true }); await allow.click(); const retry = page.getByRole("dialog", { name: "允许再次覆盖恢复", exact: true }); await expect(retry).toContainText("清除恢复后新增或修改的数据"); await retry.getByRole("button", { name: "取消", exact: true }).click(); await expect(allow).toBeFocused(); await expect(restore(page)).toBeDisabled();
       await allow.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); }); await expect(retry).toBeVisible(); await page.keyboard.press("Escape"); await expect(allow).toBeFocused();
-      await allow.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`restore-unknown-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await allow.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await allow.click(); await retry.getByRole("button", { name: "允许再次恢复", exact: true }).click(); await expect(restore(page)).toBeEnabled(); expect(writes).toBe(1); expect((await request.get(`/api/projects/${markerId}`)).status()).toBe(200);
       if (width === 1280) {
         await restore(page).click(); await expect(dialog(page)).toBeVisible();

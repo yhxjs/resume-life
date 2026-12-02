@@ -11,7 +11,7 @@ import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } fr
 import { WORKSPACE_BINDING_HEADER } from "../../src/lib/data-generation-contract";
 
 for (const restoreTiming of ["redirect", "document"] as const) {
-test(`opens a real export at both widths and rejects a restore during ${restoreTiming}`, async ({ page }, info) => {
+test(`opens a real export at both widths and rejects a restore during ${restoreTiming}`, async ({ page }) => {
   test.setTimeout(60_000);
   const runKey = `e2e-manager-${restoreTiming}-${randomUUID()}`;
   const report = await (await page.request.get("/api/settings/mcp")).json();
@@ -84,11 +84,6 @@ test(`opens a real export at both widths and rejects a restore during ${restoreT
       await page.setViewportSize({ width, height: 860 });
       await expect(panel.getByRole("link", { name: /^下载 / })).toBeVisible();
       expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-      // Frame the whole panel below the sticky navigation for a component-only screenshot.
-      const height = await panel.evaluate(el => Math.ceil(el.getBoundingClientRect().height));
-      await page.setViewportSize({ width, height: Math.max(860, height + 112) });
-      await panel.evaluate(el => window.scrollTo({ top: window.scrollY + el.getBoundingClientRect().top - 80, behavior: "instant" }));
-      await panel.screenshot({ path: info.outputPath(`local-jobs-${width}.png`), animations: "disabled" });
     }
     const binding = z.string().regex(/^[a-f0-9]{64}$/).parse(formalTarget.searchParams.get("binding"));
     const foreignBinding = (binding[0] === "a" ? "b" : "a") + binding.slice(1);

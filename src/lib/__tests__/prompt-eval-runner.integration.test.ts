@@ -826,7 +826,7 @@ describe("显式提示词评估入口（本地合成服务，无真实模型）"
     }
   }, 30_000);
 
-  it("项目档案冲突候选快照仅改变system提示并保留七组同输入八臂对照", async () => {
+  it("项目档案冲突的各候选共享输入和审阅准则，生产组使用当前完整档案提示", async () => {
     const local = await service("project-summary-archive-conflict");
     const snapshot = await run(["--suite=project-summary-archive-conflict"], {
       PROMPT_EVAL_LIVE: "1", PROMPT_EVAL_SUITE: "intro",
@@ -838,43 +838,26 @@ describe("显式提示词评估入口（本地合成服务，无真实模型）"
       suite: "project-summary-archive-conflict", mode: "snapshot", recordedSamples: snapshot.summary.expectedSamples,
       protocolCounts: { "not-run": snapshot.summary.expectedSamples, pass: 0, fail: 0, error: 0 }, semanticQuality: "not-evaluated",
     });
-    const pairIds = [
-      "unclarified-role-and-metric-conflict", "explicit-role-and-metric-correction",
-      "unclarified-role-and-rate-conflict", "documented-issue-remains-a-challenge",
-      "reverse-unclarified-role-conflict", "holdout-retry-role-and-timeout-conflict",
-      "holdout-document-name-and-csv-format",
-    ];
-    const arms = ["baseline", "candidate", "candidate-v2", "candidate-v3", "candidate-v4", "candidate-v5", "candidate-v6", "candidate-v7"];
-    const ids = pairIds.flatMap(pairId => arms.map(arm => `${pairId}/${arm}`));
-    expect(snapshot.summary.results.map((result: { id: string }) => result.id).sort()).toEqual(ids.sort());
-    const { buildProjectSummaryMessages, PROJECT_REPO_SCAN_SYSTEM_PROMPT, PROJECT_SUMMARY_SYSTEM_PROMPT } = await import("../project-summary-llm");
-    const { buildProjectSummaryArchiveConflictSystems } = await import("../../../evals/project-summary-archive-conflict-fixture");
-    const systems = buildProjectSummaryArchiveConflictSystems(PROJECT_REPO_SCAN_SYSTEM_PROMPT);
-    expect(systems.candidateV7).toBe(PROJECT_SUMMARY_SYSTEM_PROMPT);
-    const safeSystem = (system: string, input: Parameters<typeof buildProjectSummaryMessages>[0]) => {
-      const message = checkSafeModelInput(system, buildProjectSummaryMessages(input))[0];
-      if (!message || message.role !== "system" || typeof message.content !== "string") {
-        throw new Error("项目总结system消息必须为文本");
+    const { projectSummaryArchiveConflictCases, archiveConflictSystems } = await import("../../../evals/project-summary-archive-conflict-fixture");
+    const { buildProjectSummaryMessages, PROJECT_SUMMARY_SYSTEM_PROMPT } = await import("../project-summary-llm");
+    const arms = Object.keys(archiveConflictSystems);
+    const ids = projectSummaryArchiveConflictCases.flatMap(sample => arms.map(arm => [sample.id, arm].join("/")));
+    expect(snapshot.summary.results.map((entry: { id: string }) => entry.id).sort()).toEqual(ids.sort());
+    const read = (id: string, arm: string) => JSON.parse(fs.readFileSync(path.join(snapshot.output!, [id, arm].join("-") + ".json"), "utf8"));
+    for (const sample of projectSummaryArchiveConflictCases) {
+      const baseline = read(sample.id, "baseline");
+      const production = read(sample.id, "candidate-v7");
+      expect(baseline.input).toMatchObject({ materials: sample.materials, projectName: sample.projectName, archive: sample.archive });
+      const expected = checkSafeModelInput(PROJECT_SUMMARY_SYSTEM_PROMPT, buildProjectSummaryMessages(baseline.input));
+      expect(withoutEvaluationDate(production.assembledMessages[0])).toEqual(withoutEvaluationDate(expected[0] as { role: string; content: string }));
+      const prompts = new Set<string>();
+      for (const arm of arms) {
+        const record = read(sample.id, arm);
+        expect(record).toMatchObject({ input: baseline.input, rubric: sample.rubric, protocol: "not-run", raw: null });
+        expect(record.assembledMessages.slice(1)).toEqual(expected.slice(1));
+        prompts.add(withoutEvaluationDate(record.assembledMessages[0]).content);
       }
-      return { role: message.role, content: message.content };
-    };
-    for (const pairId of pairIds) {
-      const baseline = JSON.parse(fs.readFileSync(path.join(snapshot.output!, `${pairId}-baseline.json`), "utf8"));
-      const variants = [
-        ["baseline", systems.baseline], ["candidate", systems.candidate],
-        ["candidate-v2", systems.candidateV2], ["candidate-v3", systems.candidateV3],
-        ["candidate-v4", systems.candidateV4], ["candidate-v5", systems.candidateV5],
-        ["candidate-v6", systems.candidateV6], ["candidate-v7", systems.candidateV7],
-      ] as const;
-      for (const [arm, system] of variants) {
-        const sample = JSON.parse(fs.readFileSync(path.join(snapshot.output!, `${pairId}-${arm}.json`), "utf8"));
-        expect(sample.input).toEqual(baseline.input);
-        expect(withoutEvaluationDate(sample.assembledMessages[0])).toEqual(withoutEvaluationDate(safeSystem(system, sample.input)));
-        expect(sample.assembledMessages.slice(1)).toEqual(baseline.assembledMessages.slice(1));
-        expect(sample.rubric).toEqual(baseline.rubric);
-        expect(sample.protocol).toBe("not-run");
-        expect(sample.raw).toBeNull();
-      }
+      expect(prompts.size).toBe(arms.length);
     }
     expect(fs.existsSync(path.join(snapshot.output!, "data"))).toBe(false);
   });

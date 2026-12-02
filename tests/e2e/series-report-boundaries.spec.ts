@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 import { SERIES_REPORT_TEXT_LIMIT } from "../../src/lib/series";
 
 for (const width of [390, 1280]) {
-  test(`跨轮总评 ${width}px：超限拒绝、边界全文展示与历史损坏重生成`, async ({ page, request }, testInfo) => {
+  test(`跨轮总评 ${width}px：超限拒绝、边界全文展示与历史损坏重生成`, async ({ page, request }) => {
     test.setTimeout(120_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -83,7 +83,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(/模拟练习完成 \/ 已出跨轮总评/)).toBeVisible();
       await expect(page.getByText(/各轮题目和侧重点不同，分数不宜直接比较/)).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`series-report-${width}.png`), fullPage: true });
       const saved = await (await request.get(endpoint)).json();
       expect(saved.final_report).toEqual({ ...finalReport, overall: 7.4 });
       expect(saved.entries).toEqual(before.entries);

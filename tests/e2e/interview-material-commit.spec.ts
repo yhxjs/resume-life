@@ -17,7 +17,7 @@ const evaluator = {
   hire_reasons: ["职责边界清楚"], concerns_and_risks: ["验收结果待确认"], placement_suggestion: "进一步核对任务范围。", evidence_quotes: [],
 };
 for (const width of [390, 1280]) for (const operation of ["retry", "reference", "finish", "evaluator"] as const) {
-  test(`面试材料提交 ${operation} ${width}px：拒绝旧结果，保留存档及重答草稿，显式重试读取新材料`, async ({ page, request }, info) => {
+  test(`面试材料提交 ${operation} ${width}px：拒绝旧结果，保留存档及重答草稿，显式重试读取新材料`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const entered = gate(); const release = gate(); let hold = false; let reply: unknown; let posts = 0; const inputs: string[] = []; const keys: string[] = [];
@@ -79,7 +79,6 @@ for (const width of [390, 1280]) for (const operation of ["retry", "reference", 
       if (operation === "retry") { await expect(input).toHaveValue(retryAnswer); await expect(input).toBeEnabled(); }
       expect(await Promise.all(urls.map(get))).toEqual(before); expect(posts).toBe(1); expect(inputs).toHaveLength(seedCalls + 1);
       await error.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`material-conflict-${operation}-${width}.png`), animations: "disabled" });
       const savedResponse = page.waitForResponse(response => response.url().endsWith(target) && response.request().method() === "POST");
       await action.click(); expect((await savedResponse).status()).toBe(200); await expect(error).toHaveCount(0);
       const stored = await get(endpoint); const original = before[0];

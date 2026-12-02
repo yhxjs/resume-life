@@ -19,7 +19,7 @@ async function rejectPendingCopy(page: Page, button: Locator) {
 }
 
 for (const width of [390, 1280]) {
-  test(`导入校对 ${width}px：指标不误认数值片段，复制与手工修正均保留原文`, async ({ page, request }, testInfo) => {
+  test(`导入校对 ${width}px：指标不误认数值片段，复制与手工修正均保留原文`, async ({ page, request }) => {
     const source = "示例科技\n历史材料 135%，另项为 1.35%。本次测试环境吞吐 -35%，未上线。\n预算 1,200.5万元；延迟 ≤0.5 ms；团队区间 10–35 人。\n原字符 <T> &amp;，以上数据口径与分工仍待核实。";
     let creates = 0;
     let resumeId: number | null = null;
@@ -63,7 +63,6 @@ for (const width of [390, 1280]) {
       await page.evaluate(() => (window as Window & { rejectCopy?: () => void }).rejectCopy?.());
       await expect(proofing.getByRole("alert")).toContainText("手动复制");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await proofing.screenshot({ path: testInfo.outputPath(`source-copy-error-${width}.png`) });
       await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
       await copy.click();
       await expect(proofing.getByRole("alert")).toHaveCount(0);
@@ -88,7 +87,7 @@ for (const width of [390, 1280]) {
     }
   });
 
-  test(`会议链接 ${width}px：复制拒绝显示完整原链接，重试不修改排期`, async ({ page, request }, testInfo) => {
+  test(`会议链接 ${width}px：复制拒绝显示完整原链接，重试不修改排期`, async ({ page, request }) => {
     const meetingUrl = "https://meeting.example/join?token=A%2BB&mode=guest#room-with-a-long-identifier";
     const created = await request.post("/api/applications", { data: { company: `复制校验${width}`, role: "前端", stage: "interview" } });
     expect(created.status()).toBe(201);
@@ -119,7 +118,6 @@ for (const width of [390, 1280]) {
       await expect(meeting.getByRole("alert")).toContainText("手动复制");
       await expect(meeting.getByRole("alert").getByText(meetingUrl, { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await meeting.screenshot({ path: testInfo.outputPath(`meeting-copy-error-${width}.png`) });
       await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
       await copy.click();
       await expect(meeting.getByRole("alert")).toHaveCount(0);

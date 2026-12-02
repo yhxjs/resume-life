@@ -7,7 +7,7 @@ import { publishResume } from "./resume-version-helpers";
 
 for (const type of ["work", "projects"] as const) {
   for (const width of [390, 1280]) {
-    test(`诊断事实保留 ${type}/${width}px：采纳及刷新保留标题限定和技术字面量`, async ({ page, request }, testInfo) => {
+    test(`诊断事实保留 ${type}/${width}px：采纳及刷新保留标题限定和技术字面量`, async ({ page, request }) => {
       test.setTimeout(60_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -81,7 +81,6 @@ for (const type of ["work", "projects"] as const) {
         const adoptedDraft = dialog.getByText("改写草稿（已采纳，显示当时写入内容）", { exact: true }).locator("..");
         for (const line of lines) await expect(adoptedDraft).toContainText(line);
         await adoptedDraft.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`diagnosis-facts-${type}-${width}.png`), animations: "disabled" });
       } finally {
         await page.goto("/");
         provider.closeAllConnections();

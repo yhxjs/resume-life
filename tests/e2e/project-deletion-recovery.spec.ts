@@ -13,7 +13,7 @@ async function create(request: APIRequestContext, name = "项目删除 <T> &amp;
 async function projectCard(page: Page, request: APIRequestContext, id: number) {
   const binding = await getWorkspaceBinding(request);
   const href = `/knowledge/${id}?${WORKSPACE_BINDING_QUERY}=${binding}`;
-  return page.locator("div.group").filter({ has: page.locator(`a[href="${href}"]`) });
+  return page.getByRole("article").filter({ has: page.locator(`a[href="${href}"]`) });
 }
 async function seedCascade(request: APIRequestContext) {
   const id = await create(request); const otherId = await create(request, "另一份项目必须保留");
@@ -42,7 +42,7 @@ async function seedCascade(request: APIRequestContext) {
 }
 
 for (const width of [390, 1280]) {
-  test(`项目删除 ${width}px：离页关闭确认，取消与Escape归还焦点，零写入`, async ({ page, request }, testInfo) => {
+  test(`项目删除 ${width}px：离页关闭确认，取消与Escape归还焦点，零写入`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let deletes = 0;
     try {
       const id = await create(request); const before = await get(request, `/api/projects/${id}`);
@@ -54,14 +54,14 @@ for (const width of [390, 1280]) {
       await page.goForward(); await expect(page).toHaveURL(/\/$/); await expect(page.getByRole("dialog")).toHaveCount(0);
       await page.goBack(); const button = row.getByRole("button", { name: "删除档案", exact: true }); await button.click();
       const dialog = page.getByRole("dialog", { name: "删除项目", exact: true }); await expect(dialog).toContainText(`#${id}`); await expect(dialog).toContainText(before.name); await expect(dialog).toContainText("总结历史");
-      await page.screenshot({ path: testInfo.outputPath(`project-delete-confirm-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await dialog.getByRole("button", { name: "取消", exact: true }).click(); await expect(button).toBeFocused();
       await button.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); }); await page.keyboard.press("Escape"); await expect(dialog).toHaveCount(0); await expect(button).toBeFocused();
       expect(deletes).toBe(0); expect(await get(request, `/api/projects/${id}`)).toEqual(before);
     } finally { await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`项目删除 ${width}px：异常只读核对后重确认，真实级联且独立收藏简历保留`, async ({ page, request }, testInfo) => {
+  test(`项目删除 ${width}px：异常只读核对后重确认，真实级联且独立收藏简历保留`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let deletes = 0; let reads = 0;
     try {
       const data = await seedCascade(request); const endpoint = `/api/projects/${data.id}`; const before = await get(request, endpoint); const other = await get(request, `/api/projects/${data.otherId}`); const resume = await get(request, `/api/resumes/${data.resumeId}`);
@@ -77,7 +77,7 @@ for (const width of [390, 1280]) {
       const dialog = page.getByRole("dialog", { name: "删除项目", exact: true }); for (const text of ["2 份材料", "总结历史", "练习", "复习", "收藏", "简历"]) await expect(dialog).toContainText(text);
       await dialog.getByRole("button", { name: "删除", exact: true }).click(); const error = page.getByRole("alert").filter({ hasText: "删除结果尚未确认" }); await expect(error).toContainText("合成删除核对失败"); await expect(remove).toBeDisabled(); await expect(name).toBeDisabled();
       const reread = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await reread.click(); await expect(error).toContainText("不属于当前项目"); expect(deletes).toBe(1);
-      await reread.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`project-delete-unknown-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await reread.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await reread.click(); await expect(page.getByRole("alert").filter({ hasText: "目前仍存在" })).toBeVisible(); await expect(remove).toBeEnabled(); expect(await get(request, endpoint)).toEqual(before);
       await remove.click(); await dialog.getByRole("button", { name: "删除", exact: true }).click(); await expect(row).toHaveCount(0); expect(deletes).toBe(2); expect(reads).toBe(4); await expect(name).toHaveValue("保留的新建名称");
       for (const url of [endpoint, `/api/drills/${data.ids.drills}`, `/api/reviews/${data.ids.review_cards}`]) expect((await request.get(url)).status(), url).toBe(404);

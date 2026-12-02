@@ -8,7 +8,7 @@ const priorities: HomePriorities = { date: "2026-11-20", items: [
   { id: "application-2", kind: "materials", title: "远山实验室 · 全栈工程师", reason: "还缺已发布的简历版本、岗位 JD、自我介绍。先补齐简历版本和 JD，即可开始针对岗位的准备。", badge: "基础资料待补", urgent: false, href: "/applications/2/prepare", action: "补齐准备资料" },
 ] };
 
-for (const width of [390, 1280]) test(`今日三件事首屏、排序、恢复与布局 ${width}px`, async ({ page }, testInfo) => {
+for (const width of [390, 1280]) test(`今日三件事首屏、排序、恢复与布局 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   let mode: "ready" | "error" | "empty" = "ready";
   await page.route("**/api/home/priorities?**", route => route.fulfill(mode === "error"
@@ -22,10 +22,8 @@ for (const width of [390, 1280]) test(`今日三件事首屏、排序、恢复�
   expect((await section.boundingBox())!.y).toBeLessThan(250);
   for (const item of priorities.items) await expect(section.getByRole("link", { name: `${item.action}：${item.title}` })).toHaveAttribute("href", item.href);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath(`home-priorities-${width}.png`), fullPage: true, animations: "disabled" });
   if (width === 1280) {
     await page.emulateMedia({ colorScheme: "dark" });
-    await page.screenshot({ path: testInfo.outputPath("home-priorities-dark.png"), fullPage: true, animations: "disabled" });
   }
 
   mode = "error";

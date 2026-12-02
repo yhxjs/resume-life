@@ -36,8 +36,7 @@ async function setup() {
   await screen.findByText(recent.title, { exact: true });
   calls.json.mockResolvedValueOnce({ ...project, materials: [older], materials_next_cursor: null });
   fireEvent.click(screen.getByRole("button", { name: "加载更多材料" }));
-  const row = await screen.findByText(older.title, { exact: true });
-  return row.closest(".rounded-xl")! as HTMLElement;
+  return screen.findByRole("group", { name: older.title });
 }
 const editor = () => screen.getByRole("textbox", { name: `编辑「${loaded.title}」材料正文` }) as HTMLTextAreaElement;
 async function refresh() {
@@ -132,7 +131,7 @@ describe("材料分页刷新不隐藏当前编辑器", () => {
     fireEvent.click(within(row).getByRole("button", { name: "编辑" }));
     await waitFor(() => expect(editor().disabled).toBe(false));
     await refresh();
-    const firstRow = screen.getByText(recent.title, { exact: true }).closest(".rounded-xl")! as HTMLElement;
+    const firstRow = screen.getByRole("group", { name: recent.title });
     calls.json.mockResolvedValueOnce({ ...recent, content: "首页材料正文", revision: "c".repeat(64) });
     fireEvent.click(within(firstRow).getByRole("button", { name: "编辑" }));
     await waitFor(() => expect((screen.getByRole("textbox", { name: `编辑「${recent.title}」材料正文` }) as HTMLTextAreaElement).value).toBe("首页材料正文"));

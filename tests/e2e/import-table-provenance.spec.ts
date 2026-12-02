@@ -29,7 +29,7 @@ function modelSource(input: ModelInput): string {
   return escaped!.replace(/&(amp|lt|gt);/g, (_, entity: string) => ({ amp: "&", lt: "<", gt: ">" })[entity]!);
 }
 
-test("真实浏览器 DOCX 来源经失败、刷新和重试保留，改文及主动降级不复活已失效来源", async ({ page, request }, testInfo) => {
+test("真实浏览器 DOCX 来源经失败、刷新和重试保留，改文及主动降级不复活已失效来源", async ({ page, request }) => {
   const storageKey = await importStorageKey(request);
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request);
@@ -126,7 +126,6 @@ test("真实浏览器 DOCX 来源经失败、刷新和重试保留，改文及�
     expect(inputs).toHaveLength(4); expect(parseBodies).toHaveLength(5);
     expect(await page.locator("body").innerText()).not.toContain(literalReceipt!.id);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("import-source-explicit-choice.png"), fullPage: true });
     await choices.getByRole("button", { name: "按普通文本继续", exact: true }).click();
     await expect(back).toBeVisible();
     expect(inputs).toHaveLength(5); expect(extracts).toBe(2);

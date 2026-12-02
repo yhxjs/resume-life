@@ -10,7 +10,7 @@ const opening = { initial_offer: "模拟方案，奖金尚未确认", hr_respons
 const report = { final_package_summary: "模拟结束，尚未达成", score: 75, leverage_efficiency: "保证收入仍待核实", turn_critiques: [], real_world_tips: ["核对书面方案"], mentor_summary: "只是模拟练习" };
 
 for (const width of [390, 1280]) {
-  test(`谈薪历史删除 ${width}px：取消零写入，坏响应只读恢复，旧列表不能复活已删记录`, async ({ page, request }, testInfo) => {
+  test(`谈薪历史删除 ${width}px：取消零写入，坏响应只读恢复，旧列表不能复活已删记录`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let finalizing = false; let modelCalls = 0;
@@ -83,7 +83,6 @@ for (const width of [390, 1280]) {
       await retry.click(); await expect(alert).toContainText("历史记录结构异常");
       expect(deletes).toBe(1); expect(checks).toBe(2); expect(modelCalls).toBe(3);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-delete-unknown-${width}.png`), fullPage: true });
       await retry.click();
       await expect(page.getByRole("alert").filter({ hasText: "谈判历史加载失败：合成历史刷新失败" })).toBeVisible();
       expect((await request.get(firstEndpoint)).status()).toBe(404);
@@ -95,7 +94,6 @@ for (const width of [390, 1280]) {
       expect(await (await request.get(`${endpoint}/${ids[1]}`)).json()).toEqual(other);
       expect((await (await request.get(endpoint)).json()).total).toBe(before.total - 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-delete-recovered-${width}.png`), fullPage: true });
     } finally {
       provider.closeAllConnections(); await new Promise<void>((resolve, reject) => provider.close((error) => error ? reject(error) : resolve()));
       expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true);

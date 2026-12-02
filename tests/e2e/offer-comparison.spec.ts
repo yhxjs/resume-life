@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("从工具箱比较 Offer，切换假设并核实问题，窄屏保持可用", async ({ page }, testInfo) => {
+test("从工具箱比较 Offer，切换假设并核实问题，窄屏保持可用", async ({ page }) => {
   await page.goto("/tools");
   await page.getByRole("link", { name: /Offer 实际价值比较器/ }).click();
   await expect(page.getByRole("heading", { name: "Offer 实际价值比较器" })).toBeVisible();
@@ -8,7 +8,6 @@ test("从工具箱比较 Offer，切换假设并核实问题，窄屏保持可�
   const results = page.getByRole("region", { name: "比较结果", exact: true });
   await expect(results.getByText(/Offer A 每年成本后现金多 31,000 元/)).toBeVisible();
   await page.getByRole("button", { name: "检查并查看比较" }).click();
-  await page.screenshot({ path: testInfo.outputPath("offer-desktop.png"), fullPage: true });
   await results.getByRole("button", { name: "保守", exact: true }).click();
   await expect(results.getByText(/Offer A 每年成本后现金多 14,000 元/)).toBeVisible();
   const a = page.getByRole("region", { name: "Offer A 条件" });
@@ -27,5 +26,4 @@ test("从工具箱比较 Offer，切换假设并核实问题，窄屏保持可�
   await page.getByRole("button", { name: "检查并查看比较" }).click();
   await expect(results.getByRole("button", { name: "乐观", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("offer-mobile.png"), fullPage: true });
 });

@@ -7,7 +7,7 @@ import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const order of ["参考先返回", "重答先返回"]) {
-    test(`复盘并发 ${width}px ${order}：切换实况保留草稿与等待，旧响应不覆盖新参考`, async ({ page, request }, testInfo) => {
+    test(`复盘并发 ${width}px ${order}：切换实况保留草稿与等待，旧响应不覆盖新参考`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -139,7 +139,6 @@ for (const width of [390, 1280]) {
         await expect(displayedReference).toHaveText(reference);
         await expect(card.getByText(original, { exact: true })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await card.screenshot({ path: testInfo.outputPath(`review-concurrency-${width}-${order}.png`) });
         await page.reload();
         await expect(displayedReference).toHaveText(retryReference);
         await card.getByRole("button", { name: "查看题目参考", exact: true }).click();

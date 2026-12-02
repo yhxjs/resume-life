@@ -59,8 +59,8 @@ export function WeekCalendarGrid({
                 isToday ? "border-primary/30" : "border-line"
               }`}
             >
-              <div className="flex items-center gap-1.5">
-                <div
+              <time dateTime={dayKey} aria-current={isToday ? "date" : undefined} className="flex items-center gap-1.5">
+                <span
                   className={`flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-bold ${
                     isToday
                       ? "bg-primary text-on-primary shadow-xs"
@@ -68,8 +68,8 @@ export function WeekCalendarGrid({
                   }`}
                 >
                   {dateNum}
-                </div>
-                <div className="flex flex-col">
+                </span>
+                <span className="flex flex-col">
                   <span
                     className={`text-xs font-serif font-bold ${
                       isToday ? "text-primary" : "text-ink"
@@ -82,8 +82,8 @@ export function WeekCalendarGrid({
                       今天
                     </span>
                   )}
-                </div>
-              </div>
+                </span>
+              </time>
 
               {/* 当天面试场次角标 */}
               {dayEvents.length > 0 ? (

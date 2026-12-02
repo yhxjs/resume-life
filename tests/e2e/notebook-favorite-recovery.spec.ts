@@ -44,7 +44,7 @@ async function open(page: Page) { await page.getByRole("button", { name: "收藏
 const overflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
 for (const width of [390, 1280]) {
-  test(`收藏恢复 ${width}px：真实收藏后坏回包、503和串来源只读恢复，原复习卡及历史完整转接`, async ({ page, request }, testInfo) => {
+  test(`收藏恢复 ${width}px：真实收藏后坏回包、503和串来源只读恢复，原复习卡及历史完整转接`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let posts = 0; let reads = 0; const reading = gate(); const pending = gate();
     try {
@@ -64,7 +64,7 @@ for (const width of [390, 1280]) {
       await dialog.getByRole("button", { name: data.category, exact: true }).click(); await dialog.getByRole("button", { name: "收藏", exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await expect(dialog.getByRole("alert")).toContainText("合成只读失败"); expect(posts).toBe(1); await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled();
       const reread = dialog.getByRole("button", { name: "重新读取收藏状态", exact: true }); await reread.click(); await expect(dialog.getByRole("alert")).toContainText("来源不符");
-      await expect(dialog.getByRole("button", { name: data.category, exact: true })).toHaveAttribute("aria-pressed", "true"); await page.screenshot({ path: testInfo.outputPath(`favorite-unknown-${width}.png`), animations: "disabled" }); await overflow(page);
+      await expect(dialog.getByRole("button", { name: data.category, exact: true })).toHaveAttribute("aria-pressed", "true"); await overflow(page);
       await reread.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await reading.promise; expect(reads).toBe(3); pending.release();
       await expect(dialog).toHaveCount(0); await expect(page.getByRole("button", { name: "取消收藏", exact: true })).toBeVisible(); expect(posts).toBe(1); expect(reads).toBe(3);
       const saved = await get(request, lookup); expect(saved).toMatchObject({ source: "drill", source_id: data.ids.drill_questions, category_id: data.ids.notebook_categories, question: data.question, answer: data.snapshot.answer, comment: data.snapshot.comment, reference: data.snapshot.reference, review: { review_card_id: data.ids.review_cards } });
@@ -75,7 +75,7 @@ for (const width of [390, 1280]) {
     } finally { pending.release(); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`收藏恢复 ${width}px：另一页面已收藏的面试题返回409，分类不同先核对现有快照再显式采用`, async ({ page, request }, testInfo) => {
+  test(`收藏恢复 ${width}px：另一页面已收藏的面试题返回409，分类不同先核对现有快照再显式采用`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let posts = 0;
     try {
       const data = await seed(request, baseline.bytes); await page.setViewportSize({ width, height: 900 }); await page.goto(`/interviews/${data.ids.interviews}`); const dialog = await open(page); await dialog.getByRole("button", { name: "目标分类", exact: true }).click();
@@ -86,14 +86,14 @@ for (const width of [390, 1280]) {
       await page.route("**/api/notebook", async route => { if (route.request().method() === "POST") { posts++; const response = await route.fetch(); expect(response.status()).toBe(409); return route.fulfill({ response }); } return route.continue(); });
       await dialog.getByRole("button", { name: "收藏", exact: true }).click(); await expect(dialog.getByRole("alert")).toContainText("与本次选择不同"); await expect(dialog.getByRole("button", { name: "目标分类", exact: true })).toHaveAttribute("aria-pressed", "true");
       await dialog.getByText(`查看现有收藏快照 #${entry.id}`, { exact: true }).click(); await expect(dialog.getByText(data.snapshot.answer, { exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`favorite-existing-${width}.png`), animations: "disabled" }); await overflow(page); expect(await get(request, lookup)).toEqual(before); expect(posts).toBe(1);
+      await overflow(page); expect(await get(request, lookup)).toEqual(before); expect(posts).toBe(1);
       await dialog.getByRole("button", { name: "使用现有收藏", exact: true }).click(); await expect(dialog).toHaveCount(0); await expect(page.getByRole("button", { name: "取消收藏", exact: true })).toBeVisible();
       expect(await get(request, lookup)).toEqual(before); expect(await get(request, `/api/reviews/${entry.review.review_card_id}`)).toEqual(review); expect(await get(request, `/api/interviews/${data.ids.interviews}`)).toEqual(original);
       expect(await get(request, `/api/applications/${applicationId}/preparation/resources?kind=notebook`)).toEqual(resources); expect(posts).toBe(1);
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`收藏恢复 ${width}px：未执行的写入只读404后显式允许重试，错误回包ID不冒领其他收藏`, async ({ page, request }, testInfo) => {
+  test(`收藏恢复 ${width}px：未执行的写入只读404后显式允许重试，错误回包ID不冒领其他收藏`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let posts = 0; let reads = 0;
     try {
       const data = await seed(request, baseline.bytes);
@@ -108,7 +108,7 @@ for (const width of [390, 1280]) {
       });
       await page.setViewportSize({ width, height: 900 }); await page.goto(`/drills/${data.ids.drills}`); const dialog = await open(page); await dialog.getByRole("button", { name: "目标分类", exact: true }).click();
       await dialog.getByRole("button", { name: "收藏", exact: true }).click(); await expect(dialog.getByRole("alert")).toContainText("仍可能稍后完成"); await expect(dialog.getByRole("button", { name: "收藏", exact: true })).toBeDisabled(); expect(posts).toBe(1); expect(reads).toBe(1);
-      await page.screenshot({ path: testInfo.outputPath(`favorite-missing-${width}.png`), animations: "disabled" }); await overflow(page);
+      await overflow(page);
       await dialog.getByRole("button", { name: "保留选择并允许重试", exact: true }).click(); expect(posts).toBe(1); await expect(dialog.getByRole("button", { name: "目标分类", exact: true })).toHaveAttribute("aria-pressed", "true");
       await dialog.getByRole("button", { name: "收藏", exact: true }).click(); await expect(dialog.getByRole("alert")).toContainText("当前来源记录不符"); expect(posts).toBe(2); expect(reads).toBe(2);
       await dialog.getByRole("button", { name: "重新读取收藏状态", exact: true }).click(); await expect(dialog).toHaveCount(0); expect(posts).toBe(2); expect(reads).toBe(3);

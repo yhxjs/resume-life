@@ -15,7 +15,7 @@ async function seed(request: APIRequestContext, marker: string) {
 }
 
 for (const width of [390, 1280]) {
-  test(`题库删除 ${width}px：取消零写入，实际删除后坏响应只读恢复，旧列表不能复活题目`, async ({ page, request }, testInfo) => {
+  test(`题库删除 ${width}px：取消零写入，实际删除后坏响应只读恢复，旧列表不能复活题目`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let deletes = 0; let reads = 0; let failList = false; let staleList = false;
@@ -52,7 +52,6 @@ for (const width of [390, 1280]) {
       await firstDelete.click(); const dialog = page.getByRole("dialog", { name: "删除题目", exact: true });
       for (const text of [`#${first.id}`, first.question, direction, "题型：八股"]) await expect(dialog).toContainText(text);
       expect(await dialog.locator(":scope > div").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`bank-delete-confirm-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(0); expect(reads).toBe(0);
       await expect(input).toHaveValue(draft); expect(await (await request.get(endpoint)).json()).toEqual(first);
       await firstDelete.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
@@ -62,7 +61,6 @@ for (const width of [390, 1280]) {
       await expect(input).toBeDisabled(); await expect(importButton).toBeDisabled();
       const retry = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await retry.click(); await expect(error).toContainText("记录不符");
       await retry.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`bank-delete-unknown-${width}.png`), animations: "disabled" });
       failList = true;
       await retry.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await reading.promise; await expect(page.getByRole("status").filter({ hasText: "正在核对删除状态" })).toBeVisible();
@@ -78,7 +76,7 @@ for (const width of [390, 1280]) {
     } finally { readGate.release(); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`题库删除 ${width}px：未写入的坏响应显示原题仍在，显式再确认才删除`, async ({ page, request }, testInfo) => {
+  test(`题库删除 ${width}px：未写入的坏响应显示原题仍在，显式再确认才删除`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let deletes = 0; let reads = 0;
@@ -97,7 +95,7 @@ for (const width of [390, 1280]) {
       const error = page.getByRole("alert").filter({ hasText: `题目 #${first.id} 目前仍存在` });
       await expect(error).toBeVisible(); await expect(input).toBeEnabled();
       expect(deletes).toBe(1); expect(reads).toBe(1); expect(await (await request.get(endpoint)).json()).toEqual(first);
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`bank-delete-existing-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await row.getByRole("button", { name: "删除", exact: true }).click(); await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(1);
       await row.getByRole("button", { name: "删除", exact: true }).click(); await dialog.getByRole("button", { name: "删除", exact: true }).click();
       await expect(page.getByRole("status").filter({ hasText: `已确认题目 #${first.id} 不存在` })).toBeVisible();

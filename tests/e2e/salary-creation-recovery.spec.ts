@@ -12,7 +12,7 @@ const output = { initial_offer: "模拟开价，保证薪数未确认", hr_respo
 
 for (const width of [390, 1280]) {
   for (const mode of ["known-id", "missing-id", "model-error", "refresh", "wrong-id", "receipt-id", "timeout", "storage-replaced", "storage-changed"] as const) {
-    test(`谈薪创建 ${width}px：${mode}，锁定快照并核对存档，不自动重建`, async ({ page, request }, testInfo) => {
+    test(`谈薪创建 ${width}px：${mode}，锁定快照并核对存档，不自动重建`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
       const pending = gate(); const detailGate = gate(); let calls = 0;
@@ -136,7 +136,6 @@ for (const width of [390, 1280]) {
           expect(await page.evaluate(() => sessionStorage.getItem("resume-life:salary-creation:v1"))).toBe(changedRecovery);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           await feedback.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: testInfo.outputPath(`salary-create-${mode}-${width}.png`) });
           // 恢复原命令记录后仅主动读取；不以旧结果覆盖被替换的暂存。
           await page.evaluate(raw => sessionStorage.setItem("resume-life:salary-creation:v1", raw), originalRecovery);
           await page.getByRole("button", { name: "按请求编号核对结果", exact: true }).click();
@@ -155,7 +154,6 @@ for (const width of [390, 1280]) {
           expect(posts).toBe(1); expect(calls).toBe(2); expect(receiptReads).toBe(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           await feedback.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: testInfo.outputPath(`salary-create-timeout-${width}.png`) });
           const retry = page.getByRole("button", { name: "重新读取创建结果", exact: true });
           await retry.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
         } else if (mode === "refresh") {
@@ -174,21 +172,18 @@ for (const width of [390, 1280]) {
           for (const message of ["合成请求回执读取失败", "创建请求回执编号不符", "仍在处理中"]) {
             await retry.click(); await expect(feedback).toContainText(message); expect(posts).toBe(1); expect(calls).toBe(2);
           }
-          await page.screenshot({ path: testInfo.outputPath(`salary-create-refresh-${width}.png`), fullPage: true });
           await retry.click();
         } else if (mode === "wrong-id" || mode === "receipt-id") {
           await expect(feedback).toContainText(mode === "wrong-id" ? "创建响应与请求回执记录不符" : "背景不符");
           expect(receiptReads).toBe(1); expect(otherReads).toBe(mode === "receipt-id" ? 1 : 0);
           await expect(target).toBeDisabled(); await expect(competing).toHaveValue(`  ${offer}\n `);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          await page.screenshot({ path: testInfo.outputPath(`salary-create-${mode}-${width}.png`), fullPage: true });
           await page.getByRole("button", { name: "重新读取创建结果", exact: true }).click();
         } else if (mode === "known-id") {
           const retry = page.getByRole("button", { name: "重新读取创建结果", exact: true });
           await retry.click(); await expect(feedback).toContainText("历史记录结构异常");
           expect(posts).toBe(1); expect(calls).toBe(2); await expect(target).toBeDisabled();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          await page.screenshot({ path: testInfo.outputPath(`salary-create-check-${width}.png`), fullPage: true });
           await retry.click();
         } else {
           const acknowledge = page.getByRole("button", { name: "已核对历史，允许再次创建", exact: true });
@@ -196,7 +191,6 @@ for (const width of [390, 1280]) {
           await page.getByRole("button", { name: "重试加载", exact: true }).click(); await expect(acknowledge).toBeEnabled();
           await expect(page.getByRole("button", { name: "开局！进入薪资博弈对决", exact: true })).toBeDisabled();
           expect(posts).toBe(1); expect(calls).toBe(2); expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          await page.screenshot({ path: testInfo.outputPath(`salary-create-review-${width}-${mode}.png`), fullPage: true });
           if (mode === "missing-id") {
             await page.getByRole("group", { name: `谈薪演练 #${savedId}`, exact: true }).getByRole("link", { name: "继续谈判", exact: true }).click();
           } else {

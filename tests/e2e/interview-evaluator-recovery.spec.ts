@@ -7,7 +7,7 @@ import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const failReads of [false, true]) {
-    test(`补生成评估 ${width}px：丢失成功响应${failReads ? "且连续读取失败" : "后读取恢复"}，切换报告不重复生成`, async ({ page, request }, testInfo) => {
+    test(`补生成评估 ${width}px：丢失成功响应${failReads ? "且连续读取失败" : "后读取恢复"}，切换报告不重复生成`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -110,7 +110,6 @@ for (const width of [390, 1280]) {
           expect(reads).toBe(2);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           await error.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: testInfo.outputPath(`evaluator-read-error-${width}.png`) });
           await retry.click();
         }
         await expect(page.getByText(evaluator.summary_for_hr, { exact: true })).toBeVisible();

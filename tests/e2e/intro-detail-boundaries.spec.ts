@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "./layout";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
@@ -38,15 +39,11 @@ async function seed(request: APIRequestContext) {
   return { firstId, published };
 }
 
-async function capture(page: Page, info: TestInfo, name: string) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(name), animations: "disabled" });
-}
 
 for (const width of [390, 1280]) test.describe(`自我介绍详情边界 ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, timezoneId: "America/Los_Angeles", actionTimeout: 10_000 });
 
-  test("损坏元数据拒读后可恢复；旧日期、长稿、异常原稿与缺版零写入", async ({ page, request }, info) => {
+  test("损坏元数据拒读后可恢复；旧日期、长稿、异常原稿与缺版零写入", async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -66,7 +63,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍详情边界 ${width
       await page.goto(`/intros/${firstId}`);
       await expect(page.getByText("服务器返回的自我介绍记录不完整", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "微调", exact: true })).toHaveCount(0);
-      await capture(page, info, "intro-detail-invalid.png");
+      await expectNoHorizontalOverflow(page);
       invalid = false;
       await page.getByRole("button", { name: "重试加载", exact: true }).click();
       await expect(page.getByText(longText, { exact: true })).toBeVisible();
@@ -76,7 +73,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍详情边界 ${width
       await expect(page.getByRole("alert").filter({ hasText: "本版原稿数据异常" })).toBeVisible();
       await page.getByText("查看原始数据（只读）", { exact: true }).click();
       await expect(page.getByLabel("2 分钟版原始数据", { exact: true })).toHaveText("[]");
-      await capture(page, info, "intro-detail-history.png");
+      await expectNoHorizontalOverflow(page);
       for (const index of [1, 2, 3]) {
         await page.goto(`/intros/${firstId + index}`);
         await expect(page.getByText(dates[index] || "未记录时间", { exact: true })).toBeVisible();
@@ -90,7 +87,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍详情边界 ${width
     }
   });
 
-  for (const conflict of [false, true]) test(`${conflict ? "冲突" : "408"}回读拒绝坏元数据，草稿保留且仅一次写入`, async ({ page, request }, info) => {
+  for (const conflict of [false, true]) test(`${conflict ? "冲突" : "408"}回读拒绝坏元数据，草稿保留且仅一次写入`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -128,7 +125,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍详情边界 ${width
         await expect(page.getByRole("button", { name: "重新点评整篇", exact: true })).toBeDisabled();
       }
       await retry.scrollIntoViewIfNeeded();
-      await capture(page, info, `intro-detail-${conflict ? "conflict" : "unknown"}.png`);
+      await expectNoHorizontalOverflow(page);
       invalid = false;
       await retry.click();
       await expect(page.getByText(conflict ? "已获取最新版本，草稿已保留；请核对已保存句子后再次保存" : "已读取30 秒版的最新保存版本，请核对；可能包含其他页面的修改，当前编辑草稿已保留。", { exact: true })).toBeVisible();

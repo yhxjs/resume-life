@@ -38,18 +38,19 @@ for (const item of cases) {
     });
     await page.goto(item.path);
     const alert = page.getByRole("alert").filter({ hasText: "测试加载失败，请重试" });
+    const loading = page.getByRole("status", { name: /加载/ });
     await expect(alert).toBeVisible();
-    await expect(page.locator(".skeleton")).toHaveCount(0);
+    await expect(loading).toHaveCount(0);
     await alert.getByRole("button", { name: "重试加载" }).click();
     await expect.poll(() => attempts).toBe(2);
     await expect(alert).toHaveCount(0);
-    await expect(page.locator(".skeleton")).toHaveCount(0);
+    await expect(loading).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }
 
 for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
-  test(`resume error and recovery layout at ${viewport.width}px`, async ({ page }, testInfo) => {
+  test(`resume error and recovery layout at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     const { resumeDirectoryHeaders } = await mockApi(page);
     let attempts = 0;
@@ -62,18 +63,16 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       await route.fulfill({ json: [{ ...syntheticResume().resume, versions: [] }], headers: resumeDirectoryHeaders });
     });
     await page.goto("/resumes");
+    const loading = page.getByRole("status", { name: "加载简历列表中…" });
     await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
-    await expect(page.locator(".skeleton")).toHaveCount(0);
-    const screenshot = testInfo.outputPath(`resume-error-${viewport.width}.png`);
-    await page.screenshot({ path: screenshot, fullPage: true });
-    await testInfo.attach("error-state", { path: screenshot, contentType: "image/png" });
+    await expect(loading).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: "重试加载" }).click();
-    await expect(page.getByRole("status", { name: "加载简历列表中…" })).toBeVisible();
+    await expect(loading).toBeVisible();
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     release();
     await expect(page.getByRole("link", { name: "合成测试简历", exact: true })).toBeVisible();
-    await expect(page.locator(".skeleton")).toHaveCount(0);
+    await expect(loading).toHaveCount(0);
   });
 }
 

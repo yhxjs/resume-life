@@ -19,7 +19,7 @@ for (const width of [390, 1280]) test(`续页材料编辑在档案保存刷新�
     page.on("request", next => { if (next.method() === "PATCH" && next.url().endsWith(detail)) writes++; });
     await page.goto(root.replace("/api/projects/", "/knowledge/"));
     await page.getByRole("button", { name: "加载更多材料", exact: true }).click();
-    const olderRow = page.locator(".rounded-xl").filter({ has: page.getByText("分页材料1", { exact: true }) });
+    const olderRow = page.getByRole("group", { name: "分页材料1", exact: true });
     await olderRow.getByRole("button", { name: "编辑", exact: true }).click();
     const editor = page.getByRole("textbox", { name: "编辑「分页材料1」材料正文", exact: true });
     await expect(editor).toBeEnabled();

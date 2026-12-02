@@ -14,7 +14,7 @@ function userField(input: ProviderRequest, tag: string): string {
 }
 
 for (const state of ["missing", "empty"] as const) {
-  test(`历史来源 390px：${state === "missing" ? "旧复盘未保存资料" : "已保存资料的JD为空"}与当前JD区分，追练不附岗位背景`, async ({ page, request }, testInfo) => {
+  test(`历史来源 390px：${state === "missing" ? "旧复盘未保存资料" : "已保存资料的JD为空"}与当前JD区分，追练不附岗位背景`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -80,7 +80,6 @@ for (const state of ["missing", "empty"] as const) {
       await page.getByRole("region", { name: "真实面试记录" }).getByRole("button", { name: "逐题复盘", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: `逐题复盘 · ${current.round}`, exact: true });
       await expect(dialog.getByText(result.mistakes[0]!.gap, { exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`source-${state}-before-check-390.png`), animations: "disabled" });
       const source = dialog.getByRole("region", { name: "生成时的岗位资料", exact: true });
       await expect(source).toBeVisible();
       const expectedContext = state === "missing" ? null : { company: original.company, role: original.role, round_name: original.round, jd: "" };
@@ -96,7 +95,6 @@ for (const state of ["missing", "empty"] as const) {
       for (const text of [current.company, current.role, current.jd, current.round]) await expect(source).not.toContainText(text);
       await source.scrollIntoViewIfNeeded();
       await expect(source).toBeInViewport();
-      await page.screenshot({ path: testInfo.outputPath(`source-${state}-390.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "加入错题本", exact: true }).click();
       await page.getByRole("dialog", { name: "加入错题本？", exact: true }).getByRole("button", { name: "确认加入", exact: true }).click();
       await expect(dialog.getByRole("button", { name: "已加入错题本", exact: true })).toBeVisible();
@@ -104,7 +102,6 @@ for (const state of ["missing", "empty"] as const) {
       const confirmation = page.getByRole("dialog", { name: "开始追练？", exact: true });
       await expect(confirmation).toContainText(`${explanation}，追练将不附岗位背景。`);
       expect(await confirmation.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`source-${state}-confirm-390.png`), animations: "disabled" });
       await confirmation.getByRole("button", { name: "创建并开始", exact: true }).click();
       await expect(page).toHaveURL(/\/drills\/\d+$/);
       const drillId = Number(new URL(page.url()).pathname.split("/").pop());
@@ -134,7 +131,6 @@ for (const state of ["missing", "empty"] as const) {
       expect(replies).toHaveLength(0);
       expect(unexpected).toEqual([]);
     } finally {
-      await testInfo.attach("synthetic-provider-requests", { body: JSON.stringify({ state, inputs, unexpected }, null, 2), contentType: "application/json" });
       await page.goto("/");
       provider.closeAllConnections();
       await new Promise<void>((resolve, reject) => provider.close(error => error ? reject(error) : resolve()));
@@ -144,7 +140,7 @@ for (const state of ["missing", "empty"] as const) {
 }
 
 for (const width of [390, 1280]) {
-  test(`历史复盘导出 ${width}px：投递改名改JD后仍按原资料评分，删除重导出保留原来源`, async ({ page, request }, testInfo) => {
+  test(`历史复盘导出 ${width}px：投递改名改JD后仍按原资料评分，删除重导出保留原来源`, async ({ page, request }) => {
     test.setTimeout(120_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -242,7 +238,6 @@ for (const width of [390, 1280]) {
         await expect(dialog.getByText("版本2：调用方兼容性验证仍待说明", { exact: true })).toBeVisible();
         await dialog.getByRole("combobox", { name: "复盘版本" }).selectOption(String(firstRecap.id));
         await expect(dialog.getByText("版本1：调用方兼容性验证仍待说明", { exact: true })).toBeVisible();
-        await page.screenshot({ path: testInfo.outputPath(`history-source-before-check-${width}.png`), animations: "disabled" });
         const source = dialog.getByRole("region", { name: "生成时的岗位资料", exact: true });
         await expect(source).toBeVisible();
         for (const text of [original.company, original.role, original.round]) await expect(source).toContainText(text);
@@ -250,7 +245,6 @@ for (const width of [390, 1280]) {
         await expect(source.getByText(original.jd, { exact: true })).toBeVisible();
         for (const text of [changed.company, changed.role, changed.round, changed.jd]) await expect(source).not.toContainText(text);
         expect(await source.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`history-source-${width}.png`), animations: "disabled" });
       };
       let previousDrillId: number | null = null;
       let previousNotebookId: number | null = null;
@@ -281,7 +275,6 @@ for (const width of [390, 1280]) {
         await expect(confirmation).toContainText(changed.company);
         await expect(confirmation).toContainText(changed.round);
         expect(await confirmation.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`history-export-confirm-${width}-${attempt}.png`), animations: "disabled" });
         await confirmation.getByRole("button", { name: "创建并开始", exact: true }).click();
         await expect(page).toHaveURL(/\/drills\/\d+$/);
         const drillId = Number(new URL(page.url()).pathname.split("/").pop());
@@ -311,7 +304,6 @@ for (const width of [390, 1280]) {
         await expect(page.getByText(answer, { exact: true })).toBeVisible();
         await expect(page.getByText(grade.comment, { exact: true })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`history-export-graded-${width}-${attempt}.png`), animations: "disabled" });
 
         if (attempt === 1) {
           expect((await request.delete(`/api/drills/${drillId}`)).status()).toBe(200);
@@ -329,7 +321,6 @@ for (const width of [390, 1280]) {
       expect(replies).toHaveLength(0);
       expect(unexpected).toEqual([]);
     } finally {
-      await testInfo.attach("synthetic-provider-requests", { body: JSON.stringify({ inputs, unexpected }, null, 2), contentType: "application/json" });
       await page.goto("/");
       provider.closeAllConnections();
       await new Promise<void>((resolve, reject) => provider.close(error => error ? reject(error) : resolve()));

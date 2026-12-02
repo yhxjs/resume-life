@@ -2,15 +2,6 @@
 
 import type { ResumeStyle } from "@/lib/templates";
 
-/**
- * 模板微缩排版骨架：
- * 根据模板的实际布局、字体对齐、标题装饰类型、强调色等真实参数，
- * 渲染逼真的微缩版简历排版线框，直观传达模板视觉骨架。
- *
- * 从 template-picker.tsx 拆出来单独成文件：它是纯展示组件，不含任何状态与
- * 事件，却占了选择器近三分之一的体量，混在一起时真正需要读的逻辑（筛选、
- * 选中态、弹窗焦点）要翻过两百多行 JSX 才找得到。
- */
 export function TemplateThumbnail({
   style,
   accentColor,
@@ -121,7 +112,11 @@ export function TemplateThumbnail({
   );
 
   return (
-    <div className="relative aspect-[1/1.25] w-full select-none overflow-hidden rounded-lg border border-line/70 bg-white p-3 shadow-inner dark:bg-neutral-900 flex flex-col">
+    <div
+      role="img"
+      aria-label={isTwocol ? `双栏简历预览，侧栏在${isLeftAside ? "左" : "右"}侧` : "单栏简历预览"}
+      className="relative aspect-[1/1.25] w-full select-none overflow-hidden rounded-lg border border-line/70 bg-white p-3 shadow-inner dark:bg-neutral-900 flex flex-col"
+    >
       {/* 顶部色块通栏横幅 Banner */}
       {isBanner && (
         <div

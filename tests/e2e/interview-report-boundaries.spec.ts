@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) {
-  test(`模拟报告 ${width}px：提前结束按已答题统计，评估与挖掘保留事实局限`, async ({ page, request }, testInfo) => {
+  test(`模拟报告 ${width}px：提前结束按已答题统计，评估与挖掘保留事实局限`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -76,14 +76,12 @@ for (const width of [390, 1280]) {
       expect(await summary.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       await noOverflow();
       await page.getByText("面试官模拟评估与职级参考", { exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`evaluator-${width}.png`), fullPage: true });
       await page.getByRole("button", { name: /经历挖掘全景与产物/ }).click();
       await expect(page.getByText("尚未上线，未统计收益", { exact: true })).toBeVisible();
       await expect(page.getByText("📈 已知结果与验证状态 (Result)", { exact: true })).toBeVisible();
       await expect(page.getByText("👤 个人分工与参与范围 (Personal Contribution)", { exact: true })).toBeVisible();
       await noOverflow();
       await page.getByText("经历深度挖掘档案", { exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`mining-${width}.png`), fullPage: true });
       expect(modelCalls).toBe(3);
       expect(replies).toHaveLength(0);
     } finally {

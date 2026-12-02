@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) {
-  test(`模拟面试 ${width}px：首题、续题与复盘完整显示边界题干`, async ({ page, request }, testInfo) => {
+  test(`模拟面试 ${width}px：首题、续题与复盘完整显示边界题干`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -67,7 +67,6 @@ for (const width of [390, 1280]) {
       await expect(review).toBeVisible();
       expect(await review.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await review.screenshot({ path: testInfo.outputPath(`interview-question-${width}.png`) });
       expect(replies).toHaveLength(0);
     } finally {
       provider.closeAllConnections();

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
-test("岗位诊断拒绝残缺报告后可重试，历史保留快照、采纳和前后变化", async ({ page, request }, testInfo) => {
+test("岗位诊断拒绝残缺报告后可重试，历史保留快照、采纳和前后变化", async ({ page, request }) => {
   test.setTimeout(90_000);
   const baseline = await exportEncryptedBackup(request);
   expect(baseline.response.ok()).toBe(true);
@@ -84,10 +84,8 @@ test("岗位诊断拒绝残缺报告后可重试，历史保留快照、采纳�
     await expect(comparison).toContainText("人工调整后采纳的评价");
     const revised = (await (await request.get(diagnosisUrl)).json()).current;
     expect(revised.resume_version_id).toBe(revisedVersion.id);
-    await page.screenshot({ path: testInfo.outputPath("diagnosis-history-desktop.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("diagnosis-history-mobile.png") });
     await page.setViewportSize({ width: 1280, height: 720 });
 
     await dialog.getByRole("button", { name: "诊断新岗位", exact: true }).click();

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
-  test(`题目参考 ${width}px：坏正文保留旧参考与草稿，主动重试只更新题目参考`, async ({ page }, testInfo) => {
+  test(`题目参考 ${width}px：坏正文保留旧参考与草稿，主动重试只更新题目参考`, async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width, height: 900 });
     const original = "题目原参考 <T> &amp;\n内部  空格，实际结果待核实。";
@@ -45,7 +45,6 @@ for (const width of [390, 1280]) {
       expect(writes).toBe(index + 1);
       expect(retryWrites).toBe(0);
     }
-    await page.screenshot({ path: testInfo.outputPath(`reference-invalid-${width}.png`), fullPage: true, animations: "disabled" });
     await card.getByRole("button", { name: "重新生成", exact: true }).click();
     await expect(reference).toHaveText(next);
     await expect(card.getByRole("alert")).toHaveCount(0);

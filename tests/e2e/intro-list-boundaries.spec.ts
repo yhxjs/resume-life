@@ -1,4 +1,5 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "./layout";
 import type { IntroListItem } from "../../src/lib/intro-history";
 import { mockApi } from "./synthetic-api";
 
@@ -24,14 +25,10 @@ async function configure(page: Page) {
   await input.fill(draft);
   return { input, resume, version };
 }
-async function capture(page: Page, info: TestInfo, name: string) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(name), animations: "disabled" });
-}
 
 for (const width of [390, 1280]) test.describe(`自我介绍列表 ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, timezoneId: "America/Los_Angeles" });
-  test("503 和损坏发布版整页拒绝，重读保留 JD 与简历选择，并显示旧日期原文", async ({ page }, info) => {
+  test("503 和损坏发布版整页拒绝，重读保留 JD 与简历选择，并显示旧日期原文", async ({ page }) => {
     const writes = await setup(page); let attempts = 0;
     const original = { ...row(60), jd: `历史 JD <T> &amp;\n内部  空格 ${"HistoryToken".repeat(100)}`, created_at: legacyTime, resume_title: `原发布简历 ${"TitleToken".repeat(20)}` };
     await page.route("**/api/intros?**", async route => {
@@ -46,7 +43,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍列表 ${width}px`, 
     await expect(page.getByText("尚无自我介绍历史，生成后会显示在这里。", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "重试加载", exact: true }).click();
     await expect(error).toContainText("自我介绍历史响应"); await expect(page.getByRole("region", { name: "自我介绍历史", exact: true })).toHaveCount(0);
-    await error.scrollIntoViewIfNeeded(); await capture(page, info, "intro-list-invalid-head.png");
+    await error.scrollIntoViewIfNeeded(); await expectNoHorizontalOverflow(page);
     await page.getByRole("button", { name: "重试加载", exact: true }).click();
     const history = page.getByRole("region", { name: "自我介绍历史", exact: true });
     await expect(history.getByRole("link", { name: "查看演练", exact: true })).toHaveCount(2);
@@ -54,11 +51,11 @@ for (const width of [390, 1280]) test.describe(`自我介绍列表 ${width}px`, 
     expect(await history.locator("p").first().textContent()).toBe(original.jd);
     await expect(page.getByText("Invalid Date", { exact: true })).toHaveCount(0);
     await expect(config.input).toHaveValue(draft); await expect(config.resume).toHaveValue("9002"); await expect(config.version).toHaveValue("90021");
-    await history.locator("time").first().scrollIntoViewIfNeeded(); await capture(page, info, "intro-list-recovered-head.png");
+    await history.locator("time").first().scrollIntoViewIfNeeded(); await expectNoHorizontalOverflow(page);
     expect(attempts).toBe(3); expect(writes).toEqual([]);
   });
 
-  test("重复边界和短页假游标均不追加，原游标重试后读全 52 条", async ({ page }, info) => {
+  test("重复边界和短页假游标均不追加，原游标重试后读全 52 条", async ({ page }) => {
     const writes = await setup(page); const cursors: string[] = [];
     await page.route("**/api/intros?**", async route => {
       const cursor = new URL(route.request().url()).searchParams.get("cursor");
@@ -81,6 +78,6 @@ for (const width of [390, 1280]) test.describe(`自我介绍列表 ${width}px`, 
     await expect(error).toHaveCount(0); await expect(history.getByRole("button", { name: /加载更多/ })).toHaveCount(0);
     expect(cursors).toEqual(["3", "3", "3"]); expect(writes).toEqual([]);
     await expect(config.input).toHaveValue(draft); await expect(config.resume).toHaveValue("9002"); await expect(config.version).toHaveValue("90021");
-    await history.getByRole("link", { name: "岗位 1", exact: true }).scrollIntoViewIfNeeded(); await capture(page, info, "intro-list-recovered-tail.png");
+    await history.getByRole("link", { name: "岗位 1", exact: true }).scrollIntoViewIfNeeded(); await expectNoHorizontalOverflow(page);
   });
 });

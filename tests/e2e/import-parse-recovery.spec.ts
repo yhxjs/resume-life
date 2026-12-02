@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
-  test(`文件解析恢复 ${width}px：坏成功响应保留原文，重试使用修改稿且只提取一次文件`, async ({ page, request }, testInfo) => {
+  test(`文件解析恢复 ${width}px：坏成功响应保留原文，重试使用修改稿且只提取一次文件`, async ({ page, request }) => {
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
     let calls = 0;
@@ -65,7 +65,6 @@ for (const width of [390, 1280]) {
       expect(extracts).toBe(1); expect(calls).toBe(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await recovered.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`import-parse-recovery-${width}.png`) });
       await page.getByRole("button", { name: "开始智能解析 →", exact: true }).click();
       await expect(page.getByRole("heading", { name: "确认解析草稿" })).toBeVisible();
       await expect(page.getByLabel("导入原文", { exact: true })).toHaveText(edited);

@@ -23,7 +23,7 @@ test("工作区已切换时从旧导入链接整页返回当前任务列表", as
 
 for (const width of [390, 1280]) {
   for (const stage of ["posting", "receipt", "detail"] as const) {
-    test(`导入暂存归属 ${width}px：${stage} 等待期间换稿，旧响应不能覆盖或清除`, async ({ page, request }, testInfo) => {
+    test(`导入暂存归属 ${width}px：${stage} 等待期间换稿，旧响应不能覆盖或清除`, async ({ page, request }) => {
       const storageKey = await importStorageKey(request);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -84,7 +84,6 @@ for (const width of [390, 1280]) {
         expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBe(changed);
         await recovery.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`import-ownership-${stage}-${width}.png`), animations: "disabled" });
         // 恢复命令实际持有的原始记录后，仍能只读核对原存档，无需再发 POST。
         await page.evaluate(({ key, original }) => sessionStorage.setItem(key, original), { key: storageKey, original });
         await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
@@ -105,7 +104,7 @@ for (const width of [390, 1280]) {
   }
 
   for (const kind of ["broken", "draft"] as const) {
-    test(`导入确认归属 ${width}px：${kind} 确认期间换入新原文，保留最新暂存`, async ({ page, request }, testInfo) => {
+    test(`导入确认归属 ${width}px：${kind} 确认期间换入新原文，保留最新暂存`, async ({ page, request }) => {
       const storageKey = await importStorageKey(request);
       const before = await (await request.get("/api/resumes")).json();
       let creates = 0;
@@ -130,7 +129,6 @@ for (const width of [390, 1280]) {
         const raw = JSON.stringify(stored); sessionStorage.setItem(key, raw); return raw;
       }, { key: storageKey, draft });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`import-confirm-ownership-${kind}-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: kind === "broken" ? "允许再次创建" : "清除暂存", exact: true }).click();
       await expect(page.getByText(/导入恢复记录已改变/).first()).toBeVisible();
       expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBe(changed);

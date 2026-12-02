@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) {
   for (const status of ["ongoing", "finished"]) {
-    test(`原答评分 ${width}px ${status}：缺分阻止报告，恢复小数后按原分生成`, async ({ page, request }, testInfo) => {
+    test(`原答评分 ${width}px ${status}：缺分阻止报告，恢复小数后按原分生成`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -85,7 +85,6 @@ for (const width of [390, 1280]) {
         expect(posts).toBe(1);
         if (status === "ongoing") await expect(page.getByRole("textbox", { name: "以候选人身份组织作答：" })).toHaveValue(draft);
         await warning.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`original-score-warning-${status}-${width}.png`) });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
         await installScores(JSON.stringify(fractional));

@@ -25,7 +25,7 @@ async function setup(page: Page, initial: unknown, hold = false) {
 }
 
 for (const width of [390, 1280]) {
-  test(`简历候选 ${width}px 排雷：等待和失败不误报空，重读保留岗位草稿`, async ({ page }, testInfo) => {
+  test(`简历候选 ${width}px 排雷：等待和失败不误报空，重读保留岗位草稿`, async ({ page }) => {
     const state = await setup(page, { error: "错误外壳不能作为候选" }, true);
     await page.setViewportSize({ width, height: 900 });
     try {
@@ -41,7 +41,6 @@ for (const width of [390, 1280]) {
       const roleDraft = "前端 <T> &amp; · 岗位草稿";
       await role.fill(roleDraft);
       await error.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`defense-options-error-${width}.png`) });
       state.response = options;
       await error.getByRole("button", { name: "点击重试" }).click();
       await expect(page.getByRole("combobox", { name: "选择要体检排雷的简历" })).toHaveValue("9001");
@@ -54,7 +53,7 @@ for (const width of [390, 1280]) {
     } finally { state.release(); }
   });
 
-  test(`简历候选 ${width}px 诊断：坏版本可重读，岗位和 JD 保留且零写入`, async ({ page }, testInfo) => {
+  test(`简历候选 ${width}px 诊断：坏版本可重读，岗位和 JD 保留且零写入`, async ({ page }) => {
     const state = await setup(page, [{ ...options[0], versions: null }]);
     await page.route("**/api/resumes/9001/diagnose*", (route) => route.fulfill({ json: { current: null, previous: null, history: [] } }));
     await page.setViewportSize({ width, height: 900 });
@@ -69,7 +68,6 @@ for (const width of [390, 1280]) {
     await dialog.getByLabel("岗位名称", { exact: false }).fill("保留的岗位草稿 <T>");
     await dialog.getByRole("textbox", { name: "岗位要求（JD）", exact: true }).fill(draft);
     await error.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`diagnose-options-error-${width}.png`) });
     state.response = options;
     await error.getByRole("button", { name: "点击重试" }).click();
     await expect(dialog.getByRole("combobox", { name: "已发布版本", exact: true })).toHaveValue("90001");

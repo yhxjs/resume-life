@@ -3,7 +3,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import type { ApplicationPreparation } from "../../src/lib/application-preparation-types";
 
 for (const width of [390, 1280]) {
-  test(`准备待办 ${width}px：真实写入成功后刷新失败，保留确认结果且只读重试`, async ({ page, request }, testInfo) => {
+  test(`准备待办 ${width}px：真实写入成功后刷新失败，保留确认结果且只读重试`, async ({ page, request }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 900 });
     const baseline = await exportEncryptedBackup(request);
@@ -43,7 +43,6 @@ for (const width of [390, 1280]) {
       expect(saved).toHaveLength(1);
       expect(saved[0]).toMatchObject({ title, done: false });
       expect(methods).toEqual(["POST"]);
-      await page.screenshot({ path: testInfo.outputPath(`preparation-task-refresh-failure-${width}.png`) });
       failReads = false;
       await alert.getByRole("button", { name: "刷新资料", exact: true }).click();
       await expect(alert).toHaveCount(0);

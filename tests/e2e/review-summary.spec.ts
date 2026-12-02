@@ -16,7 +16,7 @@ function reviewData(avg: ScoreMap, truncated: boolean) {
 }
 
 for (const width of [390, 1280]) {
-  test(`复盘统计 ${width}px：截断范围、并列维度与零分`, async ({ page }, testInfo) => {
+  test(`复盘统计 ${width}px：截断范围、并列维度与零分`, async ({ page }) => {
     let data = reviewData({ depth: 4.2, structure: 8.2, authenticity: 8.2, completeness: 4.2 }, true);
     const writes: string[] = [];
     let reads = 0;
@@ -33,13 +33,11 @@ for (const width of [390, 1280]) {
     await expect(notice).toContainText("部分场次可能只计入部分题目");
     await expect(page.getByText("纳入统计的作答数", { exact: true }).locator("..")).toContainText("10001");
     await expect(page.getByText("本次统计综合均分", { exact: true }).locator("..")).toContainText("6.2");
-    await page.screenshot({ path: testInfo.outputPath(`review-scope-${width}.png`) });
     const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "薄弱维度定向分析", exact: true }) });
     await expect(section).toContainText("结构表达、真实性");
     await expect(section).toContainText("技术深度、完整度");
     await expect(section.getByText("并列较低", { exact: true })).toHaveCount(2);
     await section.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`review-ties-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const projects = page.locator("section").filter({ has: page.getByRole("heading", { name: "各项目已评分作答分布" }) });
     const project = projects.getByText(projectName, { exact: true });
@@ -53,7 +51,6 @@ for (const width of [390, 1280]) {
     expect(bounds.fullHeight).toBeLessThanOrEqual(bounds.height + 1);
     expect(bounds.height).toBeGreaterThan(bounds.lineHeight);
     await expect(projects).toContainText("辨识后缀");
-    await page.screenshot({ path: testInfo.outputPath(`review-project-name-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     data = reviewData({ depth: 0, structure: 0, authenticity: 0, completeness: 0 }, false);
     await page.reload();
@@ -66,7 +63,6 @@ for (const width of [390, 1280]) {
       expect((await meter.locator("div").boundingBox())!.width).toBe(0);
     }
     await section.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`review-zero-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(reads).toBe(2);
     expect(writes).toEqual([]);

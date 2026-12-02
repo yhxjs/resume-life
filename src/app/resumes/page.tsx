@@ -214,8 +214,9 @@ export default function ResumesPage() {
                 </div>
               </article>
             ) : (
-              <div
+              <article
                 key={item.id}
+                aria-label={item.title}
                 className="group relative flex flex-col justify-between rounded-2xl border border-line bg-card p-5 shadow-card-subtle transition-all duration-200 hover:border-primary/40 hover:shadow-card-float"
               >
                 {/* 第一份或首推版本标记 */}
@@ -310,7 +311,7 @@ export default function ResumesPage() {
                     <span aria-hidden>→</span>
                   </Link>
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         </div>

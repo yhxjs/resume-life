@@ -3,7 +3,7 @@ import { mockApi } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const missing of ["resume", "version"]) {
-    test(`面试材料 ${width}px ${missing}：缺失绑定不换材料，重读恢复原版，非法题数零创建`, async ({ page }, testInfo) => {
+    test(`面试材料 ${width}px ${missing}：缺失绑定不换材料，重读恢复原版，非法题数零创建`, async ({ page }) => {
       await mockApi(page);
       const first = { id: 1, title: "不能替代的其他简历", versions: [{ id: 11, version: 1, name: "其他版本" }] };
       const bound = { id: 2, title: "投递指定简历", versions: [{ id: 21, version: 1, name: "投递旧版" }, { id: 22, version: 2, name: "后发新版" }] };
@@ -35,7 +35,6 @@ for (const width of [390, 1280]) {
       expect(writes).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await warning.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`interview-missing-${width}-${missing}.png`) });
       await page.getByRole("button", { name: "重新读取简历列表", exact: true }).click();
       await expect(page.getByLabel("关联简历")).toHaveValue("2");
       await expect(page.getByRole("combobox", { name: "已发布版本", exact: true })).toHaveValue("21");
@@ -53,7 +52,6 @@ for (const width of [390, 1280]) {
         expect(writes).toBe(0);
       }
       await input.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`interview-rounds-${width}-${missing}.png`) });
       await input.fill("3");
       await expect(input).toHaveAttribute("aria-invalid", "false");
       await expect(start).toBeEnabled();

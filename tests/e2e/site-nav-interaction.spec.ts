@@ -1,4 +1,5 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "./layout";
 import { mockApi } from "./synthetic-api";
 
 const observations = new WeakMap<Page, { writes: string[]; errors: string[] }>();
@@ -12,10 +13,6 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async ({ page }) => {
   expect(observations.get(page)?.writes).toEqual([]); expect(observations.get(page)?.errors).toEqual([]);
 });
-async function capture(page: Page, info: TestInfo, name: string) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(name), animations: "disabled" });
-}
 const group = (page: Page, name = "面试演练") => page.locator(`[data-nav-dropdown="${name}"]`);
 async function findSafeMainPoint(page: Page) {
   const point = await page.evaluate(() => {
@@ -36,7 +33,7 @@ async function findSafeMainPoint(page: Page) {
 
 for (const reducedMotion of ["no-preference", "reduce"] as const) test.describe(`导航指针 ${reducedMotion}`, () => {
   test.use({ viewport: { width: 1280, height: 900 }, reducedMotion });
-  test("悬停后首次点击保持展开，再次点击与外部点击关闭，链接仍能正常跳转", async ({ page }, info) => {
+  test("悬停后首次点击保持展开，再次点击与外部点击关闭，链接仍能正常跳转", async ({ page }) => {
     await page.clock.install(); await page.goto("/tools");
     for (const name of ["简历中心", "面试演练", "题库复盘"]) {
       const trigger = page.getByRole("button", { name, exact: true });
@@ -50,18 +47,18 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) test.describe(
       await page.mouse.click(outside.x, outside.y); await expect(trigger).toHaveAttribute("aria-expanded", "false");
     }
     const trigger = page.getByRole("button", { name: "面试演练", exact: true }); await trigger.click();
-    await capture(page, info, "nav-click-open.png");
+    await expectNoHorizontalOverflow(page);
     await group(page).getByRole("link", { name: /^自我介绍/ }).click(); await expect(page).toHaveURL(/\/intros$/);
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("仅悬停会关闭，鼠标移开不能隐藏键盘链接，Tab 离开与 Escape 正确收起", async ({ page }, info) => {
+  test("仅悬停会关闭，鼠标移开不能隐藏键盘链接，Tab 离开与 Escape 正确收起", async ({ page }) => {
     await page.clock.install(); await page.goto("/tools"); const trigger = page.getByRole("button", { name: "面试演练", exact: true });
     await trigger.hover(); await page.mouse.move(1, 300); await page.clock.runFor(200); await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.hover(); const link = group(page).getByRole("link", { name: /^自我介绍/ }); await link.focus();
     await page.mouse.move(1, 300); await page.clock.runFor(200); await expect(link).toBeVisible(); await expect(link).toBeFocused();
     await page.getByRole("button", { name: "简历中心", exact: true }).hover(); await expect(link).toBeVisible(); await expect(link).toBeFocused();
-    await capture(page, info, "nav-keyboard-focus.png");
+    await expectNoHorizontalOverflow(page);
     await page.keyboard.press("Tab"); await expect(page.getByRole("button", { name: "题库复盘", exact: true })).toBeFocused(); await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.focus(); await trigger.press("Enter"); await link.focus(); await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused(); await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -127,15 +124,15 @@ test.describe("宽屏触屏导航", () => {
 
 for (const reducedMotion of ["no-preference", "reduce"] as const) test.describe(`导航断点 ${reducedMotion}`, () => {
   test.use({ viewport: { width: 390, height: 900 }, reducedMotion });
-  test("抽屉打开后切宽屏释放焦点与滚动，切回窄屏不复活，取消仍归还焦点", async ({ page }, info) => {
+  test("抽屉打开后切宽屏释放焦点与滚动，切回窄屏不复活，取消仍归还焦点", async ({ page }) => {
     await page.goto("/tools"); const initialOverflow = await page.locator("body").evaluate(body => body.style.overflow);
     const open = page.getByRole("button", { name: "打开导航菜单", exact: true }); const dialog = page.getByRole("dialog", { name: "导航菜单", exact: true });
     await open.click(); await expect(dialog).toBeVisible(); await expect(dialog.getByRole("button", { name: "关闭菜单", exact: true })).toBeFocused();
-    expect(await page.locator("body").evaluate(body => body.style.overflow)).toBe("hidden"); await capture(page, info, "nav-mobile-drawer.png");
+    expect(await page.locator("body").evaluate(body => body.style.overflow)).toBe("hidden"); await expectNoHorizontalOverflow(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(dialog).toHaveCount(0); await expect.poll(() => page.locator("body").evaluate(body => body.style.overflow)).toBe(initialOverflow);
     const trigger = page.getByRole("button", { name: "面试演练", exact: true }); await trigger.focus(); await trigger.press("Enter");
-    await expect(trigger).toHaveAttribute("aria-expanded", "true"); await capture(page, info, "nav-after-resize.png");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true"); await expectNoHorizontalOverflow(page);
     await page.setViewportSize({ width: 390, height: 900 }); await expect(dialog).toHaveCount(0);
     await open.click(); await page.keyboard.press("Escape"); await expect(dialog).toHaveCount(0); await expect(open).toBeFocused();
     await open.click(); await dialog.getByRole("link", { name: /^自我介绍/ }).click(); await expect(page).toHaveURL(/\/intros$/); await expect(dialog).toHaveCount(0);
@@ -143,7 +140,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) test.describe(
   });
 });
 
-test("导航在手机、平板、桌面及断点前后均无横向溢出", async ({ page }, info) => {
+test("导航在手机、平板、桌面及断点前后均无横向溢出", async ({ page }) => {
   await page.goto("/tools"); const sizes: { width: number; scrollWidth: number }[] = [];
   const invalidControls: { width: number; controls: string[] }[] = [];
   for (const width of [390, 767, 768, 1023, 1024, 1279, 1280]) {
@@ -159,8 +156,7 @@ test("导航在手机、平板、桌面及断点前后均无横向溢出", async
         .map(control => control.name);
     });
     if (invalid.length) invalidControls.push({ width, controls: invalid });
-    if ([768, 1024, 1280].includes(width)) await page.screenshot({ path: info.outputPath(`nav-width-${width}.png`), animations: "disabled" });
   }
   expect({ overflow: sizes.filter(size => size.scrollWidth > size.width), invalidControls }).toEqual({ overflow: [], invalidControls: [] });
-  await capture(page, info, "nav-desktop-layout.png");
+  await expectNoHorizontalOverflow(page);
 });

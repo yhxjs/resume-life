@@ -8,7 +8,7 @@ for (const width of [390, 1280]) {
   for (const responseMode of ["done", "missing-done", "invalid-json"] as const) {
     const lost = responseMode !== "done";
     const label = responseMode === "invalid-json" ? "HTTP 200 HTML" : lost ? "完成响应丢失" : "完成后读取失败";
-    test(`面试提交恢复 ${width}px：${label}，作答与报告只读取不重复生成`, async ({ page, request }, testInfo) => {
+    test(`面试提交恢复 ${width}px：${label}，作答与报告只读取不重复生成`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -116,7 +116,6 @@ for (const width of [390, 1280]) {
         expect(modelCalls).toBe(3);
         expect(replies).toHaveLength(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`submit-recovered-${width}-${lost}.png`), fullPage: true });
       } finally {
         provider.closeAllConnections();
         await new Promise<void>((resolve, reject) => provider.close((error) => error ? reject(error) : resolve()));

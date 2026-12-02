@@ -13,7 +13,7 @@ async function done(response: APIResponse) {
   const match = events.match(/event: done\ndata: ([^\n]+)/); expect(match, events).not.toBeNull();
   return JSON.parse(match![1]!);
 }
-for (const width of [390, 1280]) for (const finalTurn of [false, true]) test(`作答材料复核 ${width}px ${finalTurn ? "末题" : "续题"}：旧场次草稿变化拒绝旧评分，保留回答及收藏复习，显式重试用新材料`, async ({ page, request }, info) => {
+for (const width of [390, 1280]) for (const finalTurn of [false, true]) test(`作答材料复核 ${width}px ${finalTurn ? "末题" : "续题"}：旧场次草稿变化拒绝旧评分，保留回答及收藏复习，显式重试用新材料`, async ({ page, request }) => {
   test.setTimeout(90_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const entered = gate(); const release = gate(); let hold = false; let calls = 0; let posts = 0; let reply: unknown; const inputs: string[] = [];
@@ -70,7 +70,6 @@ for (const width of [390, 1280]) for (const finalTurn of [false, true]) test(`�
     await expect(page.getByText("过期评分_不能展示", { exact: true })).toHaveCount(0);
     expect(await Promise.all(urls.map(get))).toEqual(before); expect(posts).toBe(1); expect(calls).toBe(4);
     await error.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath(`answer-conflict-${finalTurn ? "final" : "next"}-${width}.png`), animations: "disabled" });
     const comment = "依据更正后材料保存，保留待验收状态。";
     reply = { ...scores, comment, next_kind: "question", next_question: finalTurn ? "" : "假设出现字段不兼容，你会如何排查？" };
     await input.press("Control+Enter"); await expect(error).toHaveCount(0);

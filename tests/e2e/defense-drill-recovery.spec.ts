@@ -10,7 +10,7 @@ const questions = ["Question_".repeat(9) + "具体分工？", "如何验证结�
 for (const width of [390, 1280]) {
   for (const { actuallySaved, timeout } of [true, false].flatMap(actuallySaved =>
     [false, true].map(timeout => ({ actuallySaved, timeout })))) {
-    test(`演练存档恢复 ${width}px：${actuallySaved ? "实际已保存后" : "未执行评分后"}${timeout ? "408 超时" : "异常响应"}，核对恢复后显式提交`, async ({ page, request }, testInfo) => {
+    test(`演练存档恢复 ${width}px：${actuallySaved ? "实际已保存后" : "未执行评分后"}${timeout ? "408 超时" : "异常响应"}，核对恢复后显式提交`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -106,7 +106,6 @@ for (const width of [390, 1280]) {
         expect(await (await request.get(otherEndpoint)).json()).toEqual(other);
         await alert.scrollIntoViewIfNeeded();
         expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`defense-drill-unknown-${width}-${actuallySaved}.png`) });
         await dialog.getByRole("button", { name: "重新读取演练存档", exact: true }).click();
         await expect(alert).toContainText(actuallySaved ? "不能确认本次请求已完成" : "当前存档未找到");
         await expect(submit).toBeEnabled(); await expect(input).toHaveValue(draft);
@@ -133,7 +132,6 @@ for (const width of [390, 1280]) {
         expect(stored.report.sourceContent).toBe(quote); expect(stored.report.items[0].originalText).toBe(quote);
         expect(await (await request.get(otherEndpoint)).json()).toEqual(other);
         expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`defense-drill-recovered-${width}-${actuallySaved}.png`) });
       } finally {
         pending.release(); provider.closeAllConnections();
         await new Promise<void>((resolve, reject) => provider.close((error) => error ? reject(error) : resolve()));
@@ -143,7 +141,7 @@ for (const width of [390, 1280]) {
   }
 
   for (const oldFails of [false, true]) {
-    test(`演练关闭隔离 ${width}px：旧请求迟到${oldFails ? "失败" : "成功"}不覆盖重新打开的新原答`, async ({ page }, testInfo) => {
+    test(`演练关闭隔离 ${width}px：旧请求迟到${oldFails ? "失败" : "成功"}不覆盖重新打开的新原答`, async ({ page }) => {
       await mockApi(page);
       const old = gate(); const fresh = gate();
       const item = { id: "item_1", originalText: quote, sectionHint: "项目", riskLevel: "medium", riskType: "scope_ambiguity",
@@ -185,7 +183,6 @@ for (const width of [390, 1280]) {
         await expect(dialog.getByText("新原答点评", { exact: true })).toBeVisible();
         await expect(input).toHaveValue("新抽屉原答 <T> &amp;"); expect(reads).toBe(1); expect(submitted).toHaveLength(2);
         expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`defense-drill-reopened-${width}-${oldFails}.png`) });
       } finally { old.release(); fresh.release(); }
     });
   }

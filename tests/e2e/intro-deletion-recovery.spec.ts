@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "./layout";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 import { gate } from "./synthetic-api";
@@ -37,14 +38,10 @@ async function configure(page: Page, data: Awaited<ReturnType<typeof seed>>) {
   const input = page.getByRole("textbox", { name: "目标岗位要求（JD / 职位描述）", exact: true }); await input.fill(draft);
   return { input, resume, version, start: page.getByRole("button", { name: "立即生成两版自我介绍", exact: true }) };
 }
-async function capture(page: Page, info: TestInfo, name: string) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(name), animations: "disabled" });
-}
 
 for (const width of [390, 1280]) test.describe(`自我介绍删除 ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, actionTimeout: 10_000 });
-  test("取消零写入；实际删除坏响应后只读恢复，刷新失败与旧列表不复活", async ({ page, request }, info) => {
+  test("取消零写入；实际删除坏响应后只读恢复，刷新失败与旧列表不复活", async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const reading = gate(); const holdRead = gate(); let deletes = 0; let reads = 0; let posts = 0; let failList = false; let stale = false;
     try {
@@ -71,7 +68,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍删除 ${width}px`, 
       const dialog = page.getByRole("dialog", { name: "删除自我介绍", exact: true });
       await remove.click();
       for (const text of [`#${data.targetId}`, data.jd, data.title, data.published.name, "两版介绍与逐句点评"]) await expect(dialog).toContainText(text);
-      await capture(page, info, "intro-delete-confirm.png");
+      await expectNoHorizontalOverflow(page);
       await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(0); expect(reads).toBe(0);
       expect(await (await request.get(endpoint)).json()).toEqual(before);
       await remove.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
@@ -79,7 +76,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍删除 ${width}px`, 
       const error = page.getByRole("alert").filter({ hasText: "删除结果尚未确认" }); await expect(error).toContainText("合成核对失败");
       await expect(config.input).toBeDisabled(); await expect(config.start).toBeDisabled(); await expect(otherRow.getByRole("button", { name: "删除", exact: true })).toBeDisabled();
       const retry = page.getByRole("button", { name: "重新读取删除状态", exact: true });
-      await retry.click(); await expect(error).toContainText("记录不符"); await retry.scrollIntoViewIfNeeded(); await capture(page, info, "intro-delete-unknown.png");
+      await retry.click(); await expect(error).toContainText("记录不符"); await retry.scrollIntoViewIfNeeded(); await expectNoHorizontalOverflow(page);
       await retry.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await reading.promise;
       expect(reads).toBe(3); expect(deletes).toBe(1); failList = true; holdRead.release();
       await expect(page.getByRole("status").filter({ hasText: `已确认自我介绍 #${data.targetId} 不存在` })).toContainText("已请求刷新自我介绍历史");
@@ -87,7 +84,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍删除 ${width}px`, 
       failList = false; stale = true; await page.getByRole("button", { name: "重试加载", exact: true }).click();
       await expect(otherRow).toBeVisible(); await expect(row).toHaveCount(0); await expect(config.input).toBeEnabled(); await expect(config.input).toHaveValue(draft);
       await expect(config.resume).toHaveValue(String(data.resume.id)); await expect(config.version).toHaveValue(String(data.published.id));
-      await otherRow.scrollIntoViewIfNeeded(); await capture(page, info, "intro-delete-recovered.png");
+      await otherRow.scrollIntoViewIfNeeded(); await expectNoHorizontalOverflow(page);
       expect((await request.get(endpoint)).status()).toBe(404); expect(await (await request.get(`${root}/${data.otherId}`)).json()).toEqual(other);
       const after = await exportEncryptedBackup(request); expect(after.response.ok()).toBe(true);
       await rewriteEncryptedBackup(after.bytes, records => {
@@ -101,7 +98,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍删除 ${width}px`, 
     } finally { holdRead.release(); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test("明确仍存在的长历史与坏原稿可再确认，绝不自动重删", async ({ page, request }, info) => {
+  test("明确仍存在的长历史与坏原稿可再确认，绝不自动重删", async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let deletes = 0; let reads = 0;
     try {
       const data = await seed(request); const endpoint = `${root}/${data.targetId}`; const before = await (await request.get(endpoint)).json();
@@ -118,7 +115,7 @@ for (const width of [390, 1280]) test.describe(`自我介绍删除 ${width}px`, 
       await remove.click(); await dialog.getByRole("button", { name: "删除", exact: true }).click();
       const error = page.getByRole("alert").filter({ hasText: `自我介绍 #${data.targetId} 目前仍存在` }); await expect(error).toBeVisible();
       await expect(config.input).toBeEnabled(); await expect(config.input).toHaveValue(draft); expect(await (await request.get(endpoint)).json()).toEqual(before);
-      await error.scrollIntoViewIfNeeded(); await capture(page, info, "intro-delete-existing.png");
+      await error.scrollIntoViewIfNeeded(); await expectNoHorizontalOverflow(page);
       await remove.click(); await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(1);
       await remove.click(); await dialog.getByRole("button", { name: "删除", exact: true }).click(); await expect(row).toHaveCount(0);
       expect(deletes).toBe(2); expect(reads).toBe(1); expect(await (await request.get(`${root}/${data.otherId}`)).json()).toEqual(other);

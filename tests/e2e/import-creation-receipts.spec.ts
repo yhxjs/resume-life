@@ -4,7 +4,7 @@ import { MODULE_KEYS, normalizeContent } from "../../src/lib/modules";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
-  test(`导入创建回执 ${width}px：响应丢失和重复 POST 仍单写，刷新后凭原编号恢复`, async ({ page, request }, testInfo) => {
+  test(`导入创建回执 ${width}px：响应丢失和重复 POST 仍单写，刷新后凭原编号恢复`, async ({ page, request }) => {
     const storageKey = await importStorageKey(request);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -60,7 +60,6 @@ for (const width of [390, 1280]) {
       expect(creates).toBe(1); expect(receiptReads).toBe(1);
       await recovery.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`import-receipt-${width}.png`) });
       validReceipt = true;
       await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
       await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));

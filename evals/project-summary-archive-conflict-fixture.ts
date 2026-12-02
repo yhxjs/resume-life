@@ -1,67 +1,34 @@
 import { unclarifiedProjectArchiveConflict } from "./project-archive-conflict-fixture";
 import { emptySummary, type ProjectSummary } from "@/lib/summary";
 import type { ProjectMaterialRecordSource } from "@/lib/project-material-record";
-import { PROJECT_SUMMARY_ARCHIVE_CONFLICT_RULE } from "@/lib/project-summary-llm";
+import { PROJECT_REPO_SCAN_SYSTEM_PROMPT, PROJECT_SUMMARY_ARCHIVE_RULES, PROJECT_SUMMARY_SYSTEM_PROMPT } from "@/lib/project-summary-llm";
 
-const archiveConflictRule = "未澄清的档案与原始材料冲突，只在直接相关的一个五维字段说明待核实，不散布到多个维度；无法确定归属时留空。简历字段省略或弱化有争议的说法，不选择更强结论，也不自动把旧成果作为本次可靠成果保留。已明确更正时采用更正后的事实，不要求复述撤回历史。";
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_ADDITION = "职责归属冲突须在responsibilities中并列注明材料与档案的各自说法并标待核，其他字段不得把任一方改写成确定分工。档案与材料并存时，仅见于档案且材料未提供测量依据的指标不作为已证实成果，也不把‘未说明／需核对’放入challenges；challenges只写材料明确记录的实际问题及其处理依据。";
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_V2_ADDITION = "同一项目中并列的文档工作与功能实现分别陈述；只有原文明确说明用途或配套关系时才将二者关联，不从材料名称或同条出现推断关系。";
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_V3_ADDITION = "职责归属未澄清时，brief与achievements只写材料独立支持的无争议个人工作，不在简历字段选档案或材料任何一方为确定分工；不得因此删掉可分离的无争议工作。材料只说‘未说明／需核对’是信息缺口，不是实际项目问题，未记录实际问题及处理依据时challenges留空；不把该缺口改述后填入简历字段。";
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_V4_ADDITION = "若原文只分别说本人实现某功能、本人补充某说明，不得写成‘为该功能补充说明’、‘功能提供说明’或‘说明与功能配套’；只有材料明确写出说明用途、对象或配套关系时才能关联。";
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_V5_ADDITION = "文档名称沿用材料原有指称，不补加材料未写的模块名、功能名或用途限定；只在同一项目中并列出现的功能实现与文档工作分别陈述，不用改写文档名称暗示其归属。CSV、JSON等文件格式不作为techStack；材料未说明实际使用的语言、框架、库或工具时techStack留空。";
-export const PROJECT_SUMMARY_ARCHIVE_CONFLICT_V6_ADDITION = "未澄清职责冲突时，responsibilities并列档案与材料说法并标待核；brief/achievements只写材料独立支持的无争议个人工作，不选任一方为确定事实。‘未说明／需核对’仅为信息缺口，不是实际问题；没有实际问题和处理依据时challenges留空，不能把缺口改述后写入简历。功能实现和文档工作分别描述，仅当原文明确用途或配套关系时才关联；文档名称不添加材料未写的模块名或功能名。CSV、JSON等文件格式本身不是techStack；未说明实际使用的语言、框架、库或工具时techStack留空。";
+// 已发布的样本 ID 仍可单独选择。前五个候选依次累加规则，第六个候选合并措辞。
+const additions = [
+  "职责归属冲突须在responsibilities中并列注明材料与档案的各自说法并标待核，其他字段不得把任一方改写成确定分工。档案与材料并存时，仅见于档案且材料未提供测量依据的指标不作为已证实成果，也不把‘未说明／需核对’放入challenges；challenges只写材料明确记录的实际问题及其处理依据。",
+  "同一项目中并列的文档工作与功能实现分别陈述；只有原文明确说明用途或配套关系时才将二者关联，不从材料名称或同条出现推断关系。",
+  "职责归属未澄清时，brief与achievements只写材料独立支持的无争议个人工作，不在简历字段选档案或材料任何一方为确定分工；不得因此删掉可分离的无争议工作。材料只说‘未说明／需核对’是信息缺口，不是实际项目问题，未记录实际问题及处理依据时challenges留空；不把该缺口改述后填入简历字段。",
+  "若原文只分别说本人实现某功能、本人补充某说明，不得写成‘为该功能补充说明’、‘功能提供说明’或‘说明与功能配套’；只有材料明确写出说明用途、对象或配套关系时才能关联。",
+  "文档名称沿用材料原有指称，不补加材料未写的模块名、功能名或用途限定；只在同一项目中并列出现的功能实现与文档工作分别陈述，不用改写文档名称暗示其归属。CSV、JSON等文件格式不作为techStack；材料未说明实际使用的语言、框架、库或工具时techStack留空。",
+];
+const consolidated = "未澄清职责冲突时，responsibilities并列档案与材料说法并标待核；brief/achievements只写材料独立支持的无争议个人工作，不选任一方为确定事实。‘未说明／需核对’仅为信息缺口，不是实际问题；没有实际问题和处理依据时challenges留空，不能把缺口改述后写入简历。功能实现和文档工作分别描述，仅当原文明确用途或配套关系时才关联；文档名称不添加材料未写的模块名或功能名。CSV、JSON等文件格式本身不是techStack；未说明实际使用的语言、框架、库或工具时techStack留空。";
 
-/** Rebuild the baseline and experimental prompt arms from any known form. */
-export function buildProjectSummaryArchiveConflictSystems(production: string): { baseline: string; candidate: string; candidateV2: string; candidateV3: string; candidateV4: string; candidateV5: string; candidateV6: string; candidateV7: string } {
-  const candidateRule = archiveConflictRule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_ADDITION;
-  const candidateV2Rule = candidateRule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V2_ADDITION;
-  const candidateV3Rule = candidateV2Rule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V3_ADDITION;
-  const candidateV4Rule = candidateV3Rule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V4_ADDITION;
-  const candidateV5Rule = candidateV4Rule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V5_ADDITION;
-  const candidateV6Rule = archiveConflictRule + PROJECT_SUMMARY_ARCHIVE_CONFLICT_V6_ADDITION;
-  const candidateV7Rule = PROJECT_SUMMARY_ARCHIVE_CONFLICT_RULE;
-  const additionCounts = [
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V2_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V3_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V4_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V5_ADDITION,
-  ].map(addition => production.split(addition).length - 1);
-  const candidateV6Count = production.split(PROJECT_SUMMARY_ARCHIVE_CONFLICT_V6_ADDITION).length - 1;
-  if ((production.split(archiveConflictRule).length - 1) !== 1 ||
-      additionCounts.some((count, index) => count > 1 || (index > 0 && count > (additionCounts[index - 1] ?? 0))) ||
-      candidateV6Count > 1 || (candidateV6Count > 0 && additionCounts.some(Boolean))) {
-    throw new Error("project-summary-archive-conflict requires one known archive-conflict rule");
-  }
-  const sequentialAdditions = [
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V2_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V3_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V4_ADDITION,
-    PROJECT_SUMMARY_ARCHIVE_CONFLICT_V5_ADDITION,
-  ];
-  const knownAdditions = candidateV6Count > 0
-    ? PROJECT_SUMMARY_ARCHIVE_CONFLICT_V6_ADDITION
-    : sequentialAdditions.slice(0, additionCounts.filter(Boolean).length).join("");
-  const baseline = production.replace(archiveConflictRule + knownAdditions, archiveConflictRule);
-  const outputAnchor = "不编造内容绕过校验。\n目标与来源：";
-  if (baseline.split(outputAnchor).length - 1 !== 1) {
-    throw new Error("project-summary-archive-conflict requires one output/source boundary");
-  }
-  const candidateV7 = baseline
-    .replace(archiveConflictRule, "")
-    .replace(outputAnchor, `不编造内容绕过校验。\n${candidateV7Rule}\n目标与来源：`);
-  return {
-    baseline,
-    candidate: baseline.replace(archiveConflictRule, candidateRule),
-    candidateV2: baseline.replace(archiveConflictRule, candidateV2Rule),
-    candidateV3: baseline.replace(archiveConflictRule, candidateV3Rule),
-    candidateV4: baseline.replace(archiveConflictRule, candidateV4Rule),
-    candidateV5: baseline.replace(archiveConflictRule, candidateV5Rule),
-    candidateV6: baseline.replace(archiveConflictRule, candidateV6Rule),
-    candidateV7,
-  };
+const baseline = PROJECT_REPO_SCAN_SYSTEM_PROMPT;
+function withArchiveRule(addition: string) {
+  if (!baseline.includes(PROJECT_SUMMARY_ARCHIVE_RULES)) throw new Error("Archive comparison requires the archive rules in its baseline");
+  return baseline.replace(PROJECT_SUMMARY_ARCHIVE_RULES, () => PROJECT_SUMMARY_ARCHIVE_RULES + addition);
 }
+
+export const archiveConflictSystems = {
+  baseline,
+  candidate: withArchiveRule(additions.slice(0, 1).join("")),
+  "candidate-v2": withArchiveRule(additions.slice(0, 2).join("")),
+  "candidate-v3": withArchiveRule(additions.slice(0, 3).join("")),
+  "candidate-v4": withArchiveRule(additions.slice(0, 4).join("")),
+  "candidate-v5": withArchiveRule(additions.slice(0, 5).join("")),
+  "candidate-v6": withArchiveRule(consolidated),
+  "candidate-v7": PROJECT_SUMMARY_SYSTEM_PROMPT,
+};
 
 const archive = { ...emptySummary(), responsibilities: "本人独立实现缓存模块。", achievements: ["P95下降40%。"] };
 const actualIssue = "本地文档目录工具供资料管理员查看文档条目，使用TypeScript。本人已补充操作说明。本人在本地用3份合成文档复现：目录按需求应显示3个条目，实际只显示2个。原因尚未定位，没有提出或实施修复，也没有修复效果验证。工具未发布，未用真实文档验证。材料没有提供模块划分或数据流。";

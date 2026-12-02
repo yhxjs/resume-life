@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) for (const failReads of [false, true]) {
-  test(`自我介绍晚到存档 ${width}px：${failReads ? "连续读失败" : "暂未保存"}后主动重读，不重发创建或丢草稿`, async ({ page, request }, info) => {
+  test(`自我介绍晚到存档 ${width}px：${failReads ? "连续读失败" : "暂未保存"}后主动重读，不重发创建或丢草稿`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -104,7 +104,6 @@ for (const width of [390, 1280]) for (const failReads of [false, true]) {
       expect(await (await request.get(`/api/intros/${oldId}`)).json()).toEqual(old);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await feedback.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: info.outputPath(`intro-late-${width}-${failReads ? "read-failures" : "pending"}.png`), animations: "disabled" });
       await history.getByRole("article", { name: `自我介绍 #${id}`, exact: true }).getByRole("link", { name: "查看演练", exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/intros/${id}$`));
       await expect(page.getByText(text, { exact: true })).toBeVisible();

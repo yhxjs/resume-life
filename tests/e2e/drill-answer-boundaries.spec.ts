@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
-  test(`专项练习 ${width}px：切题与等待不丢草稿，读取失败只重读，已评分原答真实保存回读`, async ({ page, request }, testInfo) => {
+  test(`专项练习 ${width}px：切题与等待不丢草稿，读取失败只重读，已评分原答真实保存回读`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -155,7 +155,6 @@ for (const width of [390, 1280]) {
         const questionNumber = page.getByText("QUESTION 01 / 02", { exact: true });
         expect(await questionNumber.evaluate((element) => element.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(element).lineHeight) + 1)).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`notebook-remove-error-${width}.png`), fullPage: true });
         await star.click();
         await page.getByRole("dialog", { name: "移出错题本", exact: true }).getByRole("button", { name: "移出", exact: true }).click();
         await expect(star).toBeDisabled();
@@ -170,7 +169,6 @@ for (const width of [390, 1280]) {
       expect(afterRemove.questions[0]).toMatchObject({ answer: latest, reference, comment: "最终原答对应点评", notebook_id: null, review_card_id: null });
       expect(inputs).toHaveLength(callsBeforeRetry);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`drill-saved-answer-${width}.png`), fullPage: true });
       for (const [index, answer] of [original, revised, latest].entries()) {
         const messages = JSON.parse(inputs[index + 1]!).messages as { role: string; content: string }[];
         const user = messages.filter((message) => message.role === "user").map((message) => message.content).join("\n");

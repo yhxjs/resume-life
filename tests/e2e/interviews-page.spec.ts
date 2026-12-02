@@ -180,16 +180,12 @@ test("面试页删除单场与系列，并拒绝过期搜索结果覆盖新查�
   });
 
   await page.goto("/interviews");
-  const singleCard = page.locator("div.group").filter({
-    has: page.getByRole("link", { name: "单轮待删 v1 · 测试发布版本", exact: true }),
-  });
+  const singleCard = page.getByRole("article", { name: "单轮待删 v1 · 测试发布版本", exact: true });
   await singleCard.getByRole("button", { name: "删除", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "删除", exact: true }).click();
   await expect(page.getByRole("link", { name: "单轮待删 v1 · 测试发布版本", exact: true })).toHaveCount(0);
 
-  const seriesCard = page.locator("div.group").filter({
-    has: page.getByRole("link", { name: "系列待删 v1 · 测试发布版本", exact: true }),
-  });
+  const seriesCard = page.getByRole("article", { name: "系列待删 v1 · 测试发布版本", exact: true });
   await seriesCard.getByRole("button", { name: "删除", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "删除", exact: true }).click();
   await expect(page.getByRole("link", { name: "系列待删 v1 · 测试发布版本", exact: true })).toHaveCount(0);

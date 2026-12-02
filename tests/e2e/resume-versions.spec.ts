@@ -22,7 +22,7 @@ async function publish(page: Page, name: string) {
   await expect(page.getByRole("heading", { name: new RegExp(`v\\d+ · ${name}$`) })).toBeVisible();
 }
 
-test("手动发布、左右差异、历史分叉与投递固定版本", async ({ page, request }, testInfo) => {
+test("手动发布、左右差异、历史分叉与投递固定版本", async ({ page, request }) => {
   const id = await createResume(request);
   let applicationId: number | undefined;
   try {
@@ -90,11 +90,9 @@ test("手动发布、左右差异、历史分叉与投递固定版本", async ({
     })))).toBeGreaterThan(0.97);
     await expect(page.getByLabel("左侧参照版本")).toBeVisible();
     await expect(page.getByRole("button", { name: "退出全屏", exact: true })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("version-preview-fullscreen.png"), fullPage: true });
     await page.keyboard.press("Escape");
     await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.screenshot({ path: testInfo.outputPath("version-preview-desktop.png"), fullPage: true });
 
     await onlyChanges.check();
     await expect(papers).toHaveCount(0);
@@ -113,7 +111,6 @@ test("手动发布、左右差异、历史分叉与投递固定版本", async ({
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await expect(diff).toBeVisible();
     expect(await diff.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("version-preview-mobile.png"), fullPage: true });
     await onlyChanges.check();
     await expect(workDiff.locator("del")).toContainText("2");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -169,7 +166,7 @@ test("完整对照保留相同版本的预览，并支持空白参照", async ({
   }
 });
 
-test("删除的段落不能吞掉新增短语末尾的同字", async ({ page, request }, testInfo) => {
+test("删除的段落不能吞掉新增短语末尾的同字", async ({ page, request }) => {
   const id = await createResume(request);
   const originalItems = [
     "响应时间优化 99.9%。",
@@ -194,7 +191,6 @@ test("删除的段落不能吞掉新增短语末尾的同字", async ({ page, re
     await expect(entry).toContainText("定位方法份未发");
     await expect.poll(() => page.evaluate(() => Array.from(CSS.highlights.get("resume-version-after") ?? []).map((range) => range.toString()))).toContain("定位方法份未发");
     await expect.poll(() => page.evaluate(() => Array.from(CSS.highlights.get("resume-version-before") ?? []).map((range) => range.toString()).join(""))).toContain("并发统计");
-    await page.screenshot({ path: testInfo.outputPath("version-long-entry-diff.png"), fullPage: true });
   } finally {
     await request.delete(`/api/resumes/${id}`);
   }

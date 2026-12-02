@@ -13,7 +13,7 @@ async function all(request: APIRequestContext) {
 }
 
 for (const width of [390, 1280]) {
-  test(`题库目录 ${width}px：坏首页与串方向、题型、关键词逐次拒绝，原稿和存档不变`, async ({ page, request }, testInfo) => {
+  test(`题库目录 ${width}px：坏首页与串方向、题型、关键词逐次拒绝，原稿和存档不变`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let initial = true; let filtered = 0; let writes = 0;
@@ -52,17 +52,17 @@ for (const width of [390, 1280]) {
         await page.getByRole("button", { name: "重试加载", exact: true }).click(); await expect(error).toBeVisible();
         expect(filtered).toBe(attempt); await expect(directory.getByRole("listitem")).toHaveCount(0);
       }
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`bank-list-invalid-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await page.getByRole("button", { name: "重试加载", exact: true }).click();
       const text = page.getByText(question, { exact: true }); await expect(text).toBeVisible(); await expect(directory.getByRole("listitem")).toHaveCount(1);
       expect(await text.evaluate(element => getComputedStyle(element).whiteSpace)).toBe("pre-wrap"); expect(await text.textContent()).toBe(question);
       await expect(input).toHaveValue(draft); expect(filtered).toBe(4); expect(writes).toBe(0); expect(await all(request)).toEqual(before);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await text.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`bank-list-literal-${width}.png`), animations: "disabled" });
+      await text.scrollIntoViewIfNeeded();
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`题库目录 ${width}px：重复 ID 与坏游标整页拒绝，原游标重试只追加真实后五题`, async ({ page, request }, testInfo) => {
+  test(`题库目录 ${width}px：重复 ID 与坏游标整页拒绝，原游标重试只追加真实后五题`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const cursors: string[] = []; let writes = 0;
@@ -83,7 +83,7 @@ for (const width of [390, 1280]) {
       await page.getByRole("button", { name: "加载更多", exact: true }).click(); const error = page.getByRole("alert").filter({ hasText: "题库读取响应" });
       await expect(error).toBeVisible(); await expect(rows).toHaveCount(50); await expect(page.getByText(before[50]!.question, { exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "重试加载更多", exact: true }).click(); await expect(error).toBeVisible(); await expect(rows).toHaveCount(50);
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`bank-list-cursor-error-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await page.getByRole("button", { name: "重试加载更多", exact: true }).click(); await expect(rows).toHaveCount(55);
       for (const item of before) await expect(page.getByText(item.question, { exact: true })).toHaveCount(1);
       expect(cursors).toEqual([String(boundary.id), String(boundary.id), String(boundary.id)]); expect(writes).toBe(0);
@@ -91,7 +91,7 @@ for (const width of [390, 1280]) {
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`题库目录 ${width}px：最后一个方向消失后仍可清除筛选并看到无方向题目`, async ({ page, request }, testInfo) => {
+  test(`题库目录 ${width}px：最后一个方向消失后仍可清除筛选并看到无方向题目`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     try {
@@ -107,7 +107,7 @@ for (const width of [390, 1280]) {
       await expect(page.getByText("没有匹配的考题，试试切换或清除筛选条件。", { exact: true })).toBeVisible();
       const clear = page.getByRole("button", { name: "全部方向", exact: true }); await expect(clear).toHaveAttribute("aria-pressed", "false");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await clear.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`bank-list-missing-direction-${width}.png`), animations: "disabled" });
+      await clear.scrollIntoViewIfNeeded();
       await clear.click(); await expect(page.getByText(otherQuestion, { exact: true })).toBeVisible(); await expect(page.getByText(question, { exact: true })).toHaveCount(0);
       await expect(input).toHaveValue(draft); expect((await request.get(`${root}/${target.id}`)).status()).toBe(404); expect(await all(request)).toEqual([other]);
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }

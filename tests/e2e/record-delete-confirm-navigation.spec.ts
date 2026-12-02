@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) for (const kind of ["bank", "jd"] as const) {
-  test(`${kind} 删除确认 ${width}px：历史导航离页关闭旧框，重开取消不写入，再次确认只删本项`, async ({ page, request }, info) => {
+  test(`${kind} 删除确认 ${width}px：历史导航离页关闭旧框，重开取消不写入，再次确认只删本项`, async ({ page, request }) => {
     test.setTimeout(60_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const root = kind === "bank" ? "/api/bank" : "/api/tools/jd-portraits";
@@ -60,7 +60,6 @@ for (const width of [390, 1280]) for (const kind of ["bank", "jd"] as const) {
       expect((await request.get(endpoint)).status()).toBe(404);
       expect(await (await request.get(otherEndpoint)).json()).toEqual(other);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`${kind}-delete-navigation-${width}.png`), animations: "disabled" });
     } finally {
       await page.goto("/");
       expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true);

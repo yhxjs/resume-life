@@ -16,10 +16,10 @@ it("单位按投递记录显示并链接完整日程", () => {
   expect(screen.getByText("仅剩 24h")).toBeTruthy();
 });
 
-it("已到排期不再显示为剩余时间或紧急告警", () => {
-  const { container } = render(<InterviewScheduleBanner currentTime={now} upcomingInterviews={[app(1, "2026-11-04T09:59:00Z")]} />);
+it("排期到点后显示已到时间并撤下倒计时", () => {
+  render(<InterviewScheduleBanner currentTime={now} upcomingInterviews={[app(1, "2026-11-04T09:59:00Z")]} />);
   expect(screen.getByText("已到排期时间")).toBeTruthy();
-  expect(container.querySelector(".bg-danger")).toBeNull();
+  expect(screen.queryByText(/仅剩/)).toBeNull();
 });
 
 it("无排期不渲染提醒", () => {

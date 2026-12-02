@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const original = "Assisted with weekly stock counts and recorded discrepancies in Excel. The supervisor handled purchasing decisions. No change in stock losses was measured.";
 const condensed = "Assisted with weekly stock counts and recorded discrepancies in Excel; the supervisor handled purchasing decisions. No stock-loss change was measured.";
 
-for (const width of [390, 1280]) test(`编辑与连续精简保留原始事实，采用和导出不带错误成果 (${width}px)`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`编辑与连续精简保留原始事实，采用和导出不带错误成果 (${width}px)`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   const created = await request.post("/api/resumes", { data: { title: `Synthetic stock assistant ${width}`, modules: { work: [
     { id: "synthetic-stock-helper", company: "Synthetic Stockroom", title: "Stock assistant", description: original, descriptionItems: [original] },
@@ -58,7 +58,6 @@ for (const width of [390, 1280]) test(`编辑与连续精简保留原始事实�
     await expect(dialog.getByTestId("source-comparison-0")).toContainText(original);
     await expect(dialog.getByText("二次精简会对照本轮原始资料。", { exact: false })).toBeVisible();
     await dialog.getByTestId("source-comparison-0").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath("resume-polish-facts.png") });
     await dialog.getByRole("button", { name: "确认写入简历", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(async () => JSON.stringify((await (await request.get(root)).json()).modules))

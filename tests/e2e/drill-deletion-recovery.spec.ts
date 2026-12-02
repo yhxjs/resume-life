@@ -39,7 +39,7 @@ async function seed(request: APIRequestContext, bytes: Buffer, width: number) {
 }
 
 for (const width of [390, 1280]) {
-  test(`练习删除 ${width}px：取消零写入，实际删除后只读恢复，旧列表不复活且保留收藏与复习历史`, async ({ page, request }, testInfo) => {
+  test(`练习删除 ${width}px：取消零写入，实际删除后只读恢复，旧列表不复活且保留收藏与复习历史`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const reading = gate(); const readGate = gate(); let deletes = 0; let reads = 0; let posts = 0; let failList = false; let staleList = false;
     try {
@@ -71,7 +71,6 @@ for (const width of [390, 1280]) {
       const dialog = page.getByRole("dialog", { name: "删除练习", exact: true });
       for (const literal of [`#${data.targetId}`, data.jd, data.direction, "直接关联的复习记录", "已收藏到错题本的快照及其复习记录仍保留"]) await expect(dialog).toContainText(literal);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`drill-delete-confirm-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(0); expect(reads).toBe(0); await expect(jd).toHaveValue(draft);
       await remove.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await dialog.getByRole("button", { name: "删除", exact: true }).click();
@@ -79,7 +78,6 @@ for (const width of [390, 1280]) {
       await expect(jd).toBeDisabled(); await expect(otherRow.getByRole("button", { name: "删除", exact: true })).toBeDisabled(); await expect(page.getByRole("button", { name: "开始通用练习", exact: true })).toBeDisabled();
       const retry = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await retry.click(); await expect(error).toContainText("记录不符");
       await retry.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`drill-delete-unknown-${width}.png`), animations: "disabled" });
       await retry.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
       await reading.promise; await expect(page.getByRole("status").filter({ hasText: "正在核对删除状态" })).toBeVisible(); expect(reads).toBe(3); expect(deletes).toBe(1);
       failList = true; readGate.release();
@@ -94,7 +92,7 @@ for (const width of [390, 1280]) {
     } finally { readGate.release(); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`练习删除 ${width}px：未写入的坏响应保留原练习，显式重新确认才删除`, async ({ page, request }, testInfo) => {
+  test(`练习删除 ${width}px：未写入的坏响应保留原练习，显式重新确认才删除`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let deletes = 0; let reads = 0;
     try {
       const data = await seed(request, baseline.bytes, width); const endpoint = `${root}/${data.targetId}`;
@@ -109,7 +107,7 @@ for (const width of [390, 1280]) {
       await row.getByRole("button", { name: "删除", exact: true }).click(); await dialog.getByRole("button", { name: "删除", exact: true }).click();
       const error = page.getByRole("alert").filter({ hasText: `练习 #${data.targetId} 目前仍存在` }); await expect(error).toBeVisible();
       expect(deletes).toBe(1); expect(reads).toBe(1); expect(await (await request.get(endpoint)).json()).toEqual(before);
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`drill-delete-existing-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await row.getByRole("button", { name: "删除", exact: true }).click(); await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(1);
       await row.getByRole("button", { name: "删除", exact: true }).click(); await dialog.getByRole("button", { name: "删除", exact: true }).click();
       await expect(page.getByRole("status").filter({ hasText: `已确认练习 #${data.targetId} 不存在` })).toBeVisible(); await expect(row).toHaveCount(0);

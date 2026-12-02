@@ -49,7 +49,7 @@ for (const width of [390, 1280]) {
     } finally { await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`题库导入 ${width}px：等待锁定全部材料，双击单次写入，未指定方向不会伪报总数`, async ({ page, request }, testInfo) => {
+  test(`题库导入 ${width}px：等待锁定全部材料，双击单次写入，未指定方向不会伪报总数`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const responseGate = gate(); const saved = gate(); let posts = 0;
@@ -75,7 +75,6 @@ for (const width of [390, 1280]) {
       await saved.promise; expect(posts).toBe(1);
       for (const control of [input, form.getByRole("combobox", { name: "导入方向", exact: true }), form.getByRole("button", { name: "八股", exact: true }), form.getByRole("button", { name: "行为", exact: true }), form.getByRole("button", { name: "技术八股", exact: true }), form.getByRole("button", { name: "综合行为", exact: true })]) await expect(control).toBeDisabled();
       await expect(input).toHaveValue(raw); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`bank-import-pending-${width}.png`), animations: "disabled" });
       responseGate.release(); await expect(page.getByRole("status").filter({ hasText: "成功导入 2 道题" })).toBeVisible(); await expect(input).toHaveValue("");
       for (const question of questions) await expect(page.getByText(question, { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "全部方向", exact: true })).toBeVisible();
@@ -87,7 +86,7 @@ for (const width of [390, 1280]) {
     }
   });
 
-  test(`题库导入 ${width}px：实际写入后数量坏响应，503 与串筛选只能只读核对，再导入须显式确认`, async ({ page, request }, testInfo) => {
+  test(`题库导入 ${width}px：实际写入后数量坏响应，503 与串筛选只能只读核对，再导入须显式确认`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const marker = `E2E题库恢复${width}`; const direction = `${marker}:` + "LongDirection_".repeat(12);
@@ -124,11 +123,10 @@ for (const width of [390, 1280]) {
       const snapshot = page.getByRole("region", { name: "导入结果核对快照", exact: true }); await expect(snapshot).toBeVisible(); await expect(snapshot).toContainText("不是本批次的写入回执");
       await expect(snapshot.getByRole("listitem")).toHaveCount(4); await expect(error).toContainText("同文题目不能确认");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await snapshot.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`bank-import-recovery-${width}.png`), animations: "disabled" });
+      await snapshot.scrollIntoViewIfNeeded();
       const allow = page.getByRole("button", { name: "保留原稿并允许再次导入", exact: true }); await allow.click();
       const dialog = page.getByRole("dialog", { name: "允许再次导入", exact: true }); await expect(dialog).toContainText("可能产生重复");
       expect(await dialog.locator(":scope > div").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`bank-import-confirm-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "取消", exact: true }).click();
       await expect(input).toBeDisabled(); expect(posts).toBe(1);
       await allow.click(); await dialog.getByRole("button", { name: "允许再次导入", exact: true }).click();

@@ -8,7 +8,7 @@ import { gate } from "./synthetic-api";
 for (const width of [390, 1280]) {
   for (const { command, timeout } of (["save", "comment", "regen"] as const).flatMap(command =>
     [false, true].map(timeout => ({ command, timeout })))) {
-    test(`自我介绍 ${command} ${width}px：${timeout ? "408 超时" : "响应丢失"}与连续读取失败后只读恢复，保留草稿与另一版本`, async ({ page, request }, testInfo) => {
+    test(`自我介绍 ${command} ${width}px：${timeout ? "408 超时" : "响应丢失"}与连续读取失败后只读恢复，保留草稿与另一版本`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -108,7 +108,6 @@ for (const width of [390, 1280]) {
         expect(writes).toBe(1);
         await error.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`intro-${command}-recovery-${width}.png`) });
         await retry.click();
         await expect(page.getByRole("status").filter({ hasText: "已读取30 秒版的最新保存版本" })).toBeVisible();
         await expect(page.getByRole("textbox")).toHaveValue("另一版本尚未提交的新草稿。");

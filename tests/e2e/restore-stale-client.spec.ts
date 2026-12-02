@@ -30,7 +30,7 @@ test("真实恢复后旧页面删除被拒绝，整页刷新后可操作", async
   expect(created.status()).toBe(201);
   const { id } = await created.json();
   await page.goto("/knowledge");
-  const card = () => page.locator("div.group").filter({ has: page.getByRole("link", { name, exact: true }) });
+  const card = () => page.getByRole("article", { name, exact: true });
   await expect(card().getByRole("button", { name: "删除档案" })).toBeVisible();
   const oldGeneration = await page.locator('meta[name="resume-life-data-generation"]').getAttribute("content");
   expect(oldGeneration).toBeTruthy();

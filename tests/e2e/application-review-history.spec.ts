@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
-  test(`真实面试复盘 ${width}px：回看和导出保留原保存基线，其他页面的新记录不会被覆盖`, async ({ page, request }, testInfo) => {
+  test(`真实面试复盘 ${width}px：回看和导出保留原保存基线，其他页面的新记录不会被覆盖`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -95,7 +95,6 @@ for (const width of [390, 1280]) {
       expect(calls).toBe(2);
       expect(replies).toHaveLength(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await dialog.screenshot({ path: testInfo.outputPath(`real-review-history-${width}.png`) });
       await dialog.getByRole("button", { name: "关闭", exact: true }).click();
       await page.getByRole("dialog", { name: "放弃未保存的逐题记录？", exact: true }).getByRole("button", { name: "放弃编辑", exact: true }).click();
       await page.getByRole("region", { name: "真实面试记录" }).getByRole("button", { name: "逐题复盘" }).click();

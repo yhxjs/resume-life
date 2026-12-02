@@ -17,7 +17,7 @@ const reportOutput = { final_package_summary: "尚未达成；奖金待审批，
   real_world_tips: ["先核对书面方案"], mentor_summary: "这是模拟练习，需继续核实条件" };
 
 for (const width of [390, 1280]) {
-  test(`谈薪操作恢复 ${width}px：真实保存后串响应，只读恢复回合、复盘与删除`, async ({ page, request }, testInfo) => {
+  test(`谈薪操作恢复 ${width}px：真实保存后串响应，只读恢复回合、复盘与删除`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const pending = gate();
@@ -100,7 +100,6 @@ for (const width of [390, 1280]) {
       const savedTurn = await (await request.get(endpoint)).json();
       expect(savedTurn.turns).toHaveLength(2); expect(savedTurn.turns[1]).toMatchObject({ turn_no: 2, user_message: message });
       expect(posts.turn).toEqual([{ user_message: message, expected_revision: original.revision }]); expect(checks.turn).toBe(3); expect(modelCalls).toBe(3);
-      await page.screenshot({ path: testInfo.outputPath(`salary-turn-recovered-${width}.png`), fullPage: true });
 
       stage = "finalize"; operation = "finalize";
       await page.getByRole("button", { name: "结束模拟 / 生成复盘", exact: true }).click();
@@ -134,7 +133,6 @@ for (const width of [390, 1280]) {
       expect((await request.get(endpoint)).status()).toBe(404); expect(deletes).toBe(1); expect(checks.delete).toBe(3);
       expect(await (await request.get(otherEndpoint)).json()).toEqual(other); expect(modelCalls).toBe(4);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-delete-recovered-${width}.png`), fullPage: true });
     } finally {
       pending.release(); provider.closeAllConnections();
       await new Promise<void>((resolve, reject) => provider.close((error) => error ? reject(error) : resolve()));

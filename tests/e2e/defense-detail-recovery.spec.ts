@@ -6,7 +6,7 @@ import { gate, mockApi } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const removed of [true, false]) {
-    test(`排雷详情恢复 ${width}px：${removed ? "实际已删后损坏响应" : "串报告核对失败后显式再次删除"}`, async ({ page, request }, testInfo) => {
+    test(`排雷详情恢复 ${width}px：${removed ? "实际已删后损坏响应" : "串报告核对失败后显式再次删除"}`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -86,7 +86,6 @@ for (const width of [390, 1280]) {
         expect(headingBox).not.toBeNull(); expect(backBox).not.toBeNull();
         expect(Math.abs(backBox!.y - headingBox!.y)).toBeLessThan(8);
         await page.evaluate(() => window.scrollTo(0, 0));
-        await page.screenshot({ path: testInfo.outputPath(`defense-detail-${width}.png`), fullPage: true });
         const remove = page.getByRole("button", { name: "删除报告", exact: true });
         await remove.click();
         const dialog = page.getByRole("dialog", { name: "删除历史记录" });
@@ -102,7 +101,6 @@ for (const width of [390, 1280]) {
         expect((await request.get(endpoint)).status()).toBe(removed ? 404 : 200);
         expect(await (await request.get(otherEndpoint)).json()).toEqual(other);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`defense-detail-delete-unknown-${width}.png`) });
         await page.getByRole("button", { name: "重新读取删除状态", exact: true }).click();
         if (!removed) {
           await expect(page.getByRole("alert").filter({ hasText: "目前仍存在" })).toBeVisible();
@@ -122,7 +120,7 @@ for (const width of [390, 1280]) {
     });
   }
 
-  test(`排雷详情读取 ${width}px：串记录不开放操作，只读重试与离页迟到结果隔离`, async ({ page }, testInfo) => {
+  test(`排雷详情读取 ${width}px：串记录不开放操作，只读重试与离页迟到结果隔离`, async ({ page }) => {
     await mockApi(page);
     const report = (id: number) => ({ id, resumeId: null, title: `合成报告${id}`, sourceContent: "原稿 <T> &amp;\n尚未上线",
       targetRole: "接口工程师", riskLevel: "low", overallRoast: "本次未发现明确问题，仍需核实", createdAt: "2026-10-29", items: [] });
@@ -141,7 +139,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByRole("alert").filter({ hasText: "排雷报告响应不完整或记录不符" })).toBeVisible();
       await expect(page.getByRole("button", { name: "删除报告", exact: true })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "合成报告9020" })).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath(`defense-detail-read-error-${width}.png`) });
       await page.getByRole("button", { name: "重试加载", exact: true }).click();
       await expect.poll(() => reads).toBe(2);
       await expect(page.getByRole("status", { name: "正在读取简历排雷报告…" })).toBeVisible();

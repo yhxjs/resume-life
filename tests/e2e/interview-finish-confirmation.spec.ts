@@ -4,7 +4,7 @@ import { listenForFetch } from "../support/http-server";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
-for (const width of [390, 1280]) test(`提前结束确认 ${width}px：离页清理、重复点击、焦点和真实报告范围`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`提前结束确认 ${width}px：离页清理、重复点击、焦点和真实报告范围`, async ({ page, request }) => {
   test.setTimeout(75_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const resumeTitle = "完整简历 <T> &amp; " + "后端研发_".repeat(12);
@@ -62,7 +62,6 @@ for (const width of [390, 1280]) test(`提前结束确认 ${width}px：离页清
     await trigger.click();
     for (const text of [`面试 #${interview.id}`, resumeTitle, before.created_at, "已保存 1 题", "未提交草稿", "不会提交或计分"]) await expect(dialog).toContainText(text);
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`finish-confirmation-${width}.png`), animations: "disabled" });
     await dialog.getByRole("button", { name: "结束并生成报告", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("仅依据已保存的一题生成报告", { exact: true })).toBeVisible();

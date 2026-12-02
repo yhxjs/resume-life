@@ -3,7 +3,7 @@ import { PRESET_JARGONS } from "../../src/lib/jargon-decoder";
 import { PRESET_REMEDIES } from "../../src/lib/career-gap-remedy";
 import { mockApi } from "./synthetic-api";
 
-async function verifyCopyRecovery(page: Page, button: Locator, scope: Locator, text: string, screenshotPath: string) {
+async function verifyCopyRecovery(page: Page, button: Locator, scope: Locator, text: string) {
   const allCopyButtons = page.getByRole("button", { name: /^(复制|复制提问|复制参考|复制示例|已复制|已复制 ✓|📋 一键复制全部要点|✓ 全部草稿已复制)$/ });
   const copiedLabel = /^(已复制(?: ✓)?|✓ 全部草稿已复制)$/;
   await button.click();
@@ -27,7 +27,6 @@ async function verifyCopyRecovery(page: Page, button: Locator, scope: Locator, t
   await expect(scope.getByRole("alert")).toContainText("手动复制");
   await expect(button).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await scope.screenshot({ path: screenshotPath });
   await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
   await button.click();
   await expect(scope.getByRole("alert")).toHaveCount(0);
@@ -36,7 +35,7 @@ async function verifyCopyRecovery(page: Page, button: Locator, scope: Locator, t
 }
 
 for (const width of [390, 1280]) {
-  test(`空窗示例 ${width}px：复制失败就近反馈，切换场景和重试保留真实经历`, async ({ page }, testInfo) => {
+  test(`空窗示例 ${width}px：复制失败就近反馈，切换场景和重试保留真实经历`, async ({ page }) => {
     await mockApi(page);
     let writes = 0;
     await page.route("**/api/tools/career-gap-remedies**", (route) => {
@@ -52,7 +51,7 @@ for (const width of [390, 1280]) {
     const preset = PRESET_REMEDIES[0]!;
     await page.getByRole("button", { name: new RegExp(preset.title) }).click();
     const concise = page.getByRole("region", { name: "精炼说明示例", exact: true });
-    await verifyCopyRecovery(page, concise.getByRole("button"), concise, preset.quickScript, testInfo.outputPath(`gap-preset-copy-error-${width}.png`));
+    await verifyCopyRecovery(page, concise.getByRole("button"), concise, preset.quickScript);
     await page.getByRole("button", { name: new RegExp(PRESET_REMEDIES[1]!.title) }).click();
     const detail = page.getByRole("region", { name: "详细说明示例", exact: true });
     await expect(detail.getByRole("button", { name: "复制示例", exact: true })).toBeEnabled();
@@ -62,7 +61,7 @@ for (const width of [390, 1280]) {
     expect(writes).toBe(0);
   });
 
-  test(`经历挖掘 ${width}px：单条和整组复制保留未知与条件，失败重试不改报告`, async ({ page }, testInfo) => {
+  test(`经历挖掘 ${width}px：单条和整组复制保留未知与条件，失败重试不改报告`, async ({ page }) => {
     const controls = await mockApi(page);
     const bullets = ["只参与校验 <T> &amp;\n尚未上线，未统计收益。", "[待补充：个人分工]，不代表独立完成。"];
     let writes = 0;
@@ -82,10 +81,10 @@ for (const width of [390, 1280]) {
     await page.goto("/interviews/9016");
     await page.getByRole("button", { name: "查看挖掘产物 →", exact: true }).click();
     const drafts = page.getByRole("region", { name: "简历描述草稿", exact: true });
-    const first = drafts.locator(".group").filter({ hasText: "只参与校验 <T> &amp;" });
-    await verifyCopyRecovery(page, first.getByRole("button"), first, bullets[0]!, testInfo.outputPath(`mining-copy-error-${width}.png`));
+    const first = drafts.getByRole("listitem").filter({ has: page.getByText(bullets[0]!, { exact: true }) });
+    await verifyCopyRecovery(page, first.getByRole("button"), first, bullets[0]!);
     await verifyCopyRecovery(page, drafts.getByRole("button", { name: /^(📋 一键复制全部要点|✓ 全部草稿已复制)$/ }), drafts,
-      bullets.map((bullet) => `• ${bullet}`).join("\n"), testInfo.outputPath(`mining-all-copy-error-${width}.png`));
+      bullets.map((bullet) => `• ${bullet}`).join("\n"));
     await expect(drafts.getByText(/没有依据时不补写量化结果/)).toBeVisible();
     await page.reload();
     await page.getByRole("button", { name: "查看挖掘产物 →", exact: true }).click();
@@ -94,7 +93,7 @@ for (const width of [390, 1280]) {
     expect(controls.writes).toHaveLength(0);
   });
 
-  test(`黑话速查 ${width}px：原问题复制失败就近反馈，重试不改输入`, async ({ page }, testInfo) => {
+  test(`黑话速查 ${width}px：原问题复制失败就近反馈，重试不改输入`, async ({ page }) => {
     await mockApi(page);
     let writes = 0;
     await page.route("**/api/tools/jargon-decodings**", (route) => {
@@ -109,12 +108,12 @@ for (const width of [390, 1280]) {
     const preset = PRESET_JARGONS[0]!;
     await page.getByRole("button", { name: preset.keyword, exact: true }).click();
     const question = page.getByRole("listitem").filter({ hasText: preset.counterQuestions[0]! });
-    await verifyCopyRecovery(page, question.getByRole("button"), question, preset.counterQuestions[0]!, testInfo.outputPath(`preset-copy-error-${width}.png`));
+    await verifyCopyRecovery(page, question.getByRole("button"), question, preset.counterQuestions[0]!);
     await expect(page.getByRole("textbox")).toHaveValue(source);
     expect(writes).toBe(0);
   });
 
-  test(`黑话详情 ${width}px：核实问题复制保留原文与末尾条件，失败可恢复`, async ({ page }, testInfo) => {
+  test(`黑话详情 ${width}px：核实问题复制保留原文与末尾条件，失败可恢复`, async ({ page }) => {
     const controls = await mockApi(page);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const question = "核心时段 <T> &amp;\n和非工作时间响应范围尚未确认，分别有哪些约定？";
@@ -132,13 +131,13 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/tools/decoder/9014");
     const row = page.getByRole("listitem").filter({ hasText: "核心时段 <T> &amp;" });
-    await verifyCopyRecovery(page, row.getByRole("button"), row, question, testInfo.outputPath(`report-copy-error-${width}.png`));
+    await verifyCopyRecovery(page, row.getByRole("button"), row, question);
     await page.reload();
     await expect(page.getByRole("button", { name: "复制", exact: true })).toBeEnabled();
     expect(controls.writes).toHaveLength(0);
   });
 
-  test(`专项练习 ${width}px：参考切题不混用复制反馈，原答与参考保持各自内容`, async ({ page }, testInfo) => {
+  test(`专项练习 ${width}px：参考切题不混用复制反馈，原答与参考保持各自内容`, async ({ page }) => {
     const controls = await mockApi(page);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const questions = [1, 2].map((id) => ({
@@ -155,7 +154,7 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/drills/9015");
     const reference = page.getByRole("region", { name: "本题回答参考", exact: true });
-    await verifyCopyRecovery(page, reference.getByRole("button"), reference, questions[0]!.reference, testInfo.outputPath(`drill-copy-error-${width}.png`));
+    await verifyCopyRecovery(page, reference.getByRole("button"), reference, questions[0]!.reference);
     await page.getByRole("button", { name: "第 2 题（已答）", exact: true }).click();
     await expect(reference).toContainText(questions[1]!.reference);
     await expect(reference.getByRole("button", { name: "复制参考", exact: true })).toBeEnabled();

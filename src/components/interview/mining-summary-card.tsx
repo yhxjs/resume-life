@@ -148,14 +148,14 @@ export function MiningSummaryCard({ miningSummary }: { miningSummary: MiningSumm
           </div>
           {copyError?.text === allBullets && <p role="alert" className="text-xs text-danger">{copyError.message}</p>}
 
-          <div className="space-y-2.5">
+          <ol className="space-y-2.5">
             {miningSummary.resume_bullets.map((bullet, index) => (
-              <div
+              <li
                 key={index}
                 className="group flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-surface/30 p-3.5 transition-all hover:border-primary/40 hover:bg-card"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <span className="font-mono text-xs font-bold text-primary shrink-0 mt-0.5">
+                  <span aria-hidden="true" className="font-mono text-xs font-bold text-primary shrink-0 mt-0.5">
                     {index + 1}.
                   </span>
                   <p className="min-w-0 whitespace-pre-wrap break-words text-xs text-ink leading-relaxed font-sans select-all">
@@ -171,9 +171,9 @@ export function MiningSummaryCard({ miningSummary }: { miningSummary: MiningSumm
                   {copiedText === bullet ? "已复制" : "复制"}
                 </button>
                 {copyError?.text === bullet && <p role="alert" className="basis-full text-xs text-danger">{copyError.message}</p>}
-              </div>
+              </li>
             ))}
-          </div>
+          </ol>
         </section>
       )}
     </div>

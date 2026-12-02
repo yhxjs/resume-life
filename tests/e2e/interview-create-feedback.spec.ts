@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) for (const mode of ["single", "series"] as const) for (const failure of ["408", "bad-error"] as const) {
-  test(`面试创建未知结果 ${width}px ${mode} ${failure}：真实保存后保留配置，从历史找回且不重提`, async ({ page, request }, info) => {
+  test(`面试创建未知结果 ${width}px ${mode} ${failure}：真实保存后保留配置，从历史找回且不重提`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const question = "你实际负责的参数校验范围是什么？"; let calls = 0; let posts = 0; let reads = 0;
@@ -65,7 +65,6 @@ for (const width of [390, 1280]) for (const mode of ["single", "series"] as cons
       expect(stored.turns).toHaveLength(1); expect(stored.turns[0].question).toBe(question);
       expect(await (await request.get(`/api/interviews/${oldId}`)).json()).toEqual(old);
       await feedback.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`create-unknown-${width}-${mode}-${failure}.png`), animations: "disabled" });
       await savedLink.click(); await expect(page).toHaveURL(new RegExp(`/interviews/${mode === "single" ? saved!.id : `series/${saved!.series_id}`}$`));
       if (mode === "series") await page.goto(`/interviews/${saved!.id}`);
       await expect(page.getByText(question, { exact: true })).toBeVisible(); expect(posts).toBe(1); expect(calls).toBe(2);

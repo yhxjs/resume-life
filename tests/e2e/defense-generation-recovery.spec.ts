@@ -10,7 +10,7 @@ const role = "岗位_".repeat(65) + " <T> &amp;";
 
 for (const width of [390, 1280]) {
   for (const loseResponse of [false, true]) {
-    test(`排雷生成 ${width}px：${loseResponse ? "旧发布版已存档后响应损坏，从历史恢复" : "粘贴原文等待保护，无效输出后显式重试"}`, async ({ page, request }, testInfo) => {
+    test(`排雷生成 ${width}px：${loseResponse ? "旧发布版已存档后响应损坏，从历史恢复" : "粘贴原文等待保护，无效输出后显式重试"}`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -100,7 +100,6 @@ for (const width of [390, 1280]) {
         const status = page.getByRole("status").filter({ hasText: "正在结合全文核对表述依据" });
         await expect(status).toBeVisible();
         await status.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`defense-generation-${width}-${loseResponse}.png`) });
         expect(writes).toBe(1); expect(calls).toBe(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         waiting.release();
@@ -129,7 +128,6 @@ for (const width of [390, 1280]) {
           await expect(historyError).toHaveCount(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           await history.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: testInfo.outputPath(`defense-generation-history-${width}.png`) });
           await history.click();
         } else {
           expect(await (await request.get("/api/tools/resume-defenses")).json()).toEqual(before);
@@ -157,7 +155,7 @@ for (const width of [390, 1280]) {
   }
 
   for (const missing of ["resume", "version"]) {
-    test(`排雷材料 ${width}px ${missing}：指定材料缺失不替换，晚到重读不覆盖粘贴草稿`, async ({ page }, testInfo) => {
+    test(`排雷材料 ${width}px ${missing}：指定材料缺失不替换，晚到重读不覆盖粘贴草稿`, async ({ page }) => {
       await mockApi(page);
       const first = { id: 1, title: "不能替代的首份简历", versions: [{ id: 11, version: 1, name: "其他版本" }] };
       const bound = { id: 2, title: "原本指定的简历", versions: [{ id: 21, version: 1, name: "指定旧版" }, { id: 22, version: 2, name: "后发新版" }] };
@@ -182,7 +180,6 @@ for (const width of [390, 1280]) {
         await expect(page.getByRole("button", { name: "开始简历排雷扫描", exact: true })).toBeDisabled();
         if (missing === "version") await expect(page.getByRole("combobox", { name: "已发布版本", exact: true })).toHaveValue("");
         await warning.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`defense-missing-${width}-${missing}.png`) });
         await warning.getByRole("button", { name: "重新读取简历列表", exact: true }).click();
         await expect.poll(() => reads).toBe(2);
         await page.getByRole("button", { name: "自由粘贴文本", exact: true }).click();

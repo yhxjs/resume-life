@@ -3,7 +3,7 @@ import { mockApi } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
-    test(`复盘跳题 ${width}px ${reducedMotion}：题头避开换行导航，调整窗口后仍可键盘定位`, async ({ page }, testInfo) => {
+    test(`复盘跳题 ${width}px ${reducedMotion}：题头避开换行导航，调整窗口后仍可键盘定位`, async ({ page }) => {
       await mockApi(page);
       await page.emulateMedia({ reducedMotion });
       await page.setViewportSize({ width, height: 900 });
@@ -49,7 +49,6 @@ for (const width of [390, 1280]) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       }
       expect(writes).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath(`review-navigation-${width}-${reducedMotion}.png`) });
     });
   }
 }

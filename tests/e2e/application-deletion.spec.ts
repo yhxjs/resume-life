@@ -6,7 +6,7 @@ import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } fr
 import { publishResume } from "./resume-version-helpers";
 import type { RowRecord } from "../../src/lib/backup-records";
 
-for (const width of [390, 1280]) test(`投递删除 ${width}px：确认归属、只读核对与完整级联范围`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`投递删除 ${width}px：确认归属、只读核对与完整级联范围`, async ({ page, request }) => {
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const result = { mistakes: [{ question_index: 1, gap: "待确认实际范围", improved_answer: "根据记录补充" }], drills: [{ question_index: 1, question: "如何验证兼容性？" }], resume_suggestions: [{ question_index: 1, suggestion: "补充实际验证范围" }] };
@@ -70,12 +70,12 @@ for (const width of [390, 1280]) test(`投递删除 ${width}px：确认归属、
     }
     expect(await records()).toEqual(original); await trigger.click();
     for (const text of [`#${appId}`, company, role, appBefore.created_at, appBefore.updated_at, "投递快照", "阶段履历", "复盘", "准备待办", "简历", "收藏", "复习", "追练"]) await expect(confirm).toContainText(text);
-    expect(await confirm.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath(`application-confirm-${width}.png`), animations: "disabled" });
+    expect(await confirm.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
     const error = page.getByRole("alert").filter({ hasText: "删除结果尚未确认" }); await expect(error).toBeVisible();
     const retry = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await expect(retry).toBeInViewport(); await expect(page.getByRole("group", { name: "投递删除状态", exact: true })).toBeFocused(); expect(writes).toBe(1); expect(reads).toBe(1);
     await expect(trigger).toBeDisabled(); await expect(page.getByRole("button", { name: /登记新投递/ })).toBeDisabled(); await expect(card.getByRole("button", { name: "编辑卡片", exact: true })).toBeDisabled();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath(`application-unknown-${width}.png`), animations: "disabled" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     readMode = "fail"; await retry.click(); await expect(error).toContainText("核对暂不可用"); expect(writes).toBe(1); expect(reads).toBe(2);
     readMode = "normal"; await retry.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); });
     await expect(page.getByRole("heading", { name: "保留投递", exact: true })).toBeVisible(); await expect(card).toHaveCount(0); expect(writes).toBe(1); expect(reads).toBe(3);

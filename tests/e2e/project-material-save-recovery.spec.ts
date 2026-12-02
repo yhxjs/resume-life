@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) for (const outcome of ["empty", "408"] as const) {
-  test(`材料编辑响应 ${outcome} 后只读核对并保留新编辑 ${width}px`, async ({ page, request }, testInfo) => {
+  test(`材料编辑响应 ${outcome} 后只读核对并保留新编辑 ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 900 });
     const created = await request.post("/api/projects", { data: { name: `材料保存核对 ${width}` } });
     expect(created.status()).toBe(201);
@@ -61,7 +61,6 @@ for (const width of [390, 1280]) for (const outcome of ["empty", "408"] as const
       await content.fill("核对期间继续更正，仍待保存");
       await status.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath("material-save-check.png") });
       release.release();
       await expect(status).toHaveCount(0);
       await expect(save).toBeEnabled();

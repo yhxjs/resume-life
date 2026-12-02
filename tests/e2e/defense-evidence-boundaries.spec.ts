@@ -13,7 +13,7 @@ const report: ResumeDefenseReport = {
   }],
 };
 
-test("手机报告和抽屉保留原始引用，参考可改写且85分不显示为最高档", async ({ page }, testInfo) => {
+test("手机报告和抽屉保留原始引用，参考可改写且85分不显示为最高档", async ({ page }) => {
   await mockApi(page);
   const submitted: Record<string, unknown>[] = [];
   await page.route("**/api/tools/resume-defenses/9010", (route) => route.fulfill({ json: { report, drills: [] } }));
@@ -35,7 +35,6 @@ test("手机报告和抽屉保留原始引用，参考可改写且85分不显示
   await expect(page.getByLabel("原始引用", { exact: true })).toHaveText(quote);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(await page.evaluate(() => Object.hasOwn(window, "__defenseProbe"))).toBe(false);
-  await page.screenshot({ path: testInfo.outputPath("defense-report-mobile.png"), fullPage: true });
   await page.getByRole("button", { name: "即刻防御演练" }).click();
   const dialog = page.getByRole("dialog", { name: "即时防御演练场" });
   await dialog.getByText("核对原始引用", { exact: true }).click();
@@ -53,10 +52,9 @@ test("手机报告和抽屉保留原始引用，参考可改写且85分不显示
   expect(submitted).toEqual([{ itemId: "item_1", question: result.question, userAnswer: answer, defensePlan: report.items[0]!.defensePlan.standardDefense }]);
   await expect(dialog.getByText(/满分示范|坚不可摧|真实动机|被抓包/)).toHaveCount(0);
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("defense-drill-mobile.png"), fullPage: true });
 });
 
-test("手机历史的低风险空报告仅表示本次未发现问题，不宣称风险可控", async ({ page }, testInfo) => {
+test("手机历史的低风险空报告仅表示本次未发现问题，不宣称风险可控", async ({ page }) => {
   await mockApi(page);
   let generationCalls = 0;
   const clean = { ...report, riskLevel: "low", items: [], overallRoast: "本次未发现明确问题，审阅范围有限" };
@@ -70,7 +68,6 @@ test("手机历史的低风险空报告仅表示本次未发现问题，不宣�
   await expect(page.getByText("本次未发现明确问题", { exact: true })).toBeVisible();
   await expect(page.getByText("0 条待核实表述", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("defense-history-mobile.png"), fullPage: true });
   await page.getByRole("link", { name: new RegExp(report.title) }).click();
   await expect(page.getByText("本次未发现明确问题", { exact: true })).toBeVisible();
   await expect(page.getByText(clean.overallRoast, { exact: false })).toBeVisible();

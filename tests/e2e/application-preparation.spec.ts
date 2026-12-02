@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { mockApi } from "./synthetic-api";
 import { publishResume } from "./resume-version-helpers";
 
-test("投递准备聚合资料、复用 JD、持久保存待办和模拟面试归属", async ({ page, request }, testInfo) => {
+test("投递准备聚合资料、复用 JD、持久保存待办和模拟面试归属", async ({ page, request }) => {
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request);
   expect(baseline.response.ok()).toBe(true);
@@ -201,10 +201,8 @@ test("投递准备聚合资料、复用 JD、持久保存待办和模拟面试�
     expect(unrelated.resources.intro.total).toBe(0);
     expect(unrelated.tasks).toHaveLength(0);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    await page.screenshot({ path: testInfo.outputPath("preparation-desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("preparation-mobile.png"), fullPage: true });
 
     await page.goto(`/applications/${second}/prepare`);
     await page.getByRole("button", { name: "关联已有自我介绍", exact: true }).click();

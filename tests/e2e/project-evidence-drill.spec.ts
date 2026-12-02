@@ -60,7 +60,6 @@ for (const width of [390, 1280]) test(`零材料的已保存档案可选且刷�
     await expect(page.getByLabel("档案摘录（连续原文，最多 280 字）")).toHaveValue(architecture.slice(0, 280));
     await page.getByRole("textbox", { name: "架构设计", exact: true }).fill("未保存的新草稿");
     await page.getByLabel("档案摘录（连续原文，最多 280 字）").fill("采用同步写入，尚未验证容量。");
-    await page.locator("section").filter({ has: page.getByRole("heading", { name: "指着材料追问" }) }).screenshot({ path: `test-results/summary-evidence-${width}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: "创建依据深挖题", exact: true }).click();
     await page.getByRole("link", { name: "开始答辩练习 →" }).click();
@@ -121,7 +120,6 @@ for (const width of [390, 1280]) test(`从设计材料定位建题并重新打�
     const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "指着材料追问" }) });
     await expect(panel.locator("pre")).toContainText(longLine);
     expect(await panel.locator("pre").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-    await panel.screenshot({ path: `test-results/project-evidence-panel-${width}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: "创建依据深挖题", exact: true }).click();
     await page.getByRole("link", { name: "开始答辩练习 →" }).click();
@@ -130,6 +128,5 @@ for (const width of [390, 1280]) test(`从设计材料定位建题并重新打�
     await page.reload();
     await expect(page.getByText(/订单设计 L2–L3/).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: `test-results/project-evidence-${width}.png`, fullPage: true });
   } finally { expect((await request.delete(`/api/projects/${id}`)).status()).toBe(200); }
 });

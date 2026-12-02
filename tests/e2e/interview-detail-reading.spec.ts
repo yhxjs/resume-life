@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
-  test(`面试详情 ${width}px：错误详情可重读，保存后坏回读保留草稿且不重复提交`, async ({ page }, testInfo) => {
+  test(`面试详情 ${width}px：错误详情可重读，保存后坏回读保留草稿且不重复提交`, async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width, height: 900 });
     const draft = "  我的真实回答 <T> &amp;\n仍待核实  ";
@@ -32,7 +32,6 @@ for (const width of [390, 1280]) {
       await expect(content.getByRole("alert")).toContainText("面试状态不完整");
       await expect(page.getByRole("button", { name: "提交回答", exact: true })).toHaveCount(0);
       expect(writes).toBe(0);
-      if (attempt === 0) await page.screenshot({ path: testInfo.outputPath(`detail-invalid-${width}.png`), fullPage: true });
       await page.getByRole("button", { name: "重试加载", exact: true }).click();
     }
     const input = page.getByRole("textbox", { name: /以候选人身份组织作答/ });
@@ -41,7 +40,6 @@ for (const width of [390, 1280]) {
     await expect(content.getByRole("alert")).toContainText("作答已保存，读取结果失败");
     await expect(page.getByRole("textbox")).toHaveValue(draft);
     expect(writes).toBe(1);
-    await page.screenshot({ path: testInfo.outputPath(`detail-read-recovery-${width}.png`), fullPage: true });
     await page.getByRole("button", { name: "重新读取已保存作答", exact: true }).click();
     await expect(page.getByText("哪些结果仍待核实？", { exact: true })).toBeVisible();
     await expect(input).toHaveValue("");

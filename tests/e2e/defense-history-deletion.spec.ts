@@ -8,7 +8,7 @@ const quote = "参与接口校验 <T> &amp;\n尚未上线，不是独立负责�
 
 for (const width of [390, 1280]) {
   for (const alreadyDeleted of [true, false]) {
-    test(`排雷历史删除 ${width}px：${alreadyDeleted ? "已删响应损坏，旧列表不复活" : "核对串记录，明确存在后显式再确认"}`, async ({ page, request }, testInfo) => {
+    test(`排雷历史删除 ${width}px：${alreadyDeleted ? "已删响应损坏，旧列表不复活" : "核对串记录，明确存在后显式再确认"}`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -119,7 +119,6 @@ for (const width of [390, 1280]) {
         const retry = page.getByRole("button", { name: "重新读取删除状态", exact: true });
         await retry.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`defense-delete-unknown-${width}-${alreadyDeleted}.png`) });
         failList = alreadyDeleted;
         await retry.click();
         if (alreadyDeleted) {

@@ -39,7 +39,7 @@ async function seed(request: APIRequestContext, kind: string) {
   const restored = await postEncryptedBackup(request, "/api/backup/restore", rewritten); expect(restored.status(), await restored.text()).toBe(200);
   return { id: kind === "single" ? singleId : seriesId, endpoint: kind === "single" ? `/api/interviews/${singleId}` : `/api/interviews/series/${seriesId}`, singleId, seriesId, firstChild, notebookId, drillId, jd };
 }
-const card = (page: Page, endpoint: string) => page.locator("div.group").filter({ has: page.locator(`a[href="${endpoint.replace("/api", "")}"]`).first() });
+const card = (page: Page, endpoint: string) => page.getByRole("article").filter({ has: page.locator(`a[href="${endpoint.replace("/api", "")}"]`).first() });
 
 for (const width of [390, 1280]) for (const kind of ["single", "series"]) {
   test(`面试删除 ${kind} ${width}px：确认随离页取消，重新进入取消零写入`, async ({ page, request }) => {
@@ -60,7 +60,7 @@ for (const width of [390, 1280]) for (const kind of ["single", "series"]) {
     } finally { await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).status()).toBe(200); }
   });
 
-  test(`面试删除 ${kind} ${width}px：坏确认只读核对，明确再删才写入，级联与独立快照正确`, async ({ page, request }, testInfo) => {
+  test(`面试删除 ${kind} ${width}px：坏确认只读核对，明确再删才写入，级联与独立快照正确`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let deletes = 0; let reads = 0;
     try {
@@ -85,7 +85,7 @@ for (const width of [390, 1280]) for (const kind of ["single", "series"]) {
       await expect(button).toBeDisabled(); await expect(page.getByRole("button", { name: "立即开启模拟实战", exact: true })).toBeDisabled();
       const reread = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await reread.click();
       await expect(page.getByRole("alert").filter({ hasText: "删除结果尚未确认" })).toContainText("记录不符"); expect(deletes).toBe(1);
-      await reread.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`interview-delete-unknown-${kind}-${width}.png`), animations: "disabled" });
+      await reread.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await reread.click(); await expect(page.getByRole("alert").filter({ hasText: "目前仍存在" })).toBeVisible(); await expect(button).toBeEnabled();
       expect(deletes).toBe(1); expect(await get(request, data.endpoint)).toEqual(before);

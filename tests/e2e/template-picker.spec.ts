@@ -1,13 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockApi } from "./synthetic-api";
 
-/**
- * 模板选择器拆成 template-picker / template-picker-dialog / template-thumbnail
- * 三个文件后，这条用例守住「拆完还是一个能用的选择器」：
- * 打开弹窗、缩略图卡片渲染、搜索与分类过滤、空状态、选中回写触发按钮。
- *
- * 拆分本身是纯搬移，所以断言只覆盖拆分前就有的行为，不引入新合同。
- */
 test("模板选择弹窗可打开、过滤并回写选中模板", async ({ page }) => {
   await mockApi(page);
   await page.goto("/resumes/9001");
@@ -19,10 +12,8 @@ test("模板选择弹窗可打开、过滤并回写选中模板", async ({ page 
   const dialog = page.getByRole("dialog", { name: "选择简历模板" });
   await expect(dialog).toBeVisible();
 
-  const classicCard = dialog.getByRole("button").filter({ hasText: "经典单栏" }).first();
-  await expect(classicCard).toBeVisible();
-  // 缩略图骨架随卡片一起渲染。
-  await expect(classicCard.locator("div.aspect-\\[1\\/1\\.25\\]")).toBeVisible();
+  const classicCard = dialog.getByRole("button", { name: /经典单栏/ });
+  await expect(classicCard.getByRole("img", { name: "单栏简历预览" })).toBeVisible();
 
   // 关键词过滤
   const search = dialog.getByPlaceholder(/搜索模板名称/);
@@ -38,8 +29,8 @@ test("模板选择弹窗可打开、过滤并回写选中模板", async ({ page 
 
   // 选中另一个模板：底栏摘要与触发按钮都要跟着变
   await dialog.getByRole("button", { name: /全部模板/ }).click();
-  await dialog.getByRole("button").filter({ hasText: "极客工程师" }).first().click();
-  await expect(dialog.getByText("当前应用模板：").locator("..")).toContainText("极客工程师");
+  await dialog.getByRole("button", { name: /极客工程师/ }).click();
+  await expect(dialog.getByRole("status", { name: "当前应用模板" })).toHaveText("极客工程师");
 
   await dialog.getByRole("button", { name: "完成" }).click();
   await expect(dialog).toHaveCount(0);

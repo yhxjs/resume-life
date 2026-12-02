@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
-  test(`投递指标 ${width}px：同公司多记录、Offer 分母和批次切换`, async ({ page, request }, testInfo) => {
+  test(`投递指标 ${width}px：同公司多记录、Offer 分母和批次切换`, async ({ page, request }) => {
     const ids: number[] = [], writes: string[] = [], errors: string[] = [];
     const batch = `指标口径 ${width}`, activeBatch = `未结束指标 ${width}`;
     page.on("pageerror", error => errors.push(error.message));
@@ -36,7 +36,6 @@ for (const width of [390, 1280]) {
       await expect(all).toContainText("1 / 3");
       await expect(all).toContainText("含意向");
       await summary.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`funnel-metrics-${width}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.getByLabel("投递批次", { exact: true }).selectOption(JSON.stringify(activeBatch));
       await expect(card("总跟进意向/投递")).toContainText("1");

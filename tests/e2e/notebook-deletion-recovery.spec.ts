@@ -35,7 +35,7 @@ async function seed(request: APIRequestContext, bytes: Buffer) {
 }
 
 for (const width of [390, 1280]) {
-  test(`错题移出 ${width}px：唯一副本警示、坏响应只读恢复、旧列表不复活及真实级联清理`, async ({ page, request }, testInfo) => {
+  test(`错题移出 ${width}px：唯一副本警示、坏响应只读恢复、旧列表不复活及真实级联清理`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let deletes = 0; let reads = 0; let failLists = false; let staleLists = false; const pending = gate(); const reading = gate();
     try {
@@ -60,13 +60,13 @@ for (const width of [390, 1280]) {
       const row = page.getByRole("article", { name: `错题 #${data.targetId}`, exact: true }); const otherRow = page.getByRole("article", { name: `错题 #${data.otherId}`, exact: true });
       const remove = row.getByRole("button", { name: "移出", exact: true }); await remove.click(); const dialog = page.getByRole("dialog", { name: "移出错题本", exact: true });
       for (const literal of [`#${data.targetId}`, data.question, "复习历史", "求职准备关联", "可能是唯一副本"]) await expect(dialog).toContainText(literal);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath(`notebook-remove-confirm-${width}.png`), animations: "disabled" });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(0); expect(reads).toBe(0);
       await remove.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await dialog.getByRole("button", { name: "移出", exact: true }).click();
       const error = page.getByRole("alert").filter({ hasText: "删除结果尚未确认" }); await expect(error).toContainText("合成错题核对失败");
       await expect(page.getByRole("button", { name: "管理错题分类", exact: true })).toBeDisabled(); await expect(otherRow.getByRole("button", { name: "分类", exact: true })).toBeDisabled(); await expect(otherRow.getByRole("button", { name: "移出", exact: true })).toBeDisabled();
       const retry = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await retry.click(); await expect(error).toContainText("记录不符");
-      await retry.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`notebook-remove-unknown-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await retry.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await retry.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await reading.promise; expect(deletes).toBe(1); expect(reads).toBe(3);
       failLists = true; pending.release(); await expect(page.getByRole("status").filter({ hasText: `已确认错题 #${data.targetId} 不存在` })).toBeVisible();
       await expect(page.getByRole("alert").filter({ hasText: "合成目录刷新失败" })).toBeVisible(); await expect(page.getByRole("alert").filter({ hasText: "合成分类刷新失败" })).toBeVisible(); await expect(row).toHaveCount(0);
@@ -83,7 +83,7 @@ for (const width of [390, 1280]) {
     } finally { pending.release(); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题移出 ${width}px：未执行的坏响应保留快照，键盘温习与分类互斥后显式再确认`, async ({ page, request }, testInfo) => {
+  test(`错题移出 ${width}px：未执行的坏响应保留快照，键盘温习与分类互斥后显式再确认`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let deletes = 0; let reads = 0;
     try {
       const data = await seed(request, baseline.bytes); const endpoint = `${root}/${data.targetId}`; const before = await (await request.get(endpoint)).json();
@@ -101,7 +101,7 @@ for (const width of [390, 1280]) {
       await move.getByRole("button", { name: "取消", exact: true }).click();
       await row.getByRole("button", { name: "移出", exact: true }).click(); const dialog = page.getByRole("dialog", { name: "移出错题本", exact: true }); await dialog.getByRole("button", { name: "移出", exact: true }).click();
       const error = page.getByRole("alert").filter({ hasText: `错题 #${data.targetId} 目前仍存在` }); await expect(error).toBeVisible(); expect(deletes).toBe(1); expect(reads).toBe(1); expect(await (await request.get(endpoint)).json()).toEqual(before);
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`notebook-remove-existing-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await row.getByRole("button", { name: "移出", exact: true }).click(); await dialog.getByRole("button", { name: "取消", exact: true }).click(); expect(deletes).toBe(1);
       await row.getByRole("button", { name: "移出", exact: true }).click(); await dialog.getByRole("button", { name: "移出", exact: true }).click(); await expect(row).toHaveCount(0); expect(deletes).toBe(2); expect(reads).toBe(1);
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
@@ -119,7 +119,7 @@ for (const width of [390, 1280]) {
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`取消收藏 ${width}px：确认范围、未知结果只读恢复，原题保留且复习关联只在核对后清除`, async ({ page, request }, testInfo) => {
+  test(`取消收藏 ${width}px：确认范围、未知结果只读恢复，原题保留且复习关联只在核对后清除`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); const pending = gate(); const reading = gate(); let deletes = 0; let reads = 0;
     try {
       const data = await seed(request, baseline.bytes); const endpoint = `${root}/${data.targetId}`; const sourceBefore = await (await request.get(`/api/drills/${data.drillId}`)).json();
@@ -134,7 +134,6 @@ for (const width of [390, 1280]) {
       const box = await feedback.boundingBox(); expect(box).not.toBeNull();
       const header = await feedback.evaluate(element => { const parent = element.parentElement!; const style = getComputedStyle(parent); return { width: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), rowTop: parent.querySelector("button")!.getBoundingClientRect().bottom }; });
       expect(box!.width).toBeGreaterThanOrEqual(header.width - 2); expect(box!.y).toBeGreaterThanOrEqual(header.rowTop);
-      await page.screenshot({ path: testInfo.outputPath(`notebook-star-unknown-${width}.png`), animations: "disabled" });
       await retry.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); }); await reading.promise; expect(reads).toBe(2); expect(deletes).toBe(1); await expect(review).toBeVisible(); pending.release();
       await expect(page.getByRole("button", { name: "收藏到错题本", exact: true })).toBeEnabled(); await expect(review).toHaveCount(0); expect((await request.get(`/api/reviews/${data.cardId}`)).status()).toBe(404);
       const after = await (await request.get(`/api/drills/${data.drillId}`)).json(); expect(after.questions[0]).toMatchObject({ question: sourceBefore.questions[0].question, answer: sourceBefore.questions[0].answer, comment: sourceBefore.questions[0].comment, reference: sourceBefore.questions[0].reference, notebook_id: null, review_card_id: null }); expect(deletes).toBe(1);

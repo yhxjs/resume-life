@@ -6,7 +6,7 @@ const condition = "Condition_".repeat(24) + " <T> &amp;\n奖金需审批，尚�
 const timestamp = "2026-10-29T00:00:00.000Z";
 
 for (const width of [390, 1280]) {
-  test(`谈薪历史 ${width}px：完整条件与小数评分回读，旧空对象不生成默认评价`, async ({ page, request }, testInfo) => {
+  test(`谈薪历史 ${width}px：完整条件与小数评分回读，旧空对象不生成默认评价`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -69,7 +69,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByText("旧记录未保存筹码与说服力评估", { exact: true })).toBeVisible();
       expect((await (await request.get(`/api/tools/salary-negotiations/${firstId + 1}`)).json()).report).toEqual(report);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-history-report-${width}.png`) });
       await page.goto(`/tools/salary/${firstId + 2}`);
       await expect(page.getByText("旧记录未保存模拟方案", { exact: true })).toBeVisible();
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -78,7 +77,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(/态度稳健|底牌展露略快|综合表现稳健/)).toHaveCount(0);
       expect(writes).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-history-missing-${width}.png`) });
       const after = await exportEncryptedBackup(request); expect(after.response.ok()).toBe(true);
       await rewriteEncryptedBackup(after.bytes, (records) => {
         const actual = records.filter((row): row is RowRecord => row.kind === "row" && expectedRows.some((expected) => expected.table === row.table && expected.data.id === row.data.id));

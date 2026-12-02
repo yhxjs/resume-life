@@ -5,7 +5,7 @@ import { compareProjectSummaries } from "../../src/lib/project-summary-diff";
 import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) for (const scenario of ["manual-bad-response", "proposal-408", "proposal-mismatch"] as const) {
-  test(`总结保存恢复 ${width}px ${scenario}：真实写入后核对，保留新编辑并以确认版本再次保存`, async ({ page, request }, testInfo) => {
+  test(`总结保存恢复 ${width}px ${scenario}：真实写入后核对，保留新编辑并以确认版本再次保存`, async ({ page, request }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height: 900 });
     const name = `保存恢复 ${scenario}`;
@@ -76,7 +76,6 @@ for (const width of [390, 1280]) for (const scenario of ["manual-bad-response", 
       expect(writes).toBe(1);
       await alert.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath("summary-save-unknown.png") });
       await retry.click();
       await expect.poll(() => reads).toBe(3);
       await page.locator("#resume-brief").fill("核对期间继续编辑，尚未确认 <T> &amp;");

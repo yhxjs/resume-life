@@ -10,7 +10,7 @@ for (const width of [390, 1280]) {
     const fromDetail = scenario === "detail-advance" || scenario === "stale-detail";
     const stale = scenario.startsWith("stale-");
     const action = scenario === "finalize" ? "finalize" : "advance";
-    test(`系列恢复 ${width}px：${scenario} ${stale ? "其他页面已完成二面，旧页仍只进入二面" : "保存后响应丢失、连续读取失败只重读"}`, async ({ page, request }, testInfo) => {
+    test(`系列恢复 ${width}px：${scenario} ${stale ? "其他页面已完成二面，旧页仍只进入二面" : "保存后响应丢失、连续读取失败只重读"}`, async ({ page, request }) => {
       test.setTimeout(120_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -153,7 +153,6 @@ for (const width of [390, 1280]) {
         expect(posts).toBe(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await error.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`series-read-error-${scenario}-${width}.png`) });
         await retry.click();
         if (action === "finalize") {
           await expect(page.getByText(report.verdict, { exact: true })).toBeVisible();

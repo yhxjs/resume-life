@@ -1,14 +1,27 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildRequestBody, LlmResponseError, parseNonStreamReply } from "../llm-adapter";
 import type { ApiFormat } from "../settings-constants";
 const settings = vi.hoisted(() => ({ base_url: "https://model.invalid/v1", api_key: "synthetic", model_parse: "fake", api_format: "openai_chat" }));
-const database = vi.hoisted(() => ({ getDb: vi.fn(() => { throw new Error("失败响应不应触及数据库"); }) }));
 const metering = vi.hoisted(() => ({ recordLlmCall: vi.fn() }));
 vi.mock("../settings", () => ({ readSettings: () => settings }));
-vi.mock("../db", () => ({ requestDataGeneration: () => null, getDb: database.getDb, now: () => "2026-09-16" }));
 vi.mock("../llm-call-log", () => metering);
-import { chat, chatStream, LLM_MAX_RESPONSE_BYTES, LLM_MAX_SSE_FRAME_BYTES, LLM_MAX_SSE_RESPONSE_BYTES } from "../llm";
-import { buildRequestBody, LlmResponseError, parseNonStreamReply } from "../llm-adapter";
-import { POST as decodeJargon } from "../../app/api/tools/jargon-decodings/route";
+
+const directory = mkdtempDisposableSync(path.join(tmpdir(), "resume-life-upstream-stream-"));
+vi.stubEnv("RESUME_LIFE_DATA_DIR", directory.path);
+const { getExistingDb } = await import("../db");
+const { chat, chatStream, LLM_MAX_RESPONSE_BYTES, LLM_MAX_SSE_FRAME_BYTES, LLM_MAX_SSE_RESPONSE_BYTES } = await import("../llm");
+const { GET: listDecodings, POST: decodeJargon } = await import("../../app/api/tools/jargon-decodings/route");
+afterAll(() => {
+  try {
+    getExistingDb()?.close();
+  } finally {
+    vi.unstubAllEnvs();
+    directory.remove();
+  }
+});
 
 const text = '{"result":"完整可解析的 JSON"}';
 const event = (data: unknown) => `data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
@@ -468,7 +481,9 @@ it.each(["eof", "failed", "incomplete"])("真实解码路由在上游 %s 后返�
   const [response] = await Promise.all([decodeJargon(request), vi.advanceTimersByTimeAsync(4000)]);
   expect(response.status).toBe(502);
   expect(await response.json()).toMatchObject({ error: expect.any(String) });
-  expect(database.getDb).not.toHaveBeenCalled();
+  const history = await listDecodings(new Request(request.url));
+  expect(history.status).toBe(200);
+  expect(await history.json()).toMatchObject({ items: [], total: 0 });
 });
 
 describe("buildRequestBody 的 stream_options 注入", () => {

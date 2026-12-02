@@ -26,8 +26,7 @@ describe("经历挖掘草稿的复制契约", () => {
     const original = structuredClone(summary);
     render(<MiningSummaryCard miningSummary={summary} />);
     const region = within(screen.getByRole("region", { name: "简历描述草稿" }));
-    const row = screen.getByText((_text, node) => node?.tagName === "P" && node.textContent === summary.resume_bullets[0]).closest(".group")! as HTMLElement;
-    const single = within(row);
+    const single = within(region.getAllByRole("listitem")[0]!);
     fireEvent.click(single.getByRole("button", { name: "复制" }));
     const copied = await single.findByRole("button", { name: "已复制" });
     expect(writeText).toHaveBeenLastCalledWith(summary.resume_bullets[0]);

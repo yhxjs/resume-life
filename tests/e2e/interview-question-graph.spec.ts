@@ -20,7 +20,7 @@ const predict = (questionId: string) => ({ predictions: [{ question_id: question
 ] }] });
 
 for (const width of [390, 1280]) {
-  test(`题目图谱 ${width}px：预测第三层回答、拒绝重复并保留历史回退`, async ({ page, request }, info) => {
+  test(`题目图谱 ${width}px：预测第三层回答、拒绝重复并保留历史回退`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -100,7 +100,6 @@ for (const width of [390, 1280]) {
       expect(calls).toBe(5);
       await region.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`question-graph-${width}.png`), fullPage: true, animations: "disabled" });
       await page.getByRole("button", { name: "撤销上一步", exact: true }).click();
       await expect(region.getByRole("button", { name: /生成预测回答/ })).toHaveCount(4);
       await expect(region.getByText("我会依据当时的检查记录说明步骤，具体范围待核实。", { exact: true })).toHaveCount(0);

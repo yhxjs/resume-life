@@ -99,6 +99,7 @@ jobs:
           name: browser-failure-diagnostics-${{ matrix.shard }}
           path: |
             test-results/**/trace.zip
+            test-results/**/test-failed-*.png
             test-results/**/error-context.md
           retention-days: 7
 

@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) {
   for (const kind of ["question", "report"] as const) {
-    test(`反问冲突 ${width}px：另一处先保存${kind === "question" ? "不同问题" : "报告"}，保留草稿并只读核对`, async ({ page, request }, testInfo) => {
+    test(`反问冲突 ${width}px：另一处先保存${kind === "question" ? "不同问题" : "报告"}，保留草稿并只读核对`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -98,7 +98,6 @@ for (const width of [390, 1280]) {
         const viewSaved = dialog.getByRole("button", { name: "查看已保存结果", exact: true });
         await expect(viewSaved).toBeEnabled();
         expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-        await dialog.screenshot({ path: testInfo.outputPath(`reverse-conflict-${kind}-${width}.png`) });
         expect(browserPosts).toBe(1);
         expect(reportPosts).toBe(0);
         expect(browserReads).toBe(3);

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import type { BackupRecord } from "../../src/lib/backup-records";
 
-for (const width of [390, 1280]) test(`逐题复盘确认 ${width}px：离页清理、取消焦点与真实导出`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`逐题复盘确认 ${width}px：离页清理、取消焦点与真实导出`, async ({ page, request }) => {
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   let calls = 0;
@@ -57,7 +57,6 @@ for (const width of [390, 1280]) test(`逐题复盘确认 ${width}px：离页清
       await trigger.click(); for (const text of [`投递 #${appId}`, company, role, `轮次 #${roundId}`, roundName]) await expect(confirm).toContainText(text);
       if (action.key !== "discard") { await expect(confirm).toContainText(`复盘 #${recap.id}`); await expect(confirm).toContainText(recap.created_at); }
       expect(await confirm.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`review-${action.key}-${width}.png`), animations: "disabled" });
       await confirm.getByRole("button", { name: "取消", exact: true }).click();
       await parent.getByRole("button", { name: "关闭", exact: true }).click();
       await page.getByRole("dialog", { name: "放弃未保存的逐题记录？", exact: true }).getByRole("button", { name: "放弃编辑", exact: true }).click(); await expect(parent).toHaveCount(0);

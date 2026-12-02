@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { listenForFetch } from "../support/http-server";
 import { publishResume } from "./resume-version-helpers";
 
-test("上场计划检查缺项、逐项生成与练习，刷新后保留独立岗位进度", async ({ page, request }, testInfo) => {
+test("上场计划检查缺项、逐项生成与练习，刷新后保留独立岗位进度", async ({ page, request }) => {
   test.setTimeout(90_000);
   const modelInputs: string[] = [];
   const provider = createServer(async (incoming, outgoing) => {
@@ -51,11 +51,9 @@ test("上场计划检查缺项、逐项生成与练习，刷新后保留独立�
     await expect(focus.getByRole("button", { name: "已完成本项" })).toBeDisabled();
     await page.reload();
     await expect(focus.getByRole("button", { name: "恢复待练" })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("preparation-desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("region", { name: "准备进度" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("preparation-mobile.png"), fullPage: true });
 
     await page.route(`**/api/tools/preparation-plans/${first}`, route => route.request().method() === "PATCH" ? route.fulfill({ status: 503, json: { error: "训练保存失败" } }) : route.continue());
     await focus.getByRole("button", { name: "恢复待练" }).click();

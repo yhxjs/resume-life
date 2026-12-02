@@ -104,14 +104,16 @@ export function InterviewHistory({
           {rows.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {rows.map((row) => row.kind === "single" ? (
-                <div
+                <article
                   key={`i-${row.it.id}`}
+                  aria-labelledby={`interview-title-${row.it.id}`}
                   className="group flex flex-col justify-between rounded-xl border border-line bg-card p-4 shadow-card-subtle transition-all duration-150 hover:border-primary/40 hover:bg-surface/30"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <Link
+                          id={`interview-title-${row.it.id}`}
                           href={`/interviews/${row.it.id}`}
                           className="font-serif text-base font-bold text-ink hover:text-primary transition-colors line-clamp-1"
                         >
@@ -161,16 +163,18 @@ export function InterviewHistory({
                       </Link>
                     </div>
                   </div>
-                </div>
+                </article>
               ) : (
-                <div
+                <article
                   key={`s-${row.it.id}`}
+                  aria-labelledby={`series-title-${row.it.id}`}
                   className="group flex flex-col justify-between rounded-xl border border-accent/30 bg-card p-4 shadow-card-subtle transition-all duration-150 hover:border-accent/60 hover:bg-accent-wash/20"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <Link
+                          id={`series-title-${row.it.id}`}
                           href={`/interviews/series/${row.it.id}`}
                           className="font-serif text-base font-bold text-ink hover:text-accent transition-colors line-clamp-1"
                         >
@@ -216,7 +220,7 @@ export function InterviewHistory({
                       </Link>
                     </div>
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           ) : recordsLoaded && !loadError && keyword.trim() !== "" ? (

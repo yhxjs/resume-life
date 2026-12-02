@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { BUILTIN_STYLES, type CustomTemplate } from "../../src/lib/templates";
 
 for (const width of [390, 1280]) {
-  test(`模板删除 ${width}px：确认归属、未知只读核对及简历回退范围`, async ({ page, request }, testInfo) => {
+  test(`模板删除 ${width}px：确认归属、未知只读核对及简历回退范围`, async ({ page, request }) => {
     test.setTimeout(60_000);
     const templates: CustomTemplate[] = []; const resumeIds: number[] = [];
     async function template(name: string) {
@@ -38,12 +38,10 @@ for (const width of [390, 1280]) {
       await trigger.click(); const dialog = page.getByRole("dialog", { name: "删除模板" });
       await expect(dialog).toContainText(`#${a.id}`); await expect(dialog).toContainText(a.created_at); await expect(dialog).toContainText("样式覆盖保留");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`template-delete-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "删除", exact: true }).click();
       const retry = page.getByRole("button", { name: "重新读取删除状态" }); await expect(retry).toBeVisible();
       await expect(page.getByRole("button", { name: "另存为新模板" })).toBeDisabled(); await expect(trigger).toBeDisabled(); await expect(name).toHaveValue("尚未保存的检查器草稿");
       expect(deletes).toBe(1); expect((await (await request.get("/api/templates")).json()).items.some((item: CustomTemplate) => item.id === a.id)).toBe(false);
-      await page.screenshot({ path: testInfo.outputPath(`template-unknown-${width}.png`), animations: "disabled" });
       brokenRead = false; await retry.click(); await expect(retry).toHaveCount(0); await expect(page.getByRole("button", { name: new RegExp(a.name.replace(/[<>]/g, ".")) })).toHaveCount(0);
       await expect(name).toHaveValue("尚未保存的检查器草稿"); await expect(page.getByRole("button", { name: "保存修改", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "另存为新模板" })).toBeEnabled(); expect(deletes).toBe(1);
@@ -56,7 +54,7 @@ for (const width of [390, 1280]) {
     }
   });
 
-  test(`模板修复 ${width}px：离页清理、取消焦点及显式保存`, async ({ page, request }, testInfo) => {
+  test(`模板修复 ${width}px：离页清理、取消焦点及显式保存`, async ({ page, request }) => {
     const response = await request.post("/api/templates", { data: { name: `待修复模板<T>-${width}`, style: BUILTIN_STYLES.modern } }); expect(response.status()).toBe(201);
     const item = await response.json() as CustomTemplate; let patches = 0; let preview = true;
     await page.route("**/api/templates", async route => {
@@ -77,7 +75,6 @@ for (const width of [390, 1280]) {
       await trigger.evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); }); await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0); await expect(trigger).toBeFocused();
       await trigger.click(); const dialog = page.getByRole("dialog", { name: "修复损坏模板" }); await expect(dialog).toContainText(`#${item.id}`); await expect(dialog).toContainText(item.name);
-      await page.screenshot({ path: testInfo.outputPath(`template-repair-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "确定", exact: true }).click(); await expect(page.getByRole("textbox", { name: "模板名称" })).toHaveValue(item.name);
       await expect(page.getByRole("radio", { name: "单栏", exact: true })).toHaveAttribute("aria-checked", "true"); expect(patches).toBe(0);
       expect((await (await request.get("/api/templates")).json()).items.find((entry: CustomTemplate) => entry.id === item.id)).toEqual(item);

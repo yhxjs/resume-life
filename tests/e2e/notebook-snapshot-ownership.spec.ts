@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) {
-  test(`面试收藏 ${width}px：重答参考独立保存，原题生成才补全原答快照`, async ({ page, request }, testInfo) => {
+  test(`面试收藏 ${width}px：重答参考独立保存，原题生成才补全原答快照`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -102,7 +102,6 @@ for (const width of [390, 1280]) {
       await expect(card.getByRole("region", { name: "当前回答参考", exact: true })).toHaveText(retryReference);
       expect(await card.getByRole("button", { name: "取消收藏", exact: true })
         .evaluate((element) => element.getBoundingClientRect().height)).toBeLessThanOrEqual(32);
-      await page.screenshot({ path: testInfo.outputPath(`interview-snapshot-${width}.png`), fullPage: true });
 
       const completed = await request.get(`/api/notebook/${notebook.id}`);
       expect(completed.ok()).toBe(true);
@@ -121,7 +120,6 @@ for (const width of [390, 1280]) {
           .evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(250);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`notebook-snapshot-${width}.png`), fullPage: true });
       await page.goto(`/reviews?card=${notebook.review.review_card_id}`);
       await page.getByLabel("本次回答", { exact: true }).fill("本次独立回忆，不写入收藏原答。");
       await page.getByRole("button", { name: "查看参考并自评" }).click();

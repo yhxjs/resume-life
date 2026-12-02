@@ -4,7 +4,7 @@ import type { ReviewDetail, ReviewList } from "../../src/lib/spaced-repetition-c
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
-test("真实复习闭环：今日提醒、遮答、保存、刷新重答、历史及移动端", async ({ page, request }, testInfo) => {
+test("真实复习闭环：今日提醒、遮答、保存、刷新重答、历史及移动端", async ({ page, request }) => {
   test.setTimeout(90_000);
   const baseline = await exportEncryptedBackup(request);
   expect(baseline.response.ok()).toBe(true);
@@ -78,12 +78,10 @@ test("真实复习闭环：今日提醒、遮答、保存、刷新重答、历�
     expect(original.answer).toBe("原始现场回答秘密");
     await page.goto("/");
     await expect(page.getByRole("region", { name: "今日待复习" })).toContainText("待复习 1 题");
-    await page.screenshot({ path: testInfo.outputPath("today-reviews-desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/reviews");
     await expect(page.getByText(remedial, { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("reviews-mobile.png"), fullPage: true });
   } finally {
     expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true);
   }

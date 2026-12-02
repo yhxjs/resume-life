@@ -8,7 +8,7 @@ const quote = "仅参与接口校验 <T> &amp;\n尚未上线，没有选型权�
 const question = "你具体负责哪些部分？";
 
 for (const width of [390, 1280]) {
-  test(`同条目跨页评分互斥 ${width}px：重复提交不调用模型，保留原答并允许完成后显式重评`, async ({ page, context, request }, testInfo) => {
+  test(`同条目跨页评分互斥 ${width}px：重复提交不调用模型，保留原答并允许完成后显式重评`, async ({ page, context, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -87,7 +87,6 @@ for (const width of [390, 1280]) {
       expect(secondReads).toBe(0); expect(secondWrites).toBe(2);
       await expect(firstDialog.getByRole("status").filter({ hasText: "正在评估本次回答…" })).toBeVisible();
       expect(await secondDialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await otherPage.screenshot({ path: testInfo.outputPath(`defense-drill-conflict-${width}.png`) });
       pending.release();
       await expect(firstDialog.getByRole("status").filter({ hasText: "正在评估本次回答…" })).toHaveCount(0);
       await expect(firstInput).toHaveValue(firstDraft);

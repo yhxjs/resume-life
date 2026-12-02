@@ -36,7 +36,7 @@ async function all(request: APIRequestContext): Promise<NotebookEntry[]> {
 }
 
 for (const width of [390, 1280]) {
-  test(`错题目录 ${width}px：坏首页及串分类、来源、关键词整页拒绝，重读保留原文`, async ({ page, request }, testInfo) => {
+  test(`错题目录 ${width}px：坏首页及串分类、来源、关键词整页拒绝，重读保留原文`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let initial = true; let filtered = 0; let writes = 0;
     try {
@@ -67,7 +67,7 @@ for (const width of [390, 1280]) {
       for (let attempt = 2; attempt <= 3; attempt++) {
         await error.getByRole("button", { name: "重试加载", exact: true }).click(); await expect(error).toBeVisible(); expect(filtered).toBe(attempt); await expect(page.getByRole("article")).toHaveCount(0);
       }
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`notebook-list-invalid-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await error.getByRole("button", { name: "重试加载", exact: true }).click(); await expect(page.getByRole("article")).toHaveCount(1);
       const row = page.getByRole("article", { name: `错题 #${target.id}`, exact: true }); const title = row.getByRole("heading", { level: 3 }).getByRole("button");
       expect(await title.textContent()).toBe(question); expect(await title.evaluate(element => getComputedStyle(element).whiteSpace)).toBe("pre-wrap");
@@ -75,13 +75,12 @@ for (const width of [390, 1280]) {
       expect(await review.getByText(answer, { exact: true }).textContent()).toBe(answer);
       await source.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.evaluate(() => window.scrollTo(0, 0));
-      await page.screenshot({ path: testInfo.outputPath(`notebook-list-literal-${width}.png`), fullPage: true, animations: "disabled" });
       await search.fill(target.reference); await expect(page.getByText("没有匹配的错题，试试调整分类、来源或关键词。", { exact: true })).toBeVisible(); await expect(page.getByRole("article")).toHaveCount(0);
       await expect(source).toHaveValue("interview"); await expect(search).toHaveValue(target.reference); expect(filtered).toBe(4); expect(writes).toBe(0); expect(await all(request)).toEqual(before);
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题目录 ${width}px：跨回边界和坏尾游标整页拒绝，原游标重试仅追加后五题`, async ({ page, request }, testInfo) => {
+  test(`错题目录 ${width}px：跨回边界和坏尾游标整页拒绝，原游标重试仅追加后五题`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const cursors: string[] = []; let writes = 0;
     try {
@@ -99,7 +98,7 @@ for (const width of [390, 1280]) {
       await page.getByRole("button", { name: "加载更多", exact: true }).click(); const error = page.getByRole("alert").filter({ hasText: "错题读取响应" });
       await expect(error).toBeVisible(); await expect(rows).toHaveCount(50); await expect(page.getByRole("article", { name: `错题 #${before[50]!.id}`, exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "重试加载更多", exact: true }).click(); await expect(error).toBeVisible(); await expect(rows).toHaveCount(50);
-      await error.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`notebook-list-cursor-error-${width}.png`), animations: "disabled" });
+      await error.scrollIntoViewIfNeeded();
       await page.getByRole("button", { name: "重试加载更多", exact: true }).click(); await expect(rows).toHaveCount(55);
       for (const item of before) await expect(page.getByRole("article", { name: `错题 #${item.id}`, exact: true })).toHaveCount(1);
       expect(cursors).toEqual([String(boundary.id), String(boundary.id), String(boundary.id)]); expect(writes).toBe(0); expect(await all(request)).toEqual(before);
@@ -107,7 +106,7 @@ for (const width of [390, 1280]) {
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题目录 ${width}px：删除当前分类后说明仍在筛选，可退出并查看未分类快照`, async ({ page, request }, testInfo) => {
+  test(`错题目录 ${width}px：删除当前分类后说明仍在筛选，可退出并查看未分类快照`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     try {
       const data = await seed(request, baseline.bytes, [{ question: "分类删除后仍保留的收藏" }, { question: "另一分类收藏", category: "second" }]);
@@ -121,14 +120,13 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(`当前分类：${data.category}`, { exact: false })).toBeVisible(); await expect(page.getByText("没有匹配的错题，试试调整分类、来源或关键词。", { exact: true })).toBeVisible();
       const clear = page.getByRole("button", { name: "全部错题", exact: true }); await expect(clear).toHaveAttribute("aria-pressed", "false");
       await clear.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`notebook-list-missing-category-${width}.png`), animations: "disabled" });
       await clear.click(); await expect(page.getByRole("article")).toHaveCount(2); await page.getByRole("button", { name: "未分类", exact: true }).click();
       const row = page.getByRole("article", { name: `错题 #${target.id}`, exact: true }); await expect(row).toBeVisible(); await expect(page.getByRole("article")).toHaveCount(1);
       const after = await all(request); expect(after).toEqual(before.map(item => item.id === target.id ? { ...item, category_id: null, category_name: null } : item));
     } finally { expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`错题目录 ${width}px：初始空目录和读取失败均保留来源与搜索入口`, async ({ page, request }, testInfo) => {
+  test(`错题目录 ${width}px：初始空目录和读取失败均保留来源与搜索入口`, async ({ page, request }) => {
     const before = await all(request); expect(before).toEqual([]); let first = true; const queries: string[] = [];
     await page.route(`**${root}**`, async route => {
       const url = new URL(route.request().url()); if (url.pathname !== root) return route.continue(); queries.push(url.search);
@@ -144,6 +142,5 @@ for (const width of [390, 1280]) {
     await expect(page.getByText("没有匹配的错题，试试调整分类、来源或关键词。", { exact: true })).toBeVisible(); await expect(search).toHaveValue("原答 <T> &amp;");
     expect(queries.some(query => { const params = new URLSearchParams(query); return params.get("source") === "application_interview" && params.get("q") === "原答 <T> &amp;"; })).toBe(true);
     expect(await all(request)).toEqual(before); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`notebook-list-empty-filters-${width}.png`), animations: "disabled" });
   });
 }

@@ -70,7 +70,6 @@ for (const width of [390, 1280]) {
         expect(writes).toBe(1);
         if (kind === "paste") await expect(editor).toHaveValue("新输入，只完成测试验证。");
         else await expect(fileInput).toHaveValue(/下一份材料\.txt$/);
-        await page.screenshot({ path: `test-results/material-import-${kind}-${width}.png`, fullPage: true });
         await submit.click();
         await expect(submit).toBeDisabled();
         await expect.poll(async () => (await (await request.get(root)).json()).materials_total).toBe(2);

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
-  test(`重答历史 ${width}px：损坏提示保留原题，修复后刷新恢复版本入口`, async ({ page }, testInfo) => {
+  test(`重答历史 ${width}px：损坏提示保留原题，修复后刷新恢复版本入口`, async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width, height: 900 });
     const warning = "重答历史暂无法读取，原始记录已保留。请刷新核对，或从有效备份恢复后再重答。";
@@ -33,7 +33,6 @@ for (const width of [390, 1280]) {
     await expect(card.getByText(/随时可以发起重答/)).toHaveCount(0);
     await expect(card.getByRole("textbox")).toHaveCount(0);
     expect(writes).toBe(0);
-    await card.screenshot({ path: testInfo.outputPath(`history-warning-${width}.png`) });
     damaged = false;
     await page.reload();
     await expect(card.getByRole("alert")).toHaveCount(0);

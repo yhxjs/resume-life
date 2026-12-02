@@ -7,7 +7,7 @@ import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const lost of [false, true]) {
-    test(`反问恢复 ${width}px：${lost ? "成功响应丢失" : "保存后读取失败"}，草稿保留且只重读`, async ({ page, request }, testInfo) => {
+    test(`反问恢复 ${width}px：${lost ? "成功响应丢失" : "保存后读取失败"}，草稿保留且只重读`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -98,7 +98,6 @@ for (const width of [390, 1280]) {
         expect(retryBox).not.toBeNull();
         expect(retryBox!.x).toBeGreaterThanOrEqual(dialogBox!.x);
         expect(retryBox!.x + retryBox!.width).toBeLessThanOrEqual(dialogBox!.x + dialogBox!.width);
-        await dialog.screenshot({ path: testInfo.outputPath(`reverse-read-error-${width}-${lost}.png`) });
         await retry.click();
         await expect(error).toContainText("反问结果读取暂时失败");
         await expect(retry).toBeEnabled();

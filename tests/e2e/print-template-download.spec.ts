@@ -24,7 +24,7 @@ test("目录导出 Markdown 与打印新标签使用同一工作区", async ({ p
     await page.goto("/resumes");
     const binding = (await listing).headers()[header];
     expect(binding).toMatch(/^[a-f0-9]{64}$/);
-    const card = page.locator("div.group").filter({ has: page.getByRole("link", { name: title, exact: true }) });
+    const card = page.getByRole("article", { name: title, exact: true });
     const [markdown, download] = await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname === `${detailPath}/export`),
       page.waitForEvent("download"),

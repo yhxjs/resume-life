@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import type { RowRecord } from "../../src/lib/backup-records";
 
-for (const width of [390, 1280]) test(`面试轮次删除 ${width}px：确认归属、未知结果只读恢复与级联范围`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`面试轮次删除 ${width}px：确认归属、未知结果只读恢复与级联范围`, async ({ page, request }) => {
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const result = { mistakes: [{ question_index: 1, gap: "待确认实际范围", improved_answer: "根据记录补充" }], drills: [{ question_index: 1, question: "如何验证兼容性？" }], resume_suggestions: [{ question_index: 1, suggestion: "补充实际验证范围" }] };
@@ -67,10 +67,9 @@ for (const width of [390, 1280]) test(`面试轮次删除 ${width}px：确认归
     }
     expect(await records()).toEqual(original);
     await trigger.click(); for (const text of [`投递 #${appId}`, company, role, `轮次 #${target.id}`, roundName, target.interview_time, target.created_at, "逐题记录", "全部复盘", "追练", "保留"]) await expect(confirm).toContainText(text);
-    expect(await confirm.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath(`round-confirm-${width}.png`), animations: "disabled" });
+    expect(await confirm.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await confirm.getByRole("button", { name: "确认删除", exact: true }).click(); await expect(parent.getByRole("alert")).toContainText("删除结果尚未确认"); expect(writes).toBe(1); expect(reads).toBe(1);
     await expect(trigger).toBeDisabled(); await expect(parent.getByRole("button", { name: "更新轮次", exact: true })).toBeDisabled(); await expect(parent.getByRole("textbox", { name: "轮次备忘 / 面试要点手记", exact: true })).toHaveValue(draft);
-    await page.screenshot({ path: testInfo.outputPath(`round-unknown-${width}.png`), animations: "disabled" });
     await parent.getByRole("button", { name: "重新读取删除状态", exact: true }).evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); });
     await expect(parent).toHaveCount(0); await expect(row).toHaveCount(0); expect(writes).toBe(1); expect(reads).toBe(2);
     const appAfter = await (await request.get(`/api/applications/${appId}`)).json(); expect(appAfter).toEqual({ ...appBefore, interviews: appBefore.interviews.filter((item: { id: number }) => item.id !== target.id),

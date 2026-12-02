@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 
 const uniform = (value: number) => ({ depth: value, structure: value, authenticity: value, completeness: value });
 for (const width of [390, 1280]) {
-  test(`历史小数评分 ${width}px：五个页面按原分展示，收藏独立快照不改分`, async ({ page, request }, testInfo) => {
+  test(`历史小数评分 ${width}px：五个页面按原分展示，收藏独立快照不改分`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -77,7 +77,6 @@ for (const width of [390, 1280]) {
       expect((await json(await request.get(interviewEndpoint))).status).toBe("ongoing");
       expect((await json(await request.get(drillEndpoint))).questions[0].answered_at).toBe("");
       await training.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`home-unscored-${width}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const seed = await exportEncryptedBackup(request);
       expect(seed.response.ok()).toBe(true);
@@ -107,11 +106,9 @@ for (const width of [390, 1280]) {
       await page.goto("/");
       await expect.soft(homeScore.getByText("7.8", { exact: true })).toBeVisible();
       await homeScore.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`scores-home-${width}.png`) });
       await page.goto("/review");
       const reviewScore = page.getByText("本次统计综合均分", { exact: true }).locator("..");
       await expect.soft(reviewScore.getByText("7.8", { exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`scores-review-${width}.png`) });
       const review = await json(await request.get("/api/review"));
       expect.soft(review).toMatchObject({ overall: uniform(7.8), overallScore: 7.8, drillAvg: uniform(8.2), interviewAvg: uniform(7.4), projects: [{ id: project.id, name: "小数评分项目", answers: 1, overall: 8.2 }] });
       for (const [endpoint, score] of [[interviewEndpoint, 7.4], [drillEndpoint, 8.2]] as const) {
@@ -120,7 +117,6 @@ for (const width of [390, 1280]) {
         const detail = await json(await request.get(endpoint));
         expect.soft((detail.turns ?? detail.questions)[0].scores).toEqual(uniform(score));
         await page.getByText("技术深度", { exact: false }).first().scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`scores-${score}-${width}.png`) });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
       await page.goto("/notebook");
@@ -132,7 +128,6 @@ for (const width of [390, 1280]) {
         const region = page.getByRole("region", { name: `错题 #${entry.id} 温习内容`, exact: true });
         await expect.soft(region.getByText(String(score), { exact: true })).toHaveCount(4);
         await region.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`scores-notebook-${score}-${width}.png`) });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
       expect(await storedRows()).toEqual(before);

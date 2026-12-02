@@ -6,7 +6,7 @@ import { stripRichText } from "../../src/lib/rich-text";
 import { wrapUntrustedData } from "../../src/lib/prompt-safety";
 
 for (const width of [390, 1280]) {
-  test(`导入字面量 ${width}px：模型 ID 拒绝后显式重试，证书日期与正文经校对保存仍完整`, async ({ page, request }, testInfo) => {
+  test(`导入字面量 ${width}px：模型 ID 拒绝后显式重试，证书日期与正文经校对保存仍完整`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -94,7 +94,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByLabel("导入原文", { exact: true })).toHaveText(source);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await education.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`import-text-${width}.png`) });
       await page.getByRole("button", { name: "确认导入", exact: true }).click();
       await expect(page).toHaveURL(/\/resumes\/\d+\?mcpWorkspaceBinding=[a-f0-9]{64}$/);
       const id = Number(new URL(page.url()).pathname.split("/").at(-1));

@@ -16,7 +16,7 @@ const report = { final_package_summary: "尚未达成，奖金待审批", score:
   real_world_tips: ["核对书面方案"], mentor_summary: "模拟练习，条件尚未确认" };
 
 for (const width of [390, 1280]) {
-  test(`谈薪操作超时 ${width}px：408 后旧存档不解锁，迟到回合和复盘只读恢复`, async ({ page, request }, testInfo) => {
+  test(`谈薪操作超时 ${width}px：408 后旧存档不解锁，迟到回合和复盘只读恢复`, async ({ page, request }) => {
     test.setTimeout(90_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     let stage: "opening" | "turn" | "finalize" = "opening";
@@ -86,7 +86,6 @@ for (const width of [390, 1280]) {
       expect(posts.turn).toEqual([{ user_message: message.trim(), expected_revision: original.revision }]);
       await alert.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-turn-timeout-${width}.png`), animations: "disabled" });
       release.resolve(); await completed.promise;
       await retry.click(); await expect(input).toBeEnabled(); await expect(input).toHaveValue(message);
       await expect(page.getByRole("status").filter({ hasText: "无法确认是否来自本次请求" })).toBeVisible();
@@ -108,7 +107,6 @@ for (const width of [390, 1280]) {
       expect(posts.finalize).toEqual([{ final_words: supplement.trim(), expected_revision: afterTurn.revision }]); expect(modelCalls).toBe(4);
       await alert.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`salary-finalize-timeout-${width}.png`), animations: "disabled" });
       release.resolve(); await completed.promise; await retry.click();
       await expect(page.getByRole("heading", { name: `本次模拟结果：${report.final_package_summary}`, exact: true })).toBeVisible();
       await expect(page.getByRole("status").filter({ hasText: "本次补充是否被采用无法按请求确认" })).toBeVisible();

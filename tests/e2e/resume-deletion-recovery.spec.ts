@@ -8,7 +8,7 @@ async function get(request: APIRequestContext, url: string) { const response = a
 async function create(request: APIRequestContext, title = "简历删除 <T> &amp; " + "完整标题_".repeat(40)) {
   const response = await request.post("/api/resumes", { data: { title, modules: { summary: { text: "原始自我评价 内部  空格 <T> &amp;" } } } }); expect(response.status()).toBe(201); return (await response.json()).id as number;
 }
-const card = (page: Page, id: number) => page.locator("div.group").filter({ has: page.locator(`a[href^="/resumes/${id}?mcpWorkspaceBinding="]`).first() });
+const card = (page: Page, id: number) => page.getByRole("article").filter({ has: page.locator(`a[href^="/resumes/${id}?mcpWorkspaceBinding="]`).first() });
 async function seedCascade(request: APIRequestContext) {
   const id = await create(request); const otherId = await create(request, "另一份简历必须保留"); const version = await publishResume(request, id);
   const backup = await exportEncryptedBackup(request); expect(backup.response.ok()).toBe(true);
@@ -57,7 +57,7 @@ for (const width of [390, 1280]) {
     } finally { await page.goto("/"); expect((await postEncryptedBackup(request, "/api/backup/restore", baseline.bytes)).ok()).toBe(true); }
   });
 
-  test(`简历删除 ${width}px：坏响应只读核对后再确认，真实级联且投递收藏追练保留`, async ({ page, request }, testInfo) => {
+  test(`简历删除 ${width}px：坏响应只读核对后再确认，真实级联且投递收藏追练保留`, async ({ page, request }) => {
     test.setTimeout(90_000); const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true); let deletes = 0; let reads = 0;
     try {
       const data = await seedCascade(request); const endpoint = `/api/resumes/${data.id}`; const before = await get(request, endpoint); const other = await get(request, `/api/resumes/${data.otherId}`);
@@ -73,7 +73,7 @@ for (const width of [390, 1280]) {
       await dialog.getByRole("button", { name: "删除", exact: true }).click();
       const error = page.getByRole("alert").filter({ hasText: "删除结果尚未确认" }); await expect(error).toContainText("合成删除核对失败"); await expect(remove).toBeDisabled(); await expect(title).toBeDisabled(); await expect(row.getByRole("button", { name: "复制", exact: true })).toBeDisabled();
       const reread = page.getByRole("button", { name: "重新读取删除状态", exact: true }); await reread.click(); await expect(error).toContainText("记录不符"); expect(deletes).toBe(1);
-      await reread.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`resume-delete-unknown-${width}.png`), animations: "disabled" }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await reread.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await reread.click(); await expect(page.getByRole("alert").filter({ hasText: "目前仍存在" })).toBeVisible(); await expect(remove).toBeEnabled(); expect(await get(request, endpoint)).toEqual(before);
       await remove.click(); await dialog.getByRole("button", { name: "删除", exact: true }).click(); await expect(row).toHaveCount(0); expect(deletes).toBe(2); expect(reads).toBe(4); await expect(title).toHaveValue("保留的新建标题");
       for (const url of [endpoint, `/api/resumes/${data.id}/versions/${data.version.id}`, `/api/interviews/${data.ids.interviews}`, `/api/interviews/series/${data.ids.interview_series}`, `/api/intros/${data.ids.intros}`]) expect((await request.get(url)).status(), url).toBe(404);

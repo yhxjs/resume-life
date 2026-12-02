@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { emptySummary } from "../../src/lib/summary";
 
-for (const width of [390, 1280]) test(`自定义 SDK 客户端保存复用并真实完成预检和扫描 (${width}px)`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`自定义 SDK 客户端保存复用并真实完成预检和扫描 (${width}px)`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   const prefix = "resume-life-e2e-custom-cli-";
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -59,7 +59,6 @@ for (const width of [390, 1280]) test(`自定义 SDK 客户端保存复用并真
     await dialog.getByRole("button", { name: "保存客户端配置", exact: true }).click();
     await expect(dialog.getByRole("status")).toHaveText("客户端已保存到当前浏览器");
     await preview.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath("custom-cli.png") });
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
     await page.getByRole("button", { name: /扫描本地代码仓库/ }).click();
     await dialog.getByRole("button", { name: /自定义 CLI \/ SDK/ }).click();

@@ -15,7 +15,7 @@ async function done(response: APIResponse) {
   return JSON.parse(match![1]!);
 }
 
-for (const width of [390, 1280]) for (const mode of ["single", "series"]) test(`面试首题 ${width}px ${mode}：${mode === "single" ? "简历删除" : "投递 JD 变化"}拒绝晚到创建，核对后显式重试`, async ({ page, request }, info) => {
+for (const width of [390, 1280]) for (const mode of ["single", "series"]) test(`面试首题 ${width}px ${mode}：${mode === "single" ? "简历删除" : "投递 JD 变化"}拒绝晚到创建，核对后显式重试`, async ({ page, request }) => {
   test.setTimeout(90_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const entered = gate(); const release = gate(); let calls = 0; let posts = 0; const inputs: string[] = [];
@@ -70,7 +70,6 @@ for (const width of [390, 1280]) for (const mode of ["single", "series"]) test(`
     expect(await (await request.get(`/api/interviews/${old.id}`)).json()).toEqual(savedOther);
     if (mode === "series") expect((await (await request.get(`/api/applications/${applicationId}/preparation`)).json()).resources.series.total).toBe(0);
     await error.scrollIntoViewIfNeeded(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath(`interview-context-${mode}-${width}.png`), animations: "disabled" });
     if (mode === "series") {
       await page.reload(); await expect(input).toHaveValue("新岗位：接口兼容性验证");
       await page.getByRole("button", { name: "进阶三轮连打", exact: true }).click();

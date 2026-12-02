@@ -6,7 +6,7 @@ import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
   for (const loseResponse of [false, true]) {
-    test(`解码生成 ${width}px：提交等待保护原文，${loseResponse ? "损坏成功响应后从历史核对存档" : "无效输出后显式重试"}`, async ({ page, request }, testInfo) => {
+    test(`解码生成 ${width}px：提交等待保护原文，${loseResponse ? "损坏成功响应后从历史核对存档" : "无效输出后显式重试"}`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -75,7 +75,6 @@ for (const width of [390, 1280]) {
         expect(writes).toBe(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await waiting.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`decoder-generation-${width}.png`) });
         release.release();
         const error = page.getByRole("alert").filter({ hasText: loseResponse ? "生成响应不完整" : "AI 解码结果异常" });
         await expect(error).toBeVisible();

@@ -14,7 +14,7 @@ async function enterDraft(page: Page, title: string) {
 }
 
 for (const width of [390, 1280]) {
-  test(`确认导入恢复 ${width}px：保存后坏响应只读核对，双击单写，显式另建才新增`, async ({ page, request }, testInfo) => {
+  test(`确认导入恢复 ${width}px：保存后坏响应只读核对，双击单写，显式另建才新增`, async ({ page, request }) => {
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
     const release = Promise.withResolvers<void>();
@@ -84,7 +84,6 @@ for (const width of [390, 1280]) {
       expect(creates).toBe(1); expect(reads).toBe(3);
       await recovery.scrollIntoViewIfNeeded();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`import-create-unknown-${width}.png`) });
       await allow.click();
       const dialog = page.getByRole("dialog", { name: "允许再次创建简历", exact: true });
       await expect(dialog).toContainText(title);
@@ -109,7 +108,7 @@ for (const width of [390, 1280]) {
     }
   });
 
-  test(`确认导入回读 ${width}px：串记录响应不导航，重新读取有效存档不重复创建`, async ({ page, request }, testInfo) => {
+  test(`确认导入回读 ${width}px：串记录响应不导航，重新读取有效存档不重复创建`, async ({ page, request }) => {
     const storageKey = await importStorageKey(request);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -139,7 +138,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByRole("main").getByRole("alert")).toContainText("已恢复上次导入和待核对的创建结果");
       expect(creates).toBe(1); expect(detailReads).toBe(1);
       await recovery.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`import-create-mismatched-${width}.png`) });
       wrong = false;
       await recovery.getByRole("button", { name: "重新读取导入结果", exact: true }).click();
       await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));

@@ -12,7 +12,7 @@ const questions = [
   "当前容量尚未验证，你会如何设计一次有代表性的验证？",
 ];
 
-for (const width of [390, 1280]) test(`摘录下智能推荐选择五题并保存回看 ${width}px`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`摘录下智能推荐选择五题并保存回看 ${width}px`, async ({ page, request }) => {
   test.setTimeout(90_000);
   const baseline = await exportEncryptedBackup(request);
   expect(baseline.response.ok()).toBe(true);
@@ -45,6 +45,7 @@ for (const width of [390, 1280]) test(`摘录下智能推荐选择五题并保�
     const architecture = "订单采用同步写入，数据库提交后返回成功。当前容量尚未验证。";
     expect((await request.patch(`/api/projects/${id}`, { data: { summary: { ...emptySummary(), architecture }, expectedRevisionId: 0 } })).ok()).toBe(true);
     await page.setViewportSize({ width, height: 900 });
+    if (width === 1280) await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(`/knowledge/${id}`);
     await page.getByLabel("依据来源").selectOption("summary:architecture");
     const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "指着材料追问" }) });
@@ -58,15 +59,8 @@ for (const width of [390, 1280]) test(`摘录下智能推荐选择五题并保�
     await expect(panel.getByRole("radio")).toHaveCount(5);
     await expect(panel.getByRole("radio", { name: "3 题" })).toBeChecked();
     await panel.getByRole("radio", { name: "5 题" }).locator("..").click();
-    const card = panel.locator("div.relative.overflow-hidden");
-    await card.scrollIntoViewIfNeeded();
-    await card.screenshot({ path: testInfo.outputPath(`smart-recommendation-${width}.png`), animations: "disabled" });
+    await expect(panel.getByRole("radio", { name: "5 题" })).toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    if (width === 1280) {
-      await page.emulateMedia({ colorScheme: "dark" });
-      await card.screenshot({ path: testInfo.outputPath("smart-recommendation-dark.png"), animations: "disabled" });
-      await page.emulateMedia({ colorScheme: "light" });
-    }
     const payload = page.waitForRequest(req => req.url().endsWith(`/projects/${id}/evidence-drill/recommend`) && req.method() === "POST");
     await panel.getByRole("button", { name: "一键生成推荐题" }).click();
     expect((await payload).postDataJSON()).toEqual({ count: 5, startLine: 1, endLine: 1, summaryKey: "architecture", summaryContent: architecture, summaryQuote: architecture });

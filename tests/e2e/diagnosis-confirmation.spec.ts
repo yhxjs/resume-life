@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import { publishResume } from "./resume-version-helpers";
 
-for (const width of [390, 1280]) test(`诊断覆盖确认 ${width}px：离页、焦点与真实采纳范围`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`诊断覆盖确认 ${width}px：离页、焦点与真实采纳范围`, async ({ page, request }) => {
   test.setTimeout(60_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   let assessed: { key: string }[] = [];
@@ -48,7 +48,6 @@ for (const width of [390, 1280]) test(`诊断覆盖确认 ${width}px：离页、
     await trigger.click(); await expect(confirm).toContainText(`简历 #${id}`); await expect(confirm).toContainText(`诊断 #${diagnosis.id}`); await expect(confirm).toContainText(role);
     await expect(confirm).toContainText("全部技能"); await expect(confirm).toContainText(diagnosis.created_at); await expect(parent.getByText("AI 简历诊断中…", { exact: true })).toHaveCount(0);
     expect(await confirm.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`diagnosis-confirm-${width}.png`), animations: "disabled" });
     await confirm.getByRole("button", { name: "确认采纳", exact: true }).click(); await expect(parent.getByText(/已采纳写入 · 当前保留/)).toBeVisible(); expect(patches).toBe(2);
     const after = await (await request.get(`/api/resumes/${id}`)).json(); const expected = ["React", "尚未上线 <T> &amp;"];
     expect(after.modules.find((entry: { key: string }) => entry.key === "skills").content.items).toEqual(expected);

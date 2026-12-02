@@ -18,7 +18,7 @@ async function seed(request: APIRequestContext, resume = true) {
   return { id: (await response.json()).id as number, resumeId, company };
 }
 
-test("标记投递、修改简历和 JD、回看对比与删除源简历", async ({ page, request }, testInfo) => {
+test("标记投递、修改简历和 JD、回看对比与删除源简历", async ({ page, request }) => {
   const app = await seed(request);
   let failed = false;
   try {
@@ -62,11 +62,9 @@ test("标记投递、修改简历和 JD、回看对比与删除源简历", async
     const summary = dialog.getByRole("region", { name: "自我评价差异" });
     await expect(summary).toContainText("投递时的项目经历");
     await expect(summary).toContainText("后来新增的项目经历");
-    await page.screenshot({ path: testInfo.outputPath("snapshot-diff-desktop.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(dialog).toBeVisible();
     expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("snapshot-diff-mobile.png") });
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
     await expect(card.getByRole("button", { name: "投递版 / 对比", exact: true })).toBeFocused();

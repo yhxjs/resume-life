@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import type { RowRecord } from "../../src/lib/backup-records";
 
-for (const width of [390, 1280]) test(`准备页回包 ${width}px：串投递拒绝、坏确认保留草稿与只读核对`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`准备页回包 ${width}px：串投递拒绝、坏确认保留草稿与只读核对`, async ({ page, request }) => {
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const provider = createServer(async (incoming, outgoing) => {
@@ -35,7 +35,7 @@ for (const width of [390, 1280]) test(`准备页回包 ${width}px：串投递拒
     const title = "未保存原话 <T> &amp;，尚未上线，内部  空格"; await input.fill(title); await add.click();
     const alert = page.getByRole("alert").filter({ has: page.getByRole("button", { name: "刷新资料", exact: true }) }); const refresh = alert.getByRole("button", { name: "刷新资料", exact: true });
     await expect(alert).toContainText("写入结果尚未确认"); await expect(input).toHaveValue(title); await expect(add).toBeDisabled(); expect(methods).toEqual(["POST"]); expect((await read()).tasks).toHaveLength(1);
-    await expect(page.getByText("添加待办成功", { exact: true })).toHaveCount(0); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath(`preparation-unconfirmed-${width}.png`), animations: "disabled" });
+    await expect(page.getByText("添加待办成功", { exact: true })).toHaveCount(0); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (const mode of ["foreign", "fail"] as const) {
       readMode = mode; await refresh.click(); await expect(alert).toContainText("资料刷新失败"); await expect(add).toBeDisabled(); await expect(input).toHaveValue(title); await expect(page.getByRole("heading", { name: /另一投递绝不能显示/ })).toHaveCount(0); expect(methods).toEqual(["POST"]);
     }

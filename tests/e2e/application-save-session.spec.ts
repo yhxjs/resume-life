@@ -4,7 +4,7 @@ import { gate } from "./synthetic-api";
 import type { RowRecord } from "../../src/lib/backup-records";
 
 for (const width of [390, 1280]) {
-  test(`投递保存 ${width}px：未知创建保留原稿，编辑仅只读核对`, async ({ page, request }, testInfo) => {
+  test(`投递保存 ${width}px：未知创建保留原稿，编辑仅只读核对`, async ({ page, request }) => {
     test.setTimeout(120_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     try {
@@ -32,7 +32,7 @@ for (const width of [390, 1280]) {
       await expect(create.getByRole("alert")).toContainText("保存结果尚未确认"); await expect(create.getByLabel("公司名称 *", { exact: true })).toHaveValue(company); await expect(create.getByLabel("投递备注 / 面试要点手记", { exact: true })).toHaveValue(notes);
       await expect(create.getByRole("button", { name: "立即创建", exact: true })).toBeDisabled(); expect(writeCount).toBe(1);
       await expect(create.getByRole("button", { name: "重新读取保存状态", exact: true })).toHaveCount(0); await expect(create.getByRole("link", { name: "核对投递记录", exact: true })).toHaveAttribute("target", "_blank");
-      expect(await create.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath(`application-create-unknown-${width}.png`), animations: "disabled" });
+      expect(await create.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       expect((await (await request.get(`/api/applications/${createdId}`)).json()).notes).toBe(notes);
       await create.getByRole("button", { name: "关闭弹窗", exact: true }).click(); await page.reload();
       const card = page.locator("div[draggable]").filter({ has: page.getByRole("heading", { name: company, exact: true }) }); await card.getByRole("button", { name: "编辑卡片", exact: true }).click();
@@ -44,7 +44,7 @@ for (const width of [390, 1280]) {
         mode = readMode; await edit.getByRole("button", { name: "重新读取保存状态", exact: true }).click(); await expect(edit.getByRole("alert")).toContainText("核对失败");
         await expect(edit.getByLabel("投递备注 / 面试要点手记", { exact: true })).toHaveValue(nextNotes); await expect(edit.getByRole("button", { name: "更新卡片", exact: true })).toBeDisabled(); expect(writeCount).toBe(2);
       }
-      await expect(edit.getByRole("alert")).toBeFocused(); await expect(edit.getByRole("button", { name: "重新读取保存状态", exact: true })).toBeInViewport(); await page.screenshot({ path: testInfo.outputPath(`application-edit-unknown-${width}.png`), animations: "disabled" });
+      await expect(edit.getByRole("alert")).toBeFocused(); await expect(edit.getByRole("button", { name: "重新读取保存状态", exact: true })).toBeInViewport();
       mode = "normal"; await edit.getByRole("button", { name: "重新读取保存状态", exact: true }).evaluate(node => { (node as HTMLButtonElement).click(); (node as HTMLButtonElement).click(); });
       await expect(edit).toHaveCount(0); expect(writeCount).toBe(2); expect(readCount).toBe(3); expect(await records()).toEqual(afterWrite);
       expect(await (await request.get(`/api/applications/${otherData.id}`)).json()).toEqual(otherData);

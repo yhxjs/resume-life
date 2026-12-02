@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
   for (const failure of ["missing", "inconsistent"] as const) {
-    test(`投递统计校验 ${width}px ${failure}：坏成功回包可重读恢复，零业务写入`, async ({ page }, testInfo) => {
+    test(`投递统计校验 ${width}px ${failure}：坏成功回包可重读恢复，零业务写入`, async ({ page }) => {
       let reads = 0;
       const errors: string[] = [], writes: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
@@ -25,7 +25,6 @@ for (const width of [390, 1280]) {
       await expect(alert).toContainText("投递统计不完整或不一致");
       await expect(page.getByRole("region", { name: "投递统计概览" })).toHaveCount(0);
       await expect(page.getByRole("tab", { name: /看板模式/ })).not.toContainText("0");
-      await page.screenshot({ path: testInfo.outputPath(`invalid-${failure}-${width}.png`) });
       await page.getByRole("button", { name: "重试统计", exact: true }).click();
       await expect.poll(() => reads).toBe(2);
       await expect(alert).toContainText("投递统计不完整或不一致");
@@ -33,7 +32,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByRole("region", { name: "投递统计概览" })).toBeVisible();
       await expect(alert).toHaveCount(0);
       await expect(page.getByRole("tab", { name: /看板模式/ })).toContainText("0");
-      await page.screenshot({ path: testInfo.outputPath(`recovered-${failure}-${width}.png`) });
       expect(reads).toBe(3); expect(writes).toEqual([]); expect(errors).toEqual([]);
     });
   }

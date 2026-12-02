@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 
 for (const width of [390, 1280]) {
   for (const failure of ["响应断开", "响应无法解析", "响应缺少结果", "响应历史损坏", "响应编号不符", "响应缺少回执", "旧历史空时间"]) {
-    test(`重答恢复 ${width}px ${failure}：已提交结果不重复评分，同文新提交仍独立保存`, async ({ page, request }, testInfo) => {
+    test(`重答恢复 ${width}px ${failure}：已提交结果不重复评分，同文新提交仍独立保存`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -113,7 +113,6 @@ for (const width of [390, 1280]) {
         await expect(card.getByRole("alert")).toContainText(message);
         await expect(input).toHaveValue(answer);
         await expect(input).toBeEnabled();
-        if (failure === "响应历史损坏") await card.screenshot({ path: testInfo.outputPath(`retry-invalid-${width}.png`) });
         const committed = await request.get(endpoint);
         expect(committed.ok()).toBe(true);
         const committedTurn = (await committed.json()).turns[0];
@@ -151,7 +150,6 @@ for (const width of [390, 1280]) {
         expect(inputs).toHaveLength(5);
         expect(replies).toHaveLength(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await card.screenshot({ path: testInfo.outputPath(`retry-recovery-${width}-${failure}.png`) });
       } finally {
         provider.closeAllConnections();
         await new Promise<void>((resolve, reject) => provider.close((error) => error ? reject(error) : resolve()));

@@ -79,7 +79,7 @@ test("从旧版导入暂存取回校对稿并按原编号核对回执", async ({
 });
 
 for (const width of [390, 1280]) {
-  test(`导入草稿暂存 ${width}px：刷新保留原文和校对富文本，主动清除不删除存档`, async ({ page, request }, testInfo) => {
+  test(`导入草稿暂存 ${width}px：刷新保留原文和校对富文本，主动清除不删除存档`, async ({ page, request }) => {
     const storageKey = await importStorageKey(request);
     const before = await (await request.get("/api/resumes")).json();
     let parses = 0; let creates = 0;
@@ -132,7 +132,6 @@ for (const width of [390, 1280]) {
     await expect(recovered).toHaveValue("");
     await recovered.scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`import-restored-${width}.png`) });
     await page.getByRole("button", { name: "清除导入暂存", exact: true }).click();
     await dialog.getByRole("button", { name: "清除暂存", exact: true }).click();
     await expect(page.getByLabel("简历原文", { exact: true })).toHaveValue("");
@@ -144,7 +143,7 @@ for (const width of [390, 1280]) {
     expect(await (await request.get("/api/resumes")).json()).toEqual(before);
   });
 
-  test(`坏导入暂存 ${width}px：保留原始数据，读取存档后显式确认才重新开始`, async ({ page, request }, testInfo) => {
+  test(`坏导入暂存 ${width}px：保留原始数据，读取存档后显式确认才重新开始`, async ({ page, request }) => {
     const storageKey = await importStorageKey(request);
     const before = await (await request.get("/api/resumes")).json();
     let creates = 0; let parses = 0;
@@ -171,7 +170,6 @@ for (const width of [390, 1280]) {
     expect(await page.evaluate(key => sessionStorage.getItem(key), storageKey)).toBe(raw);
     await recovery.scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`import-corrupt-session-${width}.png`) });
     await allow.click();
     await dialog.getByRole("button", { name: "允许再次创建", exact: true }).click();
     await expect(page.getByLabel("简历原文", { exact: true })).toBeEnabled();

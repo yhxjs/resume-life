@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { exportEncryptedBackup, postEncryptedBackup, rewriteEncryptedBackup } from "./backup-helpers";
 import type { RowRecord } from "../../src/lib/backup-records";
 
-for (const width of [390, 1280]) test(`关联候选 ${width}px：坏页拒绝、原游标重读与未知关联保护`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`关联候选 ${width}px：坏页拒绝、原游标重读与未知关联保护`, async ({ page, request }) => {
   test.setTimeout(120_000);
   const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
   const provider = createServer(async (incoming, outgoing) => {
@@ -63,7 +63,6 @@ for (const width of [390, 1280]) test(`关联候选 ${width}px：坏页拒绝、
     for (let index = 0; index < 21; index++) await expect(associate.nth(index)).toBeDisabled();
     expect(writes).toEqual(["POST"]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`candidate-unconfirmed-${width}.png`), animations: "disabled" });
     await picker.getByRole("button", { name: "关闭", exact: true }).click();
     await page.getByRole("button", { name: "刷新资料", exact: true }).click();
     const portraits = page.getByRole("region", { name: "JD 考点画像", exact: true });

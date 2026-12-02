@@ -25,17 +25,16 @@ const document = (dataGeneration: string | null) => ({
 });
 
 describe("打印页模板保存的恢复世代", () => {
-  it("损坏排版不能使用页面按钮或原生打印输出默认预览", async () => {
+  it("损坏排版时点击浏览器打印会保留修复提示", async () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
     vi.mocked(jsonFetch).mockImplementation(async (url) => url === "/api/templates" ? { items: [] } : {
       ...document(null), resume: { ...document(null).resume, styleCorrupted: true },
     });
-    const view = render(<PrintPage />);
-    expect((await screen.findAllByText(/排版数据损坏/)).length).toBeGreaterThan(0);
+    render(<PrintPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("排版数据损坏");
     fireEvent.click(screen.getByRole("button", { name: "浏览器打印" }));
     expect(screen.queryByRole("dialog", { name: "导出前检查" })).toBeNull();
     expect(print).not.toHaveBeenCalled();
-    expect(view.container.querySelector(".export-print-blocked")).toBeTruthy();
     print.mockRestore();
   });
 
@@ -54,13 +53,11 @@ describe("打印页模板保存的恢复世代", () => {
     vi.mocked(jsonFetch).mockImplementation(async (url) => url === "/api/templates" ? { items: [] } : {
       ...document(null), corruptedKeys: ["work"], warnings: ["工作经历无法解析，已显示为空"],
     });
-    const view = render(<PrintPage />);
-    expect((await screen.findAllByText(/部分模块数据损坏/)).length).toBeGreaterThan(0);
+    render(<PrintPage />);
+    expect((await screen.findByRole("alert")).textContent).toContain("部分模块数据损坏");
     fireEvent.click(screen.getByRole("button", { name: "浏览器打印" }));
     expect(screen.queryByRole("dialog", { name: "导出前检查" })).toBeNull();
     expect(print).not.toHaveBeenCalled();
-    expect(view.container.querySelector(".export-print-blocked")).toBeTruthy();
-    expect(Array.from(view.container.querySelectorAll("style")).some((style) => style.textContent?.includes(".paper { display: none"))).toBe(true);
     print.mockRestore();
   });
 

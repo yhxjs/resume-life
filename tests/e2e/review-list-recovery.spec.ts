@@ -1,4 +1,5 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { expectNoHorizontalOverflow } from "./layout";
 import type { ReviewList, ReviewListCard } from "../../src/lib/spaced-repetition-card-types";
 
 const date = "2026-10-29";
@@ -7,17 +8,12 @@ const card = (id: number): ReviewListCard => ({ id, source: "notebook", source_i
 const cursor = (id: number) => Buffer.from(JSON.stringify({ updatedAt: date, id })).toString("base64url");
 const pageOf = (ids: number[], nextCursor: string | null = null): ReviewList => ({ items: ids.map(card), nextCursor, summary: { date, total: 52, due: 52, notebook: 52, remedial: 0, overdue: 0, completed_today: 0 } });
 const ids = Array.from({ length: 50 }, (_, index) => index + 1);
-async function capture(page: Page, testInfo: TestInfo, name: string, fullPage = true) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: testInfo.outputPath(name), fullPage });
-}
 
 for (const width of [390, 1280]) test.describe(`复习列表恢复 ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, timezoneId: "Asia/Tokyo" });
   test.beforeEach(async ({ page }) => { await page.clock.install({ time: new Date("2026-10-29T10:00:00+09:00") }); });
 
-  test("来源失败不串旧题，坏来源整页拒绝后显式重读恢复", async ({ page }, testInfo) => {
+  test("来源失败不串旧题，坏来源整页拒绝后显式重读恢复", async ({ page }) => {
     let remedialLoads = 0;
     await page.route("**/api/reviews?**", route => {
       const source = new URL(route.request().url()).searchParams.get("source");
@@ -29,7 +25,7 @@ for (const width of [390, 1280]) test.describe(`复习列表恢复 ${width}px`, 
     await page.goto("/reviews");
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(2);
     expect(await page.getByRole("heading", { level: 2 }).first().textContent()).toBe(original);
-    await capture(page, testInfo, "review-list-full-text.png");
+    await expectNoHorizontalOverflow(page);
     await page.getByRole("combobox", { name: "复习来源" }).selectOption("remedial");
     await expect(page.getByRole("main").getByRole("alert")).toContainText("复习列表响应不完整");
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(0);
@@ -39,10 +35,10 @@ for (const width of [390, 1280]) test.describe(`复习列表恢复 ${width}px`, 
     await page.getByRole("combobox", { name: "复习来源" }).selectOption("notebook");
     await expect(page.getByRole("main").getByRole("alert")).toContainText("来源暂时不可读");
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(0);
-    await capture(page, testInfo, "review-list-filter-error.png");
+    await expectNoHorizontalOverflow(page);
   });
 
-  test("重复边界整页拒绝，原游标重试后保留全部题目", async ({ page }, testInfo) => {
+  test("重复边界整页拒绝，原游标重试后保留全部题目", async ({ page }) => {
     const requested: string[] = []; let more = 0;
     await page.route("**/api/reviews?**", route => {
       const boundary = new URL(route.request().url()).searchParams.get("cursor");
@@ -58,7 +54,7 @@ for (const width of [390, 1280]) test.describe(`复习列表恢复 ${width}px`, 
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(52);
     expect(requested).toEqual([cursor(50), cursor(50)]);
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0); await expect(page.getByRole("button", { name: "加载更多", exact: true })).toHaveCount(0);
-    await capture(page, testInfo, "review-list-pages-recovered.png", false);
+    await expectNoHorizontalOverflow(page);
   });
 
   test("全部范围刷新已加载两页，学习后移动的卡更新并移到末尾", async ({ page }) => {
@@ -82,7 +78,7 @@ for (const width of [390, 1280]) test.describe(`复习列表恢复 ${width}px`, 
     await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: original, exact: true }) })).toContainText("已复习 1 次");
   });
 
-  test("跨日续页不拼接旧队列，显式重载从当地新日首页恢复", async ({ page }, testInfo) => {
+  test("跨日续页不拼接旧队列，显式重载从当地新日首页恢复", async ({ page }) => {
     let nextDay = false;
     await page.route("**/api/reviews?**", route => {
       if (!nextDay) return route.fulfill({ json: pageOf(ids, cursor(50)) });
@@ -100,6 +96,6 @@ for (const width of [390, 1280]) test.describe(`复习列表恢复 ${width}px`, 
     // 重载异步替换整页，旧 50 项仍在时按列表等待，避免单元素严格模式提前失败。
     await expect(page.getByRole("heading", { level: 2 })).toHaveText(["复习列表题目 51"]);
     await expect(page.getByText("2026-10-30", { exact: true })).toBeVisible();
-    await capture(page, testInfo, "review-list-next-day.png");
+    await expectNoHorizontalOverflow(page);
   });
 });

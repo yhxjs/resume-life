@@ -7,7 +7,7 @@ function retry(id: string) {
 }
 
 for (const width of [390, 1280]) {
-  test(`面试复盘 ${width}px：参考对应所选版本，失败可重试，重答只提交实际输入`, async ({ page }, testInfo) => {
+  test(`面试复盘 ${width}px：参考对应所选版本，失败可重试，重答只提交实际输入`, async ({ page }) => {
     await mockApi(page);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const original = "题目原参考：只说明实际分工，[待补充：方案]。";
@@ -84,10 +84,9 @@ for (const width of [390, 1280]) {
     expect(referenceCalls).toBe(2);
     expect(retryCalls).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`interview-reference-${width}.png`), fullPage: true });
   });
 
-  test(`面试复盘 ${width}px：十二次重答的版本入口完整可见，可键盘切换并复制`, async ({ page }, testInfo) => {
+  test(`面试复盘 ${width}px：十二次重答的版本入口完整可见，可键盘切换并复制`, async ({ page }) => {
     await mockApi(page);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const reference = "原答的题目参考：[待补充：原始分工记录]。";
@@ -132,6 +131,5 @@ for (const width of [390, 1280]) {
     await expect(versionGroup.getByRole("button", { pressed: true })).toHaveText("原答");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(writes).toBe(0);
-    await card.screenshot({ path: testInfo.outputPath(`interview-many-versions-${width}.png`) });
   });
 }

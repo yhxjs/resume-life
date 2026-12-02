@@ -21,7 +21,7 @@ const results = {
 };
 
 for (const width of [390, 1280]) for (const config of configs) {
-  test(`工具详情确认 ${config.kind} ${width}px：离页、焦点及真实删除范围`, async ({ page, request }, testInfo) => {
+  test(`工具详情确认 ${config.kind} ${width}px：离页、焦点及真实删除范围`, async ({ page, request }) => {
     test.setTimeout(60_000);
     const baseline = await exportEncryptedBackup(request); expect(baseline.response.ok()).toBe(true);
     const rows: RowRecord[] = []; const firstIds: Record<string, number> = {}; let applicationId = 0;
@@ -75,7 +75,6 @@ for (const width of [390, 1280]) for (const config of configs) {
       if (width === 390 || config.kind === "salary") await expect(dialog).toContainText(title);
       if (config.kind === "salary") await expect(dialog).toContainText("当前 2 回合");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`tool-confirm-${config.kind}-${width}.png`), animations: "disabled" });
       await dialog.getByRole("button", { name: "删除", exact: true }).click(); await expect(page).toHaveURL(new RegExp(`/tools/${config.kind}$`)); expect(deletes).toBe(1); expect((await request.get(endpoint)).status()).toBe(404);
       const exported = await exportEncryptedBackup(request); expect(exported.response.ok()).toBe(true);
       await rewriteEncryptedBackup(exported.bytes, records => {

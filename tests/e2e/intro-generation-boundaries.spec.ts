@@ -8,7 +8,7 @@ import { gate } from "./synthetic-api";
 for (const width of [390, 1280]) {
   for (const completion of ["valid", "broken-done", "408", "broken-error"] as const) {
     const scenario = { valid: "正常完成", "broken-done": "损坏完成事件", "408": "响应超时", "broken-error": "损坏错误事件" }[completion];
-    test(`自我介绍生成 ${width}px：明确拒绝后显式重试，${scenario}核对实际存档`, async ({ page, request }, testInfo) => {
+    test(`自我介绍生成 ${width}px：明确拒绝后显式重试，${scenario}核对实际存档`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -84,7 +84,6 @@ for (const width of [390, 1280]) {
         expect(writes).toBe(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await waiting.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`intro-generation-${width}.png`) });
         release.release();
         const rejected = page.getByRole("alert").filter({ hasText: "AI 生成结果异常" });
         await expect(rejected).toBeVisible();
@@ -93,7 +92,6 @@ for (const width of [390, 1280]) {
         await expect(jd).toHaveValue("参数校验 <T> &amp;\n未上线");
         expect(await (await request.get("/api/intros")).json()).toEqual(before);
         await rejected.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`intro-rejected-${width}.png`) });
         await generate.click();
         await expect.poll(() => completedId).toBeGreaterThan(0);
         if (completion !== "valid") {
@@ -105,7 +103,6 @@ for (const width of [390, 1280]) {
           await expect(jd).toHaveValue("参数校验 <T> &amp;\n未上线");
           await expect(page).toHaveURL(/\/intros$/);
           await uncertain.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: testInfo.outputPath(`intro-uncertain-${completion}-${width}.png`) });
           await page.locator(`a[href="/intros/${completedId}"]`).filter({ hasText: "查看演练" }).click();
         }
         await expect(page).toHaveURL(new RegExp(`/intros/${completedId}$`));

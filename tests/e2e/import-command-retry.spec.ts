@@ -7,7 +7,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
   for (const first of ["not-sent", "saved"] as const) {
-    test(`继续本次导入 ${width}px：${first}，刷新后重试沿用原稿且只存一份`, async ({ page, request }, testInfo) => {
+    test(`继续本次导入 ${width}px：${first}，刷新后重试沿用原稿且只存一份`, async ({ page, request }) => {
       const storageKey = await importStorageKey(request);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -61,7 +61,6 @@ for (const width of [390, 1280]) {
         expect(submissions).toHaveLength(2); expect(submissions[1]).toEqual(submissions[0]);
         await recovery.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`import-command-retry-${first}-${width}.png`) });
         release.resolve();
         await expect(page).toHaveURL(url => url.pathname === `/resumes/${savedId}` && /^[a-f0-9]{64}$/.test(url.searchParams.get("mcpWorkspaceBinding") ?? ""));
         expect(statuses).toEqual(first === "saved" ? [201, 200] : [201]);

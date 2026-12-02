@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { CalendarInterviewCard } from "../calendar-view/calendar-interview-card";
 import { WeekCalendarGrid } from "../calendar-view/week-calendar-grid";
 import { AgendaListView } from "../calendar-view/agenda-list-view";
@@ -115,20 +114,13 @@ describe("Calendar view components", () => {
   };
 
   it("renders CalendarInterviewCard with company, round name, interviewer, location, meeting url, and mock interview link", () => {
-    const html = renderToStaticMarkup(<CalendarInterviewCard event={mockEvent} currentTime={0} />);
-    expect(html).toContain("字节跳动");
-    expect(html).toContain("高级前端工程师");
-    expect(html).toContain("技术二面");
-    expect(html).toContain("王架构师");
-    expect(html).toContain("腾讯会议 (ID: 999-888-777)");
-    expect(html).toContain("https://meeting.tencent.com/dm/test");
-    expect(html).toContain("进入会议");
-    expect(html).toContain("待面试");
-    expect(html).toContain("模考");
-    expect(html).toContain("/interviews?applicationId=10");
-    expect(html).toContain("导出此场面试到外部日历 (.ics)");
-    expect(html).toContain("紧迫准备");
-    expect(html).toContain("复习系统设计高并发");
+    render(<CalendarInterviewCard event={mockEvent} currentTime={0} />);
+    for (const detail of [/字节跳动/, /高级前端工程师/, /技术二面/, /王架构师/, /腾讯会议/, /待面试/, /紧迫准备/, /复习系统设计高并发/]) {
+      expect(screen.getByText(detail)).toBeTruthy();
+    }
+    expect(screen.getByRole("link", { name: /进入会议/ }).getAttribute("href")).toBe(mockEvent.meeting_url);
+    expect(screen.getByRole("link", { name: /模考/ }).getAttribute("href")).toBe("/interviews?applicationId=10");
+    expect(screen.getByTitle("导出此场面试到外部日历 (.ics)")).toBeTruthy();
   });
 
   it("renders WeekCalendarGrid with 7 weekday columns", () => {
@@ -144,40 +136,33 @@ describe("Calendar view components", () => {
     const eventsByDay = new Map<string, CalendarInterviewEvent[]>();
     eventsByDay.set("2026-09-23", [mockEvent]);
 
-    const html = renderToStaticMarkup(
+    render(
       <WeekCalendarGrid weekDays={weekDays} eventsByDay={eventsByDay} currentTime={0} />
     );
-    expect(html).toContain("周一");
-    expect(html).toContain("周三");
-    expect(html).toContain("周日");
-    expect(html).toContain("字节跳动");
-    expect(html).toContain("1场");
+    expect(screen.getAllByRole("time").map(day => day.getAttribute("datetime"))).toEqual([
+      "2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24", "2026-09-25", "2026-09-26", "2026-09-27",
+    ]);
+    expect(screen.getByText("字节跳动")).toBeTruthy();
+    expect(screen.getByText("1场")).toBeTruthy();
   });
 
   it("renders AgendaListView with upcoming sections", () => {
     // 设置为未来的时间，确保归入待进行面试分组
     const futureTime = new Date(Date.now() + 1000 * 60 * 60 * 24 * 3).toISOString();
     const futureEvent = { ...mockEvent, interview_time: futureTime };
-    const html = renderToStaticMarkup(<AgendaListView events={[futureEvent]} currentTime={0} />);
-    expect(html).toContain("待进行面试 (1)");
-    expect(html).toContain("字节跳动");
-
+    render(<AgendaListView events={[futureEvent]} currentTime={0} />);
+    expect(screen.getByText("待进行面试 (1)")).toBeTruthy();
+    expect(screen.getByText("字节跳动")).toBeTruthy();
   });
 
   it("renders ApplicationCalendarView shell with week navigation buttons and export calendar button", () => {
-    const scheduledNow = new Date().toISOString();
-    const currentWeekApp = { ...mockApp, next_interview_at: scheduledNow,
-      interviews: mockApp.interviews!.map((interview) => ({ ...interview, interview_time: scheduledNow })) };
-    const html = renderToStaticMarkup(
-      <ApplicationCalendarView applications={[currentWeekApp]} />
-    );
-    expect(html).toContain("上周");
-    expect(html).toContain("本周");
-    expect(html).toContain("下周");
-    expect(html).toContain("导出日历");
-    expect(html).toContain("周日历");
-    expect(html).toContain("议程清单");
-    expect(html).toContain("本周 1 场面试");
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(mockEvent.interview_time));
+    render(<ApplicationCalendarView applications={[mockApp]} />);
+    for (const name of [/上周/, /^本周$/, /下周/, /导出日历/, /周日历/, /议程清单/]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+    expect(screen.getByText(/本周 1 场面试/)).toBeTruthy();
   });
 
   it("到期后自动更新紧迫提示，但不改变用户选中的参考周", () => {
@@ -228,10 +213,12 @@ describe("Calendar view components", () => {
     vi.setSystemTime(new Date(2026, 8, 30, 23, 59, 30));
     render(<ApplicationCalendarView applications={[]} />);
     act(() => vi.advanceTimersByTime(1));
-    const todayColumn = () => screen.getByText("今天").closest(".min-h-\\[380px\\]");
-    expect(todayColumn()?.textContent).toContain("30");
+    const today = () => screen.getByRole("time", { current: "date" });
+    expect(today().getAttribute("datetime")).toBe("2026-09-30");
+    expect(within(today()).getByText("今天")).toBeTruthy();
     act(() => vi.advanceTimersByTime(60_000));
-    expect(todayColumn()?.textContent).toContain("1");
+    expect(today().getAttribute("datetime")).toBe("2026-10-01");
+    expect(within(today()).getByText("今天")).toBeTruthy();
     expect(screen.getByText(/2026年9月28日 - 10月4日/)).toBeDefined();
   });
 });

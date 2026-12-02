@@ -6,15 +6,9 @@ Host 检查方法和协议支持范围见 [兼容性说明](MCP-COMPATIBILITY.md
 
 ## 管理本机任务与工作流
 
-- **任务与缓存**：在设置页打开「本地 Agent 任务与缓存」。可以按状态分页，查看实际阶段、资源等待、错误和最终回执；只有仍可验证的导出产物可以下载。任务完成不代表缓存永久可读。导出关联其来源，文件提取本身不等于导入，只有正式保存后才关联新记录。清理须先预览、再确认；业务资料和幂等回执保留。备份恢复后旧任务无法指向新库同 ID 的记录。
-- **冲突**：`material-conflict-resolution` 使用 `preview_project_material_rebase` 比较标题、正文和文件名，不能伪造表格来源；`intro-conflict-resolution` 使用 `preview_intro_rebase` 比较所选版本的句子和顺序。先 capture 再编辑，有冲突时携带 `currentRevision` 明确逐项选择，之后仍须调用正式预览和保存。无法可靠匹配的句子列表必须整体选择。自我介绍须将 `prepared.arguments` 的 `texts` 和 `sourceIndexes` 一同提交预览与保存，以保留原句点评归属。
-- **排障**：同一任务键不会因取消、中断、缓存过期而重新执行。先检查状态、正式资料与旧回执。确需新产物时重新读来源、核对预览，再用新幂等键发起新任务。不要给旧工作流直接换键。
+在设置页打开「本地 Agent 任务与缓存」可按状态查任务、等待资源和最终回执。导出文件在缓存有效期内可下载。文件提取后需要正式保存才能关联新业务记录。清理前可预览候选，备份恢复会使旧任务的资料引用失效。
 
-例如网页和 Agent 都改了同一份材料的标题：先保留编辑前 `mode:"capture"` 返回的 `baseToken`，再用原提案执行 `mode:"rebase"`。若 `conflicts` 中包含 `path:["title"]`，且用户决定采用 Agent 的标题，用相同 `baseToken`、`proposed` 再次比较，补上 `expectedRevision: 上次结果的 currentRevision` 和 `choices:[{"path":["title"],"take":"proposed"}]`。其他人随后又编辑时应重新比较。`prepared` 非空后，按其 `tool` 和 `arguments` 调用正式预览；确认后用**正式预览的** `previewToken` 保存，`baseToken` 不能用于保存。
-
-材料冲突工作流先调用 `get_project_material_context({projectId,materialId,revisionOnly:true})`，以紧凑响应中的 `sourceRevision` 调用 capture，再完整读取目标材料与来源。使用示例 `readContext` 时，该字段位于 `value.sourceRevision`，外层 `revision` 用于紧凑响应的分页校验。`sourceRevision` 覆盖整个项目材料上下文，其他材料发生变化也会使它失效。省略 `revisionOnly` 时仍返回完整上下文。
-
-自我介绍的 `proposed.sentences` 是所选版本的完整列表：沿用 capture 给出的 ID 表示编辑或移动，省略表示删除，新增需使用不重复的 `new:` ID。只对返回的冲突路径做选择，不自行猜测重名句子或顺序冲突的路径。完整调用参数可分别从 `get_workflow_catalog` 的 `material-conflict-resolution` 和 `intro-conflict-resolution` 项读取。
+任务取消、中断或产物过期时，先核对原键的状态、回执与正式记录。需要新产物时重新读取来源、核对预览，再用新键发起任务。网页和 Agent 同时修改资料时，按[三方比较与重新预览](#三方比较与重新预览)处理冲突。
 
 ### 本地工作流 CLI
 
@@ -296,6 +290,12 @@ try {
 
 原样使用返回的 `detail.path`。路径中的数字定位对象或数组的第几个条目，`items.key` 保留实际字段名，支持历史内容中的超长字段名和深层结构。详情路径最多 8192 段，控制参数最多 128,000 个 UTF-16 单位。
 
+材料冲突工作流先调用 `get_project_material_context({projectId,materialId,revisionOnly:true})`，以紧凑响应中的 `sourceRevision` 调用 capture，再完整读取目标材料与来源。使用示例 `readContext` 时，该字段位于 `value.sourceRevision`，外层 `revision` 用于紧凑响应的分页校验。`sourceRevision` 覆盖整个项目材料上下文，其他材料发生变化也会使它失效。省略 `revisionOnly` 时仍返回完整上下文。
+
+例如，网页和 Agent 都改了材料标题，用户选用 Agent 的提案时，在原 rebase 请求中传入 `choices:[{path:["title"],take:"proposed"}]` 和上次返回的 `currentRevision` 作为 `expectedRevision`。随后用正式预览返回的 `previewToken` 保存。
+
+自我介绍的 `proposed.sentences` 是所选版本的完整列表：沿用 capture 给出的 ID 表示编辑或移动，省略表示删除，新增需使用不重复的 `new:` ID。只对返回的冲突路径做选择，不自行猜测重名句子或顺序冲突的路径。使用 `preview_intro_rebase` 返回的 `prepared.arguments` 进行正式预览与保存时，同时传入 `texts` 和 `sourceIndexes` 以保留点评归属。材料比较使用 `preview_project_material_rebase`，表格来源由服务校验。调用参数可从 `get_workflow_catalog` 的 `material-conflict-resolution` 和 `intro-conflict-resolution` 项读取。
+
 材料 rebase 的 `prepared.arguments` 只携带相对 current 改变的 title/content/filename；未改动的长正文不重发。选择恢复旧字段时仍检查正式编辑的字段及 JSON 请求大小限制，超限列入 blockers。材料工作流目录用 `optionalInputs` 标出可能省略的字段，调用 `bindInputs(step.inputs, variables, step.optionalInputs)`；其他缺失绑定仍报错。介绍在 capture 后修订变化且 proposed 有改动时，必须对整个 `sentences` 明确选择，或重新 capture 后编辑。正文相同也不能证明句子来源身份。选择 current 保留当前点评，选择 base/proposed 清空来源无法证明的句子点评，并在正式预览展示。proposed 完全未改时自动保留 current。修订未变时，capture 的 ID 准确对应原句，支持重复句子的编辑、移动和删除。
 
 材料结果中的 `noChanges=true` 表示合并内容与 current 一致；解决剩余来源冲突后无需再保存。若既定计划仍执行正式预览和保存，只记录幂等回执，不更新材料、项目时间戳或搜索世代。`preview_intro_edit` 使用顶层 `cursor/limit` 返回行差异；`readContext(..., true)` 和工作流 `kind:"preview"` 会读完全部差异，并校验各页的修订、预览令牌和数量。历史原句被截断时，helper 通过 `get_intro.fullContent` 补读并核对同一修订，返回完整原句；补读失败或超出读取预算时停止流程。
@@ -308,7 +308,7 @@ try {
 
 ### 检索快照
 
-分页检索使用 WAL 只读快照，首屏即返回精确总数，续页通过键集游标只返回有界记录。同查询的分领域计数和少量候选 ID 在进程内缓存 60 秒，最多 128 项，不缓存正文。已知为空的领域不会再取页；只有索引覆盖全部可搜索字段时才用它筛选候选，短词、未覆盖字段及高命中查询仍可扫描。相关授权领域的任何写入都会使旧游标失效，即使修改的记录不匹配关键词。未授权领域不参与查询或令牌，独立数据库及恢复世代也不能复用游标。可用 [检索基准](MCP-SEARCH-BENCHMARK.md) 检查分页和并发行为并测量当前版本。
+首屏返回精确总数。续页使用相同条件和 `nextCursor`。即使改动的记录与关键词不匹配，查询范围内的写入也会使旧游标失效。分页参数及重查方式见[检索和缓存](#检索和缓存)。性能测量见 [检索基准](MCP-SEARCH-BENCHMARK.md)。
 
 ## 长任务、文件导入与维护
 

@@ -161,6 +161,7 @@ describe("real extraction/local OCR initialization resource ownership", () => {
   });
 
   it("termination failure preserves a valid result, retains its slot, and logs safe diagnostics", async () => {
+    vi.stubEnv("RESUME_LIFE_DATA_DIR", path.join(temporary, "new-data"));
     const recognize = vi.fn().mockResolvedValue({ data: { text: "PRIVATE_VALID_OCR_RESULT" } });
     const terminate = vi.fn().mockRejectedValue(new Error("PRIVATE_CLEANUP_FAILURE"));
     const creation = deferred<ReturnType<typeof workerFixture>["worker"]>();
@@ -170,8 +171,7 @@ describe("real extraction/local OCR initialization resource ownership", () => {
     const { extractContentFromFile, ParseBusyError } = await import("../parse-file");
     await expect(extractContentFromFile("first.png", image)).resolves.toMatchObject({ text: "PRIVATE_VALID_OCR_RESULT" });
     expect(terminate).toHaveBeenCalledOnce();
-    expect(warn).toHaveBeenCalledOnce();
-    expect(String(warn.mock.calls[0]?.[0])).toContain("ocr.local_worker_cleanup_failed");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ocr.local_worker_cleanup_failed"));
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/PRIVATE_VALID_OCR_RESULT|PRIVATE_CLEANUP_FAILURE/);
     const controller = new AbortController();
     const pending = extractContentFromFile("second.png", image, { signal: controller.signal }).catch((error) => error);

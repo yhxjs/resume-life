@@ -79,11 +79,13 @@ test("浏览器打印选择跳过核对后可打印，打印结束后重新阻�
   await check.getByRole("button", { name: "我已确认，无需核对" }).click();
   await expect(check).not.toBeVisible();
   await page.emulateMedia({ media: "print" });
-  await expect(page.locator(".paper")).toBeVisible();
-  await expect(page.locator(".export-print-blocked")).toBeHidden();
+  const resumeName = page.getByText("合成姓名", { exact: true });
+  const printNotice = page.getByText(/导出已暂停.*数字和占位符检查/);
+  await expect(resumeName).toBeVisible();
+  await expect(printNotice).toBeHidden();
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
-  await expect(page.locator(".paper")).toBeHidden();
-  await expect(page.locator(".export-print-blocked")).toBeVisible();
+  await expect(resumeName).toBeHidden();
+  await expect(printNotice).toBeVisible();
 });
 
 test("直接 PDF 与脱敏 PDF、DOCX 的跳过按钮传递本次确认", async ({ page }) => {
@@ -179,8 +181,8 @@ test("打印页的 PDF 和浏览器打印都检查数字，原生打印不能带
   await page.goto("/resumes/9001/print");
   await page.getByRole("button", { name: "浏览器打印", exact: true }).waitFor();
   await page.emulateMedia({ media: "print" });
-  await expect(page.locator(".paper")).not.toBeVisible();
-  await expect(page.locator(".export-print-blocked")).toBeVisible();
+  await expect(page.getByText("合成姓名", { exact: true })).toBeHidden();
+  await expect(page.getByText(/导出已暂停.*数字和占位符检查/)).toBeVisible();
   await page.emulateMedia({ media: "screen" });
   await page.getByRole("button", { name: /直接下载 PDF/ }).click();
   let check = page.getByRole("dialog", { name: "导出前检查" });
@@ -326,24 +328,31 @@ test("分页检查使用脱敏替换后的实际排版", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "导出前检查" }).getByRole("region", { name: "分页问题" })).toContainText("条目超过一页");
 });
 
-test("损坏模块不可跳过检查打印，修复后打印恢复", async ({ page }) => {
-  await page.addInitScript(() => { window.print = () => { document.documentElement.dataset.resumePrinted = "yes"; }; });
-  const api = await mockApi(page);
-  Object.assign(api.resume(), { corruptedKeys: ["work"], warnings: ["工作经历无法解析"] });
-  await page.goto("/resumes/9001/print");
-  await expect(page.getByRole("alert").filter({ hasText: "部分模块数据损坏" })).toBeVisible();
-  await page.getByRole("button", { name: "浏览器打印", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "导出前检查" })).toHaveCount(0);
-  expect(await page.locator("html").getAttribute("data-resume-printed")).toBeNull();
-  await page.emulateMedia({ media: "print" });
-  await expect(page.locator(".paper")).toBeHidden();
-  await expect(page.locator(".export-print-blocked")).toBeVisible();
-  Object.assign(api.resume(), { corruptedKeys: [], warnings: [] });
-  await page.emulateMedia({ media: "screen" });
-  await page.reload();
-  await page.getByRole("button", { name: "浏览器打印", exact: true }).click();
-  await page.getByRole("dialog", { name: "导出前检查" }).getByRole("button", { name: "我已确认，无需核对" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-resume-printed", "yes");
-  await page.emulateMedia({ media: "print" });
-  await expect(page.locator(".paper")).toBeVisible();
-});
+for (const issue of ["部分模块数据损坏", "排版数据损坏"]) {
+  test(`${issue}时暂停打印，修复后恢复`, async ({ page }) => {
+    await page.addInitScript(() => { window.print = () => { document.documentElement.dataset.resumePrinted = "yes"; }; });
+    const api = await mockApi(page);
+    const data = Object.assign(api.resume(), { corruptedKeys: issue === "部分模块数据损坏" ? ["work"] : [] });
+    const resume = Object.assign(data.resume, { styleCorrupted: issue === "排版数据损坏" });
+    await page.goto("/resumes/9001/print");
+    await expect(page.getByRole("alert").filter({ hasText: issue })).toBeVisible();
+    const print = page.getByRole("button", { name: "浏览器打印", exact: true });
+    const check = page.getByRole("dialog", { name: "导出前检查" });
+    await print.click();
+    await expect(check).toHaveCount(0);
+    expect(await page.locator("html").getAttribute("data-resume-printed")).toBeNull();
+    await page.emulateMedia({ media: "print" });
+    const resumeName = page.getByText("合成姓名", { exact: true });
+    await expect(resumeName).toBeHidden();
+    await expect(page.getByRole("paragraph").filter({ hasText: issue })).toBeVisible();
+    data.corruptedKeys = [];
+    resume.styleCorrupted = false;
+    await page.emulateMedia({ media: "screen" });
+    await page.reload();
+    await print.click();
+    await check.getByRole("button", { name: "我已确认，无需核对" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-resume-printed", "yes");
+    await page.emulateMedia({ media: "print" });
+    await expect(resumeName).toBeVisible();
+  });
+}

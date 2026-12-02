@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import type { ApplicationPreparation } from "../../src/lib/application-preparation-types";
 
 for (const width of [390, 1280]) {
-  test(`关联资料 ${width}px：分页与关联分别重试，等待中不重复写入或提前关闭`, async ({ page, request }, testInfo) => {
+  test(`关联资料 ${width}px：分页与关联分别重试，等待中不重复写入或提前关闭`, async ({ page, request }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 900 });
     const baseline = await exportEncryptedBackup(request);
@@ -115,7 +115,6 @@ for (const width of [390, 1280]) {
       await expect(picker.getByRole("alert")).toBeInViewport();
       expect(writes).toEqual([{ kind: "portrait", id: ids[0] }]);
       expect((await read()).resources.portrait.total).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath(`picker-link-failure-${width}.png`) });
       await picker.getByRole("button", { name: "重试关联", exact: true }).click();
       await writeStarted.promise;
       await expect(picker.getByRole("button", { name: "关闭", exact: true })).toBeDisabled();
@@ -133,7 +132,6 @@ for (const width of [390, 1280]) {
       await expect(associated.getByRole("heading", { name: titles[0], exact: true })).toBeVisible();
       expect(overviewReads).toBe(1);
       await associated.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: testInfo.outputPath(`picker-linked-${width}.png`) });
       expect((await read()).resources.portrait.items.map((item) => item.id)).toEqual([ids[0]]);
       expect((await read(peerId)).resources.portrait.total).toBe(0);
       await associated.getByRole("button", { name: "取消关联", exact: true }).click();

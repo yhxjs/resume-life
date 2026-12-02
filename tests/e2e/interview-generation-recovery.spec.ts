@@ -8,7 +8,7 @@ import { gate } from "./synthetic-api";
 for (const width of [390, 1280]) {
   for (const loseDone of [false, true]) {
     const mode = loseDone ? "series" : "single";
-    test(`面试创建 ${width}px ${mode}：等待锁定原稿，无效输出重试${loseDone ? "后从历史恢复已保存首轮" : "后进入已保存首题"}`, async ({ page, request }, testInfo) => {
+    test(`面试创建 ${width}px ${mode}：等待锁定原稿，无效输出重试${loseDone ? "后从历史恢复已保存首轮" : "后进入已保存首题"}`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -84,12 +84,10 @@ for (const width of [390, 1280]) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         const firstMarker = page.getByText("01.", { exact: true });
         expect(await firstMarker.evaluate((element) => element.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(element).lineHeight) + 1)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`interview-create-wait-${width}-${mode}.png`) });
         release.release();
         const rejected = page.getByRole("alert").filter({ hasText: "核对材料或配置" });
         await expect(rejected).toBeVisible(); await expect(rejected).not.toContainText("仍可能已保存");
         await rejected.scrollIntoViewIfNeeded();
-        await page.screenshot({ path: testInfo.outputPath(`interview-create-rejected-${width}-${mode}.png`), animations: "disabled" });
         await expect(input).toHaveValue(jd);
         await expect(start).toBeEnabled();
         expect(await (await request.get("/api/interviews")).json()).toEqual(beforeSingles);

@@ -29,7 +29,7 @@ const reportOutput = {
 
 for (const width of [390, 1280]) {
   for (const operation of ["turn", "finalize"] as const) {
-    test(`谈薪旧报价 ${width}px ${operation}：两页读取后拒绝过期提交，保留草稿再明确重试`, async ({ page, context, request }, testInfo) => {
+    test(`谈薪旧报价 ${width}px ${operation}：两页读取后拒绝过期提交，保留草稿再明确重试`, async ({ page, context, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -132,9 +132,7 @@ for (const width of [390, 1280]) {
         expect(posts).toHaveLength(1);
         await alert.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`salary-stale-${operation}-${width}.png`), fullPage: true, animations: "disabled" });
         await finalizeTrigger.click(); await expect(finalInput).toHaveValue(supplement);
-        await page.screenshot({ path: testInfo.outputPath(`salary-stale-drafts-${operation}-${width}.png`), animations: "disabled" });
 
         // 唯有用户再次点击才提交；沿用刚回读的新报价版本，不隐式重发旧请求。
         stage = operation;
@@ -171,8 +169,6 @@ for (const width of [390, 1280]) {
         if (operation === "finalize") await expect(page.getByRole("heading", { name: `本次模拟结果：${reportOutput.final_package_summary}`, exact: true })).toBeVisible();
         expect(await (await request.get(endpoint)).json()).toEqual(saved);
         expect(inputs).toHaveLength(3);
-        await testInfo.attach("synthetic-provider-requests", { body: JSON.stringify({ viewed, posts, inputs, originalRevision: original.revision, updatedRevision: updated.revision, savedRevision: saved.revision }), contentType: "application/json" });
-        await page.screenshot({ path: testInfo.outputPath(`salary-fresh-${operation}-${width}.png`), fullPage: true, animations: "disabled" });
       } finally {
         await otherPage.close(); provider.closeAllConnections();
         await new Promise<void>((resolve, reject) => provider.close(error => error ? reject(error) : resolve()));

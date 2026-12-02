@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
   for (const kind of ["jd", "decoder"] as const) {
-    test(`${kind} 列表删除 ${width}px：核对失败锁住删除，确认后保留另一记录和草稿`, async ({ page, request }, testInfo) => {
+    test(`${kind} 列表删除 ${width}px：核对失败锁住删除，确认后保留另一记录和草稿`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -90,7 +90,6 @@ for (const width of [390, 1280]) {
         expect(await (await request.get(secondEndpoint)).json()).toEqual(second);
         await page.getByRole("button", { name: "重新读取删除状态", exact: true }).scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`${kind}-list-delete-unknown-${width}.png`) });
         failList = true;
         await page.getByRole("button", { name: "重新读取删除状态", exact: true }).click();
         await expect(page.getByRole("alert").filter({ hasText: "合成列表刷新失败" })).toBeVisible();

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
-  test(`登录连接 ${width}px：坏状态只读重试，等待不误开初始化表单`, async ({ page }, testInfo) => {
+  test(`登录连接 ${width}px：坏状态只读重试，等待不误开初始化表单`, async ({ page }) => {
     await page.context().clearCookies();
     await page.setViewportSize({ width, height: 900 });
     const release = Promise.withResolvers<void>();
@@ -34,7 +34,6 @@ for (const width of [390, 1280]) {
       await expect(alert).toHaveCount(0);
       expect(reads).toBe(2);
       expect(writes).toBe(0);
-      await page.screenshot({ path: testInfo.outputPath(`login-reconnected-${width}.png`), animations: "disabled" });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     } finally {
       release.resolve();
@@ -42,7 +41,7 @@ for (const width of [390, 1280]) {
     }
   });
 
-  test(`登录提交 ${width}px：同事件只发一次，明确拒绝保留凭证后真实登录回跳`, async ({ page }, testInfo) => {
+  test(`登录提交 ${width}px：同事件只发一次，明确拒绝保留凭证后真实登录回跳`, async ({ page }) => {
     await page.context().clearCookies();
     await page.setViewportSize({ width, height: 900 });
     const release = Promise.withResolvers<void>();
@@ -78,7 +77,6 @@ for (const width of [390, 1280]) {
       await expect(page.getByLabel("用户名", { exact: true })).toHaveValue("e2e");
       await expect(page.getByLabel("密码", { exact: true })).toHaveValue("e2e-password-123");
       await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
-      await page.screenshot({ path: testInfo.outputPath(`login-rejected-${width}.png`), animations: "disabled" });
       expect((await page.request.get("/api/resumes")).status()).toBe(401);
       allowRealLogin = true;
       await page.getByRole("button", { name: "登录", exact: true }).click();

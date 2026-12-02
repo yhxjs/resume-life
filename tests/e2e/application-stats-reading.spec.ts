@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
-  test(`投递统计 ${width}px：等待和失败不显示假零，只读重试恢复真实零`, async ({ page }, testInfo) => {
+  test(`投递统计 ${width}px：等待和失败不显示假零，只读重试恢复真实零`, async ({ page }) => {
     const held = gate(); let reads = 0;
     const writes: string[] = [];
     page.on("request", req => { if (new URL(req.url()).pathname.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(req.method())) writes.push(req.method()); });
@@ -15,13 +15,11 @@ for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 900 }); await page.goto("/applications?view=funnel");
       await expect.poll(() => reads).toBe(1);
       const kanban = page.getByRole("tab", { name: /看板模式/ });
-      await page.screenshot({ path: testInfo.outputPath(`stats-pending-${width}.png`) });
       await expect(kanban).not.toContainText("0");
       await expect(page.getByRole("status", { name: "正在加载投递统计…", exact: true })).toBeVisible();
       held.release();
       await expect(page.getByRole("alert").filter({ hasText: "合成统计不可用" })).toBeVisible();
       await expect(kanban).not.toContainText("0");
-      await page.screenshot({ path: testInfo.outputPath(`stats-error-${width}.png`) });
       await page.getByRole("button", { name: "重试统计", exact: true }).click();
       await expect(page.getByRole("region", { name: "投递统计概览" })).toBeVisible();
       await expect(kanban).toContainText("0");
@@ -51,7 +49,7 @@ for (const width of [390, 1280]) {
     expect(stats).toBe(1);
   });
 
-  test(`投递统计 ${width}px：真实创建后统计失败标记旧值，重读不重复创建`, async ({ page, request }, testInfo) => {
+  test(`投递统计 ${width}px：真实创建后统计失败标记旧值，重读不重复创建`, async ({ page, request }) => {
     let createdId = 0, reads = 0, posts = 0;
     const before = await (await request.get("/api/applications/stats")).json();
     await page.route("**/api/applications/stats", async route => {
@@ -75,7 +73,6 @@ for (const width of [390, 1280]) {
       const alert = page.getByRole("alert").filter({ hasText: "合成更新不可用" });
       await expect(alert).toContainText("上次读取的统计");
       await expect(summary.getByText("总跟进意向/投递", { exact: true }).locator("..")).toContainText(String(before.funnel.totalApplications));
-      await page.screenshot({ path: testInfo.outputPath(`stats-stale-${width}.png`) });
       await page.getByRole("button", { name: "重试统计", exact: true }).click();
       await expect(alert).toHaveCount(0);
       await expect(summary.getByText("总跟进意向/投递", { exact: true }).locator("..")).toContainText(String(before.funnel.totalApplications + 1));

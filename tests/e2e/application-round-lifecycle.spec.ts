@@ -3,7 +3,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 import type { Application } from "../../src/lib/applications-types";
 
 for (const width of [390, 1280]) {
-  test(`面试轮次 ${width}px：保存与删除互斥，失败保留草稿，重开读取真实记录`, async ({ page, request }, testInfo) => {
+  test(`面试轮次 ${width}px：保存与删除互斥，失败保留草稿，重开读取真实记录`, async ({ page, request }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 900 });
     const baseline = await exportEncryptedBackup(request);
@@ -72,7 +72,6 @@ for (const width of [390, 1280]) {
       await expect(edit.getByRole("alert")).toBeInViewport();
       await expect(edit.getByLabel("轮次备忘 / 面试要点手记", { exact: true })).toHaveValue(changed);
       expect((await readApplication()).interviews![0]!.notes).toBe(notes);
-      await page.screenshot({ path: testInfo.outputPath(`round-save-failure-${width}.png`) });
       await edit.getByRole("button", { name: "更新轮次", exact: true }).click();
       await expect(edit).toHaveCount(0);
       expect(patchAttempts).toBe(2);

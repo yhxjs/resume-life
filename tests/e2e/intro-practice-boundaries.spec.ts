@@ -6,7 +6,7 @@ import { publishResume } from "./resume-version-helpers";
 import { gate } from "./synthetic-api";
 
 for (const width of [390, 1280]) {
-  test(`自我介绍演练 ${width}px：明确点评依据、保存修订、长文本与异常原稿修复`, async ({ page, request }, testInfo) => {
+  test(`自我介绍演练 ${width}px：明确点评依据、保存修订、长文本与异常原稿修复`, async ({ page, request }) => {
     test.setTimeout(120_000);
     const baseline = await exportEncryptedBackup(request);
     expect(baseline.response.ok()).toBe(true);
@@ -71,7 +71,6 @@ for (const width of [390, 1280]) {
       await expect(longTab).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByText(long, { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`intro-long-${width}.png`), fullPage: true });
       await page.getByRole("button", { name: "30 秒版", exact: true }).click();
       await page.getByRole("button", { name: "微调", exact: true }).click();
       await page.getByRole("textbox", { name: "30 秒版第 1 句" }).fill(edited);
@@ -141,7 +140,6 @@ for (const width of [390, 1280]) {
       await page.getByText("查看原始数据（只读）", { exact: true }).click();
       expect(await page.getByLabel("30 秒版原始数据").textContent()).toBe(raw);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`intro-damaged-${width}.png`), fullPage: true });
       const regenerate = page.getByRole("button", { name: "重新构思本版", exact: true });
       await regenerate.click();
       const confirmation = page.getByRole("dialog", { name: "重新生成30 秒版" });

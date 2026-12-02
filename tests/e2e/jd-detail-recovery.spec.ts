@@ -5,7 +5,7 @@ import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
 for (const width of [390, 1280]) {
   for (const { removed, timeout } of [true, false].flatMap(removed => [false, true].map(timeout => ({ removed, timeout })))) {
-    test(`JD 删除恢复 ${width}px：${removed ? "实际删除" : "未执行删除"}，${timeout ? "408 超时" : "异常响应"}后核对`, async ({ page, request }, testInfo) => {
+    test(`JD 删除恢复 ${width}px：${removed ? "实际删除" : "未执行删除"}，${timeout ? "408 超时" : "异常响应"}后核对`, async ({ page, request }) => {
       test.setTimeout(90_000);
       const baseline = await exportEncryptedBackup(request);
       expect(baseline.response.ok()).toBe(true);
@@ -58,7 +58,6 @@ for (const width of [390, 1280]) {
         await page.getByText("查看完整原始 JD 文本要求", { exact: true }).click();
         expect(await page.getByRole("region", { name: "原始 JD", exact: true }).textContent()).toBe(`${jd}\n记录0`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: testInfo.outputPath(`jd-detail-${width}.png`), fullPage: true });
         const remove = page.getByRole("button", { name: "删除画像", exact: true });
         await remove.click();
         await page.getByRole("dialog", { name: "删除记录" }).getByRole("button", { name: "取消", exact: true }).click();
@@ -69,7 +68,6 @@ for (const width of [390, 1280]) {
         await expect(remove).toBeDisabled();
         expect(deletes).toBe(1);
         expect((await request.get(endpoint)).status()).toBe(removed ? 404 : 200);
-        await page.screenshot({ path: testInfo.outputPath(`jd-delete-unknown-${width}.png`) });
         await page.getByRole("button", { name: "重新读取删除状态", exact: true }).click();
         if (!removed) {
           await expect(page.getByRole("alert").filter({ hasText: "记录目前仍存在" })).toBeVisible();

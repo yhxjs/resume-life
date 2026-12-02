@@ -17,7 +17,7 @@ const result: ResignationGapRemedyResult = {
 const record = { id: 9012, scenario_type: "gap", raw_story: "六个月用于休息，没有学习与项目；<T> &amp; 到岗尚未确定。", target_role: "尚未确定", persona_style: "composed", result, created_at: "2026-10-28" };
 
 for (const width of [390, 1280]) {
-  test(`空窗 ${width}px：三版与追问复制保留事实限定，复制失败可恢复`, async ({ page }, testInfo) => {
+  test(`空窗 ${width}px：三版与追问复制保留事实限定，复制失败可恢复`, async ({ page }) => {
     await mockApi(page);
     let writes = 0;
     await page.route("**/api/tools/career-gap-remedies/9012", (route) => route.fulfill({ json: record }));
@@ -58,7 +58,6 @@ for (const width of [390, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-    await page.screenshot({ path: testInfo.outputPath(`gap-report-${width}.png`), fullPage: true });
   });
 }
 
@@ -75,7 +74,7 @@ test("损坏空窗报告保留原始经历与返回入口，刷新后仍可核�
 });
 
 for (const width of [390, 1280]) {
-  test(`部分历史空窗报告 ${width}px：优先展示已有正文，空版本不覆盖剪贴板`, async ({ page }, testInfo) => {
+  test(`部分历史空窗报告 ${width}px：优先展示已有正文，空版本不覆盖剪贴板`, async ({ page }) => {
     await mockApi(page);
     const partial = structuredClone(record);
     partial.result.scripts.concise.script = " \n ";
@@ -109,6 +108,5 @@ for (const width of [390, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-    await page.screenshot({ path: testInfo.outputPath(`gap-partial-${width}.png`), fullPage: true });
   });
 }

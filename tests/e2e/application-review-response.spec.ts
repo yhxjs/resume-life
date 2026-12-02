@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [390, 1280]) test(`逐题复盘响应 ${width}px：坏首读可重试，旧保存回包不覆盖本地编辑`, async ({ page, request }, testInfo) => {
+for (const width of [390, 1280]) test(`逐题复盘响应 ${width}px：坏首读可重试，旧保存回包不覆盖本地编辑`, async ({ page, request }) => {
   const created = await request.post("/api/applications", { data: { company: "复盘响应测试", role: "接口开发" } });
   expect(created.status()).toBe(201);
   const applicationId = (await created.json()).id as number;
@@ -59,7 +59,6 @@ for (const width of [390, 1280]) test(`逐题复盘响应 ${width}px：坏首读
     expect(reloaded.history).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await dialog.screenshot({ path: testInfo.outputPath(`review-response-${width}.png`) });
   } finally {
     expect((await request.delete(`/api/applications/${applicationId}`)).ok()).toBe(true);
   }

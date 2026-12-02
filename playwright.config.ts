@@ -12,6 +12,7 @@ export default defineConfig({
     storageState: "test-results/.auth-state.json",
     channel: process.env.PLAYWRIGHT_CHANNEL === "chrome" ? "chrome" : undefined,
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {

@@ -9,7 +9,7 @@ const jd = "  接口校验 <T> &amp;\n职责与结果待验证  ";
 const text = "只参与接口校验，尚未上线。";
 const conflict = "参考简历或所选发布版本已变化或删除，请核对材料后重新生成";
 
-for (const width of [390, 1280]) for (const preparation of [false, true]) test(`自我介绍创建 ${width}px：${preparation ? "投递 JD 改变" : "简历删除"}拒绝晚到结果，显式重试才创建`, async ({ page, request }, info) => {
+for (const width of [390, 1280]) for (const preparation of [false, true]) test(`自我介绍创建 ${width}px：${preparation ? "投递 JD 改变" : "简历删除"}拒绝晚到结果，显式重试才创建`, async ({ page, request }) => {
   test.setTimeout(90_000);
   const baseline = await exportEncryptedBackup(request);
   expect(baseline.response.ok()).toBe(true);
@@ -93,7 +93,6 @@ for (const width of [390, 1280]) for (const preparation of [false, true]) test(`
     }
     await error.scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath(`intro-create-${preparation ? "application" : "resume"}-${width}.png`), animations: "disabled" });
     if (preparation) await page.reload();
     else {
       await page.getByRole("combobox", { name: "选择参考简历", exact: true }).selectOption(String(other.id));
