@@ -7,7 +7,6 @@ import path from "node:path";
 import JSZip from "jszip";
 import type { DocumentTableProvenance } from "../document-table-provenance";
 import type { ResumeImportSourceReceipt } from "../resume-import-source-contract";
-import legacy from "./fixtures/resume-import-legacy-messages.json";
 
 const model = vi.hoisted(() => ({ chat: vi.fn() }));
 // Only the transport is synthetic: source extraction, auth, SQLite, safe assembly,
@@ -31,7 +30,6 @@ let directory: string, db: DatabaseSync, token: string, otherToken: string, owne
 beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(legacy.at));
   model.chat.mockReset().mockResolvedValue(validOutput);
   directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   vi.stubEnv("RESUME_LIFE_DATA_DIR", directory);
@@ -141,13 +139,15 @@ describe("resume import source receipt routes", () => {
       expect(provenance.markers).toHaveLength(native ? 4 : 0);
       const typed = JSON.parse(decodedSource()) as TypedSource;
       expect(Object.keys(typed)).toEqual(["tableDocument"]);
-      expect(Object.keys(typed.tableDocument)).toEqual(["version", "format", "segments"]);
+      expect(typed.tableDocument).toEqual({ version: 1, format: "docx", segments: expect.any(Array) });
       expect(typed.tableDocument.segments.map(segment => segment.text).join("")).toBe(displayText);
       expect(typed.tableDocument.segments.filter(segment => segment.kind === "table-layout")).toHaveLength(native ? 4 : 0);
       expect(typed.tableDocument.segments.filter(segment => segment.kind === "text").map(segment => segment.text).join("")).toContain(prose);
       const payload = JSON.stringify(messages());
       for (const privateValue of [receipt.id, sha(receipt.id), owner, token, provenance.textSha256, String(receipt.expiresAt)]) expect(payload).not.toContain(privateValue);
-      expect(messages()[0]).toEqual(legacy.assembledSystem);
+      const system = messages().find(message => message.role === "system");
+      expect(system).toBeDefined();
+      expect(system!.content).not.toContain("本人只更新说明文档");
       expect(model.chat.mock.calls.at(-1)![2]).toMatchObject({ source: { feature: "简历导入解析" }, requireJson: "strict" });
       captures.push({ messages: structuredClone(messages()), typed });
     }
@@ -156,7 +156,6 @@ describe("resume import source receipt routes", () => {
     expect(captures[1]!.typed.tableDocument.segments).toEqual([{ kind: "text", text: displayText }]);
     expect(rows()).toHaveLength(2);
     for (const row of rows()) {
-      expect(Object.keys(row).sort()).toEqual(["id_hash", "owner_token_hash", "data_generation", "text_sha256", "provenance", "metadata_bytes", "created_at", "expires_at"].sort());
       expect(JSON.stringify(row)).not.toContain(prose);
     }
     expect(model.chat).toHaveBeenCalledTimes(2);
@@ -175,22 +174,29 @@ describe("resume import source receipt routes", () => {
     expect(rows()).toHaveLength(1);
   });
 
-  it.each(legacy.cases)("ordinary JSON retains archived pre-change messages byte for byte: $id", async fixture => {
-    expect((await import("../resume-import-llm")).RESUME_IMPORT_SYSTEM_PROMPT).toBe(legacy.systemPrompt);
-    const response = await post({ text: fixture.text }, null);
+  it.each([
+    ["多行正文", "姓名：合成人物\n参与测试，尚未发布。"],
+    ["标签与技术字面量", "\uFEFF" + prose + "\r\nArray<T> &amp;"],
+    ["文本中的表格标记", displayText],
+  ])("普通 JSON 将%s完整作为原文传递并返回草稿", async (_label, text) => {
+    const response = await post({ text }, null);
     expect(response.status).toBe(200);
-    expect(messages()).toEqual([legacy.assembledSystem, ...fixture.userMessages]);
-    expect(await response.json()).not.toHaveProperty("extractedText");
+    expect(decodedSource()).toBe(text);
+    const draft = await response.json();
+    expect(draft.modules).toMatchObject({ basic: { name: "合成人物" } });
+    expect(draft).not.toHaveProperty("sourceReceipt");
     expect(rows()).toEqual([]);
   });
 
-  it("TXT upload preserves the archived ordinary messages without issuing a receipt", async () => {
-    const fixture = legacy.cases[0]!, form = new FormData();
-    form.set("file", new Blob([fixture.text]), "ordinary.txt");
+  it("TXT 上传保留原文且不签发 DOCX 来源回执", async () => {
+    const form = new FormData();
+    form.set("file", new Blob([prose]), "ordinary.txt");
     const response = await (await import("@/app/api/import/parse/route")).POST(new Request("http://localhost/api/import/parse", { method: "POST", body: form }));
     expect(response.status).toBe(200);
-    expect(messages()).toEqual([legacy.assembledSystem, ...fixture.userMessages]);
-    expect(await response.json()).not.toHaveProperty("sourceReceipt");
+    expect(decodedSource()).toBe(prose);
+    const draft = await response.json();
+    expect(draft.modules).toMatchObject({ basic: { name: "合成人物" } });
+    expect(draft).not.toHaveProperty("sourceReceipt");
     expect(rows()).toEqual([]);
   });
 

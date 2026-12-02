@@ -36,7 +36,8 @@ it.each(["新纯文本", "旧纯文本草稿", "历史富文本"])("%s 报告按
   report.summary = `总评：${annotation}`;
   report.modules[0]!.gaps = `差距：${annotation}`;
   report.modules[0]!.suggestions[0]!.reason = `理由：${annotation}`;
-  report.modules[0]!.suggestions[0]!.draft = format === "历史富文本" ? rich : literal;
+  const draftText = format === "历史富文本" ? rich : literal;
+  report.modules[0]!.suggestions[0]!.draft = `建议正文：${draftText}`;
   const original = structuredClone(result);
   vi.mocked(jsonFetch).mockResolvedValueOnce(result);
   render(<PreparationRecordDialog {...props} />);
@@ -52,10 +53,10 @@ it.each(["新纯文本", "旧纯文本草稿", "历史富文本"])("%s 报告按
       expect(node.textContent).toContain("Map<K, V>、& 与 <strong>字面</strong>");
     }
   }
-  const draft = screen.getByText((_, element) => element?.tagName === "P" && element.className.includes("rounded-lg"));
+  const draft = screen.getByText(/^建议正文：/u);
   if (format === "历史富文本") expect(draft.querySelector("strong")?.textContent).toBe("历史重点");
   else {
-    expect(draft.textContent).toBe(literal);
+    expect(draft.textContent).toBe(`建议正文：${literal}`);
     expect(draft.querySelector("strong, template")).toBeNull();
   }
   expect(screen.getByRole("link", { name: "到简历中采纳建议" }).getAttribute("href")).toBe("/resumes/4?diagnosisId=7&applicationId=8");

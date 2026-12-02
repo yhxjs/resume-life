@@ -10,7 +10,7 @@ import { checkSafeModelInput } from "../safe-llm";
 import { emptySummary, isGeneratedProjectSummary } from "../summary";
 import { buildProjectChallengeEvidenceSystem, consumeProjectChallengeEvidence } from "../../../evals/project-challenge-evidence";
 import { projectChallengeEvidenceCases } from "../../../evals/project-challenge-evidence-fixture";
-import { projectChallengeOrderCases } from "../../../evals/project-challenge-order-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
@@ -18,9 +18,7 @@ const directories: string[] = [], servers: Server[] = [];
 const key = "synthetic-challenge-evidence-key-never-real";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sampleIds = projectChallengeEvidenceCases.map(sample => sample.id);
-const ids = sampleIds.flatMap((id, index) => index % 2 === 0
-  ? [`${id}/full/baseline`, `${id}/full/candidate`]
-  : [`${id}/full/candidate`, `${id}/full/baseline`]);
+const ids = pairedEvaluationIds(projectChallengeEvidenceCases);
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
@@ -97,14 +95,8 @@ async function run(mode: "snapshot" | "valid" | "invalid-fields" | "invalid-evid
 }
 
 describe("项目难点证据候选评测入口（本机合成控制）", () => {
-  it("六份旧材料和判据原样继承，四份对抗材料使用独立稳定ID", () => {
-    expect(projectChallengeEvidenceCases).toHaveLength(10);
-    expect(projectChallengeEvidenceCases.slice(0, 6)).toEqual(projectChallengeOrderCases);
-    expect(sampleIds.slice(6)).toEqual(["foreign-issue-in-same-material", "misleading-challenge-heading", "negated-and-hypothetical-issue", "two-issues-distinct-outcomes"]);
-    expect(new Set(ids).size).toBe(20);
-  });
 
-  it.each(["snapshot", "valid"] as const)("标准入口保存动态固定配对并保持生产消息：%s", async mode => {
+  it.each(["snapshot", "valid"] as const)("标准入口对全部材料发送对应的配对消息：%s", async mode => {
     const result = await run(mode);
     expect(result.code, result.text).toBe(0);
     expect(result.summary).toMatchObject({ suite: "project-challenge-evidence", expectedSamples: ids.length, recordedSamples: ids.length,

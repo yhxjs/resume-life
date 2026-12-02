@@ -9,6 +9,7 @@ import { buildProjectSummaryMessages, PROJECT_SUMMARY_SYSTEM_PROMPT, serializePr
 import { emptySummary, isGeneratedProjectSummary } from "../summary";
 import { checkSafeModelInput } from "../safe-llm";
 import { buildProjectArchitectureEvidenceSystems, projectArchitectureEvidenceCases } from "../../../evals/project-architecture-evidence-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
@@ -17,10 +18,7 @@ const directories: string[] = [];
 const servers: Server[] = [];
 const key = "synthetic-architecture-evidence-key-never-real";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const ids = projectArchitectureEvidenceCases.flatMap((sample, caseIndex) => {
-  const arms = caseIndex % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"];
-  return arms.map(arm => sample.id + "/full/" + arm);
-});
+const ids = pairedEvaluationIds(projectArchitectureEvidenceCases);
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
@@ -86,15 +84,15 @@ async function run(control: "snapshot" | "valid" | "invalid-fields" | "invalid-j
 }
 
 describe("项目架构证据候选评测入口（本机合成控制）", () => {
-  it.each(["snapshot", "valid"] as const)("标准入口固定12个配对并保持生产输入与消息：%s", async control => {
+  it.each(["snapshot", "valid"] as const)("标准入口为每份材料保存两组生产输入与消息：%s", async control => {
     const result = await run(control);
     expect(result.code, result.transcript).toBe(0);
     expect(result.summary).toMatchObject({
-      suite: "project-architecture-evidence", expectedSamples: 12, recordedSamples: 12,
+      suite: "project-architecture-evidence", expectedSamples: ids.length, recordedSamples: ids.length,
       maxOutputTokens: 8192, timeoutMs: control === "snapshot" ? 60000 : 300000, status: "completed",
     });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);
-    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : 12);
+    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : ids.length);
     for (const sample of projectArchitectureEvidenceCases) {
       const materials = [{ title: "合成项目记录", content: sample.source }];
       const input = {

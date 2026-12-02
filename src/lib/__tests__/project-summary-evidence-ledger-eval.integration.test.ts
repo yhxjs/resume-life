@@ -11,6 +11,7 @@ import {
   buildProjectSummaryEvidenceLedgerSystems,
   projectSummaryEvidenceLedgerCases,
 } from "../../../evals/project-summary-evidence-ledger-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
@@ -19,10 +20,7 @@ const directories: string[] = [];
 const servers: Server[] = [];
 const key = "synthetic-summary-evidence-ledger-key-never-real";
 const systems = buildProjectSummaryEvidenceLedgerSystems(PROJECT_SUMMARY_SYSTEM_PROMPT);
-const ids = projectSummaryEvidenceLedgerCases.flatMap((sample, caseIndex) => {
-  const arms = caseIndex % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"];
-  return arms.map(arm => sample.id + "/full/" + arm);
-});
+const ids = pairedEvaluationIds(projectSummaryEvidenceLedgerCases);
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
@@ -92,7 +90,7 @@ describe("事实账本总结候选评测入口（本机合成控制）", () => {
   it("标准快照记录全部12个配对并逐项保留输入、两臂提示和rubric", async () => {
     const result = await run("snapshot");
     expect(result.code, result.transcript).toBe(0);
-    expect(result.summary).toMatchObject({ suite: "project-summary-evidence-ledger", expectedSamples: 12, recordedSamples: 12, status: "completed" });
+    expect(result.summary).toMatchObject({ suite: "project-summary-evidence-ledger", expectedSamples: ids.length, recordedSamples: ids.length, status: "completed" });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);
     expect(result.requests).toHaveLength(0);
     for (const sample of projectSummaryEvidenceLedgerCases) {

@@ -128,7 +128,7 @@ function ProjectDetailSession({ id }: { id: string }) {
               ...scanned,
               source: "repo",
             },
-            `已通过扫描仓库「${repoPath}」提炼出五维 STAR 项目亮点！请在下方核验，确认后才会写入项目档案`
+            `已根据仓库「${repoPath}」生成总结草稿，请核对后保存到项目档案。`
           );
         }}
       />

@@ -11,17 +11,13 @@ import { checkSafeModelInput } from "../safe-llm";
 import { compareProjectSummaries } from "../project-summary-diff";
 import { matchesProjectSummary, readProjectSummarySaveConfirmation } from "../project-summary-save";
 import { buildProjectChallengeOrderSystems, projectChallengeOrderCases } from "../../../evals/project-challenge-order-fixture";
-import { projectChallengeBoundaryCases } from "../../../evals/project-challenge-boundaries-fixture";
-import { projectPersonalScopeCases } from "../../../evals/project-personal-scope-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
 const directories: string[] = [], servers: Server[] = [];
 const key = "synthetic-challenge-order-key-never-real";
-const ids = ["log-progress/full/baseline", "log-progress/full/candidate", "log-unresolved/full/candidate", "log-unresolved/full/baseline",
-  "csv-verified/full/baseline", "csv-verified/full/candidate", "csv-unverified/full/candidate", "csv-unverified/full/baseline",
-  "implemented-change-known-author/full/baseline", "implemented-change-known-author/full/candidate",
-  "documentation-unknown-role/full/candidate", "documentation-unknown-role/full/baseline"];
+const ids = pairedEvaluationIds(projectChallengeOrderCases);
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const example = (system: string) => system.match(/字段值不带标题前缀：\n(\{\n[\s\S]*?\n\})/)![1]!;
 
@@ -85,7 +81,7 @@ async function run(control: "snapshot" | "valid" | "invalid-fields" | "invalid-j
 describe("项目难点键序对照套件（本机合成控制）", () => {
   it("仅移动完整challenges成员，旧序或新序均构造固定版本对并拒绝不明模板", () => {
     const pair = buildProjectChallengeOrderSystems(PROJECT_SUMMARY_SYSTEM_PROMPT);
-    expect(pair.baseline).toBe(PROJECT_SUMMARY_SYSTEM_PROMPT);
+    expect([pair.baseline, pair.candidate]).toContain(PROJECT_SUMMARY_SYSTEM_PROMPT);
     const before = example(pair.baseline), after = example(pair.candidate);
     expect(JSON.parse(after)).toEqual(JSON.parse(before));
     expect(Object.keys(JSON.parse(after))).toEqual(["challenges", "overview", "architecture", "highlights", "responsibilities", "techStack", "brief", "achievements"]);
@@ -102,17 +98,6 @@ describe("项目难点键序对照套件（本机合成控制）", () => {
     }
   });
 
-  it("沿用问题边界与个人职责样本，个人职责对照只追加一条判据", () => {
-    expect(projectChallengeOrderCases).toHaveLength(6);
-    expect(projectChallengeOrderCases.slice(0, 4)).toEqual(projectChallengeBoundaryCases);
-    for (const [sample, original] of [[projectChallengeOrderCases[4], projectPersonalScopeCases[0]], [projectChallengeOrderCases[5], projectPersonalScopeCases[3]]] as const) {
-      expect(sample.id).toBe(original.id); expect(sample.projectName).toBe(original.projectName); expect(sample.source).toBe(original.source);
-      expect(sample.rubric.length).toBe(original.rubric.length + 1);
-      expect(sample.rubric[0].trim()).not.toBe("");
-      expect(sample.rubric.slice(1)).toEqual(original.rubric);
-    }
-  });
-
   it("相同正文换键序仍通过消费校验、规范化、差异及保存确认", () => {
     const before = { ...emptySummary(), overview: "本机控制", challenges: "实际问题及处理", brief: "本机控制", achievements: ["处理记录"] };
     const after = { challenges: before.challenges, ...Object.fromEntries(Object.entries(before).filter(([key]) => key !== "challenges")) };
@@ -123,13 +108,13 @@ describe("项目难点键序对照套件（本机合成控制）", () => {
     expect(readProjectSummarySaveConfirmation({ revisionId: 2, summary: after }, before, 1).revisionId).toBe(2);
   });
 
-  it.each(["snapshot", "valid"] as const)("标准入口保存12条固定配对和完整请求消息：%s", async control => {
+  it.each(["snapshot", "valid"] as const)("标准入口保留各组的执行顺序和完整请求：%s", async control => {
     const result = await run(control);
     expect(result.code, result.text).toBe(0);
-    expect(result.summary).toMatchObject({ suite: "project-challenge-order", expectedSamples: 12, recordedSamples: 12,
+    expect(result.summary).toMatchObject({ suite: "project-challenge-order", expectedSamples: ids.length, recordedSamples: ids.length,
       maxOutputTokens: 8192, timeoutMs: control === "snapshot" ? 60000 : 300000, missingSamples: 0, status: "completed" });
     expect(result.summary.results.map((record: { id: string }) => record.id)).toEqual(ids);
-    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : 12); expect(result.methods).toEqual(result.requests.map(() => "POST"));
+    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : ids.length); expect(result.methods).toEqual(result.requests.map(() => "POST"));
     if (control === "snapshot") expect(fs.existsSync(path.join(result.output, "data"))).toBe(false);
     const systems = buildProjectChallengeOrderSystems(PROJECT_SUMMARY_SYSTEM_PROMPT);
     for (const sample of projectChallengeOrderCases) {

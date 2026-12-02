@@ -10,6 +10,8 @@
 /playwright-report/
 /.test-artifacts/
 /.vitest-reports/
+/.codex-*-results/
+/audit-report-*.html
 
 # CI supply chain reports
 /artifacts/
@@ -51,10 +53,6 @@ next-env.d.ts
 # local database
 /data/
 
-# runtime server logs
-/server.log
-/server-err.log
-
 # 用户上传的头像：真实个人照片，绝不入库
 public/uploads/
 
@@ -70,6 +68,5 @@ public/uploads/
 /.process.json
 /.checklist.json
 /.plan.md
-/.open-source-analysis.md
-/.open-source-proposal.md
+/.open-source-*.md
 

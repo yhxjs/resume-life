@@ -21,8 +21,9 @@ Host 检查方法和协议支持范围见 [兼容性说明](MCP-COMPATIBILITY.md
 `npm run mcp:workflow -- --help` 查看全部参数。下面以 PowerShell 为例：使用仓库中的只读示例计划、独立工作流日志和一个合成数据目录；真实操作时显式选择自己的数据目录。
 
 ```powershell
-$journal = Join-Path $HOME 'resume-life-demo/workflows.db'
-$data = Join-Path $HOME 'resume-life-demo/data'
+$demo = Join-Path ([IO.Path]::GetTempPath()) ('resume-life-demo-' + [guid]::NewGuid())
+$journal = Join-Path $demo 'workflows.db'
+$data = Join-Path $demo 'data'
 npm run mcp:workflow -- run --plan examples/mcp/local-status-plan.json --store $journal --data-dir $data --pause-after status
 npm run mcp:workflow -- list --store $journal
 npm run mcp:workflow -- show local-status-demo --store $journal
@@ -82,46 +83,13 @@ node scripts/mcp.mjs config codex collaboration
 
 使用 `config json <预设>` 或 `config codex <预设>` 输出具体白名单。已有 `RESUME_LIFE_MCP_ALLOWED_TOOLS` 会与预设取交集，显式空串保持为空。权限预设均关闭服务端模型调用，模型工具通过独立开关启用。
 
-通用 JSON 示例：
-
-```json
-{
-  "mcpServers": {
-    "resume-life": {
-      "command": "node",
-      "args": ["D:/codespace/resume-life/scripts/mcp.mjs"],
-      "env": {
-        "RESUME_LIFE_DATA_DIR": "D:/codespace/resume-life/data",
-        "RESUME_LIFE_MCP_WRITE_ENABLED": "false",
-        "RESUME_LIFE_MCP_LLM_ENABLED": "false"
-      }
-    }
-  }
-}
-```
-
-将脚本与数据目录改为本机实际路径。建议使用生成配置中的 Node 绝对路径，避免桌面客户端 PATH 或版本管理器选择不同 Node。入口从自身位置定位项目、加载 TypeScript，不要求客户端支持 `cwd`。Host 直接运行 Node，不使用会向 stdout 打印提示的 `npm run`。普通调试可运行 `npm run --silent mcp`；等待 JSON-RPC 属于正常状态。服务无需先启动 Next.js 网页进程。
-
-Codex TOML 示例：
-
-```toml
-[mcp_servers.resume-life]
-command = "node"
-args = ["D:/codespace/resume-life/scripts/mcp.mjs"]
-startup_timeout_sec = 30
-tool_timeout_sec = 150
-
-[mcp_servers.resume-life.env]
-RESUME_LIFE_DATA_DIR = "D:/codespace/resume-life/data"
-RESUME_LIFE_MCP_WRITE_ENABLED = "false"
-RESUME_LIFE_MCP_LLM_ENABLED = "false"
-```
+Host 按生成配置中的绝对路径直接启动 Node 和 MCP 脚本。脚本会定位项目并加载依赖，可独立于 Next.js 网页进程运行。在终端运行 `npm run --silent mcp` 时，进程会等待来自 stdin 的 JSON-RPC 请求。
 
 `RESUME_LIFE_DATA_DIR` 必须是绝对路径，省略或留空时使用项目根目录下的 `data/`。与网页共用数据库时请指向同一目录。入口读取项目的 `.env.local`，明确传入的进程环境优先。需要解密已保存的模型凭证时，AI 工具与网页使用同一个 `RESUME_LIFE_SETTINGS_KEY`。自检与配置生成器不输出密钥。
 
 ## 权限开关
 
-- 默认注册只读工具；首次开库会执行共用的初始化/迁移，每次工具调用会保存操作元数据。
+- 默认注册只读工具。首次开库会执行共用的初始化或迁移。工具调用会尝试记录操作元数据，写锁繁忙时跳过日志。
 - 写入权限由 `RESUME_LIFE_MCP_WRITE_ENABLED=true` 启用。`update_application` 使用刚读取的投递 `revision` 作为 `expectedRevision`。`set_preparation_step` 还需要计划的 `contextKey`，且只允许修改可手动完成的步骤。修订令牌绑定内容和数据世代。回执仅在对应的 `get_application` 或 `get_preparation_plan` 同样获授权时附上详情。
 - 将投递首次改为 `rejected` 时，同时提供 `terminal_stage`（`resume_screening` / `technical_interview` / `hr_interview` / `other`）和非空 `terminal_reason`（最多 1,000 字）。已终止投递可以单独更正终止信息；活动投递不能单独设置终止字段。
 - 写开关允许注册各领域的写工具。除投递、准备、草稿、错题与复习外，可独立授权内容生成结果保存、诊断采纳、简历排版/发布/导出、题库导入、分类管理、仓库采集、作品集导出、练习及面试训练。`preparation` 预设不授予内容创作、导出与训练写权限。
@@ -234,7 +202,7 @@ RESUME_LIFE_MCP_LLM_ENABLED = "false"
 
 简历导出预览和生成共用 4 MiB 来源及脱敏展开预算，标题与正文累计最多替换 100000 次；替换链在展开前检查，超限返回 `INVALID_ARGUMENT`。已验证的产物内容在每个进程中最多缓存 40 MiB、16 个文件，每次分段读取仍重新验证权限、回执及文件身份、大小和时间戳；文件变化后重新完整校验，避免每一段重复读取整个文件。
 
-仓库采集需要在 MCP Host 环境设置 `RESUME_LIFE_MCP_REPO_ROOTS`，值为最多 32 个绝对目录的 JSON 数组，例如 `["D:/codespace/example-project"]`。未配置为 `[]`，没有可采集目录。配置生成器原样保留目录限制并规范路径分隔符，doctor 列出配置目录但不打开数据库或遍历仓库；实际采集再解析真实路径并校验目录。工具仅接受目录索引，复用受限源码读取器，过滤凭证及排除目录、保留文件片段的定位、SHA-256 和截断说明，不执行仓库程序或服务端模型。采集快照固定，重连后可读同一份；移出白名单后禁止读取。已采集代码不能证明个人贡献，也不能证明未采集部分不存在。
+仓库采集使用 `RESUME_LIFE_MCP_REPO_ROOTS` 授权目录。值是最多含 32 个本机绝对路径的 JSON 数组，默认 `[]`。配置生成器保留这些目录，`doctor` 可列出它们。工具以目录索引选择仓库，采集时校验真实路径、过滤凭证及排除目录，为片段保留定位、SHA-256 和截断说明。重连后可读取同一份快照，读取时目录仍须在白名单内。代码片段仅说明采集范围内的内容，个人贡献需另行核实。
 
 `search_records` 返回 `intros,jdPortraits,interviewSeries,bankEntries,notebookEntries,careerRecords`，分别按对应列表权限过滤；各域仅给少量发现结果，完整正文使用 `fullContent` 指向的工具。进一步发现和分页沿用领域列表工具。`get_workflow_catalog` 给出的权限依赖也适用于精简白名单：授权写工具本身不等于授权其来源读取。
 

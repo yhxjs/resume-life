@@ -270,7 +270,7 @@ function ScanRepoSession({
           <span className="font-serif text-lg font-bold text-ink">一键扫描本地仓库提炼项目亮点</span>
         </div>
       }
-      description={`调用本机 CLI 或自定义 SDK 客户端分析「${projectName}」源码，自动生成项目档案与 STAR 简历素材`}
+      description={`使用本机 CLI 或自定义客户端分析「${projectName}」的源码，生成可核对的项目总结与简历素材草稿。`}
       onClose={handleCancel}
       closeOnBackdrop={!scanning && !checkingRelation}
       escapeDisabled={scanning || checkingRelation}

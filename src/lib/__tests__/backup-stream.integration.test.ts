@@ -643,11 +643,17 @@ describe("真实加密备份 Route Handler", () => {
     await next.body?.cancel();
   });
 
-  it("POST 流式导出加密容器并返回下载与禁缓存响应头", async () => {
+  it("用 API 文档中的请求导出可解密的备份并返回下载与禁缓存响应头", async () => {
+    const doc = fs.readFileSync(path.resolve("docs/API.md"), "utf8");
+    const examples = Array.from(doc.matchAll(/^[ \t]*```json[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gmu),
+      ([, json]) => JSON.parse(json!) as { password?: string } | null);
+    const request = examples.find((value): value is { password: string } => typeof value?.password === "string");
+    if (!request) throw new Error("API 文档缺少备份导出 JSON 示例");
+
     const connection = observeExportConnection();
     let encrypted: Buffer;
     try {
-      const response = await postExport();
+      const response = await postExportPayload(request);
 
       expect(response.status).toBe(200);
       expect(response.headers.get("Content-Type")).toBe(container.BACKUP_MEDIA_TYPE);
@@ -661,7 +667,7 @@ describe("真实加密备份 Route Handler", () => {
     }
     expect(encrypted.includes(Buffer.from("sk-backup-sentinel", "utf8"))).toBe(false);
     const staged = await staging.stageBackupRecordStream(
-      container.decryptBackupStream(ROUTE_PASSWORD, chunksOf(encrypted)),
+      container.decryptBackupStream(request.password, chunksOf(encrypted)),
       routeDatabase,
     );
     try {

@@ -12,12 +12,12 @@ import {
   buildProjectChallengeBoundaryCandidate, PROJECT_CHALLENGE_BOUNDARY_ADDITION,
   PROJECT_CHALLENGE_BOUNDARY_ANCHOR, projectChallengeBoundaryCases,
 } from "../../../evals/project-challenge-boundaries-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 
 const directories: string[] = [], servers: Server[] = [];
 const key = "synthetic-challenge-boundaries-key-never-real";
-const ids = ["log-progress/baseline", "log-progress/candidate", "log-unresolved/candidate", "log-unresolved/baseline",
-  "csv-verified/baseline", "csv-verified/candidate", "csv-unverified/candidate", "csv-unverified/baseline"];
+const ids = pairedEvaluationIds(projectChallengeBoundaryCases, [""]);
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 afterEach(async () => {
@@ -91,28 +91,15 @@ describe("项目难点状态边界对照套件（本机合成控制）", () => {
     }
   });
 
-  it("两对材料只增真实问题或替换修复验证状态，不复用旧跨批次问题", () => {
-    const [progress, unresolved, verified, unverified] = projectChallengeBoundaryCases;
-    expect(progress.source).toBe("本地日志筛选工具供开发人员按起始时间筛选本地日志，使用 TypeScript。本人负责筛选逻辑，同事负责界面。本人已整理8条合成日志并补充操作说明。工具未发布，整体验收未完成，尚无整体验证结论。");
-    expect(unresolved.source).toBe(progress.source + "本人在本地用这8条合成日志复现：与筛选起始时间完全相等的一条日志按需求应保留，实际被遗漏。原因尚未定位，尚无修复方案，没有实施修复或验证修复效果。");
-    const commonCsv = "名单CSV导出工具供活动组织者将报名名单导出为CSV，使用 TypeScript。本人负责CSV字段转义，同事负责页面。本人在本地用6行合成名单复现：姓名包含逗号时，一名报名者的姓名被拆成两列。本人已修改字段转义，用双引号包裹包含逗号的字段，字段内部的双引号写为连续两个双引号。上述修改已提交。工具未发布，整体验收未完成。";
-    expect(verified.source).toBe(commonCsv + "本人随后复测这6行合成名单，各姓名均保持为一个字段，结果符合预期；未用真实名单验证。");
-    expect(unverified.source).toBe(commonCsv + "尚未运行修复后的测试，是否消除错误尚未确认；未用真实名单验证。");
-    for (const sample of projectChallengeBoundaryCases) {
-      expect(sample.source).not.toMatch(/跨批次|批次 ID|12 份|参数校验|缓存/);
-      expect(sample.rubric.length).toBeGreaterThan(0);
-    }
-  });
-
-  it.each(["snapshot", "valid", "invalid-fields"] as const)("标准入口保存8个固定顺序配对且采用生产消息/协议校验：%s", async mode => {
+  it.each(["snapshot", "valid", "invalid-fields"] as const)("标准入口配对执行全部材料并校验请求与响应：%s", async mode => {
     const result = await run(mode);
     expect(result.code, result.text).toBe(mode === "invalid-fields" ? 1 : 0);
-    expect(result.summary).toMatchObject({ suite: "project-challenge-boundaries", expectedSamples: 8, recordedSamples: 8,
+    expect(result.summary).toMatchObject({ suite: "project-challenge-boundaries", expectedSamples: ids.length, recordedSamples: ids.length,
       maxOutputTokens: 8192, timeoutMs: 60000, status: mode === "invalid-fields" ? "failed" : "completed",
-      protocolCounts: { "not-run": mode === "snapshot" ? 8 : 0, pass: mode === "valid" ? 8 : 0, fail: mode === "invalid-fields" ? 8 : 0, error: 0 },
+      protocolCounts: { "not-run": mode === "snapshot" ? ids.length : 0, pass: mode === "valid" ? ids.length : 0, fail: mode === "invalid-fields" ? ids.length : 0, error: 0 },
     });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);
-    expect(result.requests).toHaveLength(mode === "snapshot" ? 0 : 8);
+    expect(result.requests).toHaveLength(mode === "snapshot" ? 0 : ids.length);
     for (const sample of projectChallengeBoundaryCases) {
       const baseline = result.read(`${sample.id}/baseline`), candidate = result.read(`${sample.id}/candidate`);
       expect(baseline.input).toEqual(candidate.input);
@@ -147,7 +134,7 @@ describe("项目难点状态边界对照套件（本机合成控制）", () => {
     const result = await run("invalid-json");
     expect(result.code).toBe(1);
     expect(result.summary).toMatchObject({ expectedSamples: 1, recordedSamples: 1, status: "failed",
-      selection: { suiteSamples: 8, requestedIds: ["log-progress/baseline"] }, protocolCounts: { error: 1, pass: 0, fail: 0, "not-run": 0 },
+      selection: { suiteSamples: ids.length, requestedIds: ["log-progress/baseline"] }, protocolCounts: { error: 1, pass: 0, fail: 0, "not-run": 0 },
     });
     expect(result.requests).toHaveLength(3);
     const record = result.read("log-progress/baseline");

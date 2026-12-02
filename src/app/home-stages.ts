@@ -42,7 +42,7 @@ export const STAGES: StageGroup[] = [
       {
         href: "/resumes",
         title: "简历管理",
-        desc: "多份简历并存、六大模块结构化维护；导入 PDF/Word 解析并导出打印级 A4 PDF。",
+        desc: "管理多份简历，按岗位调整模块，导入 PDF 或 Word，也可导出 A4 简历。",
         badge: "核心工作台",
       },
       {
@@ -54,7 +54,7 @@ export const STAGES: StageGroup[] = [
       {
         href: "/knowledge",
         title: "知识库",
-        desc: "沉淀项目设计文档与上线复盘材料，由 AI 提炼 STAR 亮点并一键摘录进简历。",
+        desc: "整理项目材料，生成并核对总结，再将选中的内容加入简历。",
         badge: "项目沉淀",
       },
     ],

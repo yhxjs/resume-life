@@ -131,7 +131,7 @@ export default function ResumesPage() {
         <div>
           <h1 className="font-serif text-[28px] sm:text-[32px] font-bold text-ink leading-tight">简历管理中心</h1>
           <p className="mt-1 max-w-prose text-sm text-muted leading-relaxed">
-            针对不同目标岗位并存多份定制简历；六大模块结构化维护，支持 PDF/Word 智能解析与打印级导出。
+            为不同岗位维护多份简历，可导入 PDF 或 Word、调整模块并添加自定义内容。
           </p>
         </div>
         {directory && (

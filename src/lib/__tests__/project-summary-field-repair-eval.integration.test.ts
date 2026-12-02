@@ -9,6 +9,7 @@ import { buildProjectSummaryMessages, PROJECT_SUMMARY_SYSTEM_PROMPT, serializePr
 import { emptySummary, isGeneratedProjectSummary } from "../summary";
 import { checkSafeModelInput } from "../safe-llm";
 import { buildProjectSummaryFieldRepairSystems, projectSummaryFieldRepairCases } from "../../../evals/project-summary-field-repair-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
@@ -17,10 +18,7 @@ const directories: string[] = [];
 const servers: Server[] = [];
 const key = "synthetic-summary-field-repair-key-never-real";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const ids = projectSummaryFieldRepairCases.flatMap((sample, caseIndex) => {
-  const arms = caseIndex % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"];
-  return arms.map(arm => sample.id + "/full/" + arm);
-});
+const ids = pairedEvaluationIds(projectSummaryFieldRepairCases);
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
@@ -87,7 +85,7 @@ describe("联合字段修复候选评测入口（本机合成控制）", () => {
     const result = await run("snapshot");
     expect(result.code, result.transcript).toBe(0);
     expect(result.summary).toMatchObject({
-      suite: "project-summary-field-repair", expectedSamples: 12, recordedSamples: 12,
+      suite: "project-summary-field-repair", expectedSamples: ids.length, recordedSamples: ids.length,
       maxOutputTokens: 8192, timeoutMs: 60000, status: "completed",
     });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);

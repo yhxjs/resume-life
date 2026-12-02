@@ -9,6 +9,7 @@ import { buildProjectSummaryMessages, PROJECT_SUMMARY_SYSTEM_PROMPT, serializePr
 import { emptySummary, isGeneratedProjectSummary } from "../summary";
 import { checkSafeModelInput } from "../safe-llm";
 import { buildProjectSummaryChallengeStatusSystems, projectSummaryChallengeStatusCases } from "../../../evals/project-summary-challenge-status-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
@@ -17,10 +18,7 @@ const directories: string[] = [];
 const servers: Server[] = [];
 const key = "synthetic-summary-challenge-status-key-never-real";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const ids = projectSummaryChallengeStatusCases.flatMap((sample, caseIndex) => {
-  const arms = caseIndex % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"];
-  return arms.map(arm => sample.id + "/full/" + arm);
-});
+const ids = pairedEvaluationIds(projectSummaryChallengeStatusCases);
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
@@ -86,7 +84,7 @@ describe("challenges状态准入候选评测入口（本机合成控制）", () 
   it("标准快照记录全部12个配对并逐项保留production输入、messages和rubric", async () => {
     const result = await run("snapshot");
     expect(result.code, result.transcript).toBe(0);
-    expect(result.summary).toMatchObject({ suite: "project-summary-challenge-status", expectedSamples: 12, recordedSamples: 12, status: "completed" });
+    expect(result.summary).toMatchObject({ suite: "project-summary-challenge-status", expectedSamples: ids.length, recordedSamples: ids.length, status: "completed" });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);
     expect(result.requests).toHaveLength(0);
     for (const sample of projectSummaryChallengeStatusCases) {

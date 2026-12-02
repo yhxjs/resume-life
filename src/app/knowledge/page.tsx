@@ -91,7 +91,7 @@ export default function KnowledgePage() {
         <div>
           <h1 className="font-serif text-[28px] sm:text-[32px] font-bold text-ink leading-tight">技术项目知识库</h1>
           <p className="mt-1 max-w-prose text-sm text-muted leading-relaxed">
-            沉淀真实架构设计文档与上线复盘材料，AI 自动提炼 STAR 条目与技术亮点，支撑简历一键摘取与深度考题生成。
+            把设计文档和复盘笔记整理成项目档案。生成并核对总结后，可摘取到简历或用来练习面试题。
           </p>
         </div>
       </div>
@@ -133,7 +133,7 @@ export default function KnowledgePage() {
       {visibleItems === null ? (
         !loadError && <Loading label="加载项目知识库中…" />
       ) : visibleItems.length === 0 ? (
-        <Empty>还没有项目档案。输入名称创建第一个，再导入设计文档供 AI 总结 STAR 亮点与命制深挖考题。</Empty>
+        <Empty>还没有项目档案。输入项目名称即可创建，然后添加材料。</Empty>
       ) : (
         /* 现代化项目档案卡片阵列 */
         <div className="space-y-4">
@@ -172,11 +172,11 @@ export default function KnowledgePage() {
                   <div className="rounded-xl border border-line/70 bg-surface/40 p-3 text-xs text-muted leading-relaxed">
                     {item.summary_updated_at ? (
                       <span className="text-ink font-medium">
-                        ✨ 已生成五维 STAR 提炼架构，可一键摘取至简历模块或用于题目练习。
+                        已保存项目总结，可从简历编辑器摘取内容，也可用来生成练习题。
                       </span>
                     ) : (
                       <span className="text-faint">
-                        导入设计文档、PRD 或复盘笔记后，AI 将自动归纳难点成果。
+                        可在项目详情添加材料，再生成总结草稿。
                       </span>
                     )}
                   </div>

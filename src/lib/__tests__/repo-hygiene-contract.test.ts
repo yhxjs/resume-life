@@ -11,6 +11,8 @@ it("Git 忽略本地私有数据和检查产物，保留公开源码与配置示
     "server.log",
     "chi_sim.traineddata",
     ".test-artifacts/report.json",
+    ".codex-example-results/preview.png",
+    "audit-report-example.html",
     "test-results/trace.zip",
   ];
   const publicPaths = ["README.md", ".env.example", "src/lib/__tests__/fixtures/single-paragraph.docx"];

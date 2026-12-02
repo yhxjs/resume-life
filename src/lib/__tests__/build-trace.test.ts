@@ -18,14 +18,13 @@ describe("findSensitiveTraceEntries", () => {
     .replaceAll("\\", "/");
   const privatePaths = [
     ".git/config", ".claude/config.json", ".impeccable/screenshot.png",
-    ".codex-export-results/preview.png", ".codex-preflight-results/preview.png",
-    ".codex-preflight-green-results/preview.png", ".playwright-mcp/preview.png",
+    ".codex-example-results/preview.png", ".playwright-mcp/preview.png",
     ".superpowers/context.json", ".test-artifacts/preview.png", ".tmp-preview/preview.html",
-    "coverage/lcov.info", "test-results/trace.zip", "playwright-report/index.html",
+    "coverage/lcov.info", ".vitest-reports/tests.json", "test-results/trace.zip", "playwright-report/index.html", "artifacts/audit.json",
     "public/uploads/avatar.png", "docs/design-proposals/preview.html", "docs/superpowers/plan.md",
-    "proxy-settings-current.png", "temp_rendered_page.png", "test-worker-dummy.js",
-    ".plan.md", ".process.json", ".checklist.json", ".open-source-analysis.md", ".open-source-proposal.md", "server.log", "server-err.log",
-    "audit-report-resume-life-2026-09-28.html", "public/highlight-preview.html",
+    "proxy-settings-example.png", "temp_example.png", "test-worker-dummy.js",
+    ".plan.md", ".process.json", ".checklist.json", ".open-source-example.md", "service.log", "service.log.1",
+    "audit-report-example.html", "public/example-preview.html",
     ".env.local", "nested/.env.production", "nested/private.pem", "nested/private.key",
     "nested/id_rsa", "nested/id_ed25519", "nested/credentials.json", "nested/secrets.yml",
     "nested/.htpasswd", "nested/service-account-private.json", "nested/vault.yml",
@@ -36,8 +35,7 @@ describe("findSensitiveTraceEntries", () => {
       "data/resume-life.db",
       "data/resume-life.db-wal",
       "data/resume-life.db-shm",
-      "data/backups/resume-life.db.pre-restore-2026-09-18T00-00-00Z",
-      "data/backup/resume-life.db.bak-20260918-000000",
+      "data/backups/resume-life.db.pre-restore-example",
     ].map(traceEntry);
 
     expect(findSensitiveTraceEntries(tracePath, entries, projectRoot)).toEqual(entries);

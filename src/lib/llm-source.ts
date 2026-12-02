@@ -4,7 +4,7 @@
  * safe-llm → llm → llm-call-log → safe-llm 的循环导入。
  */
 
-/** 功能名清单。逐项内容以设计文档「功能名清单」表为唯一依据。 */
+/** 模型调用计量使用的功能名称，也供用量页面筛选。 */
 export const LLM_FEATURES = {
   settingsConnectionTest: "模型连接测试",
   resumePolish: "简历润色",

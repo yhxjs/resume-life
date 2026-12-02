@@ -12,21 +12,13 @@ import {
   buildProjectPersonalScopeSystems, PROJECT_PERSONAL_SCOPE_BEFORE,
   PROJECT_PERSONAL_SCOPE_CANDIDATE_RULE, projectPersonalScopeCases,
 } from "../../../evals/project-personal-scope-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
 const directories: string[] = [], servers: Server[] = [];
 const key = "synthetic-personal-scope-key-never-real";
-const ids = [
-  "implemented-change-known-author/full/baseline", "implemented-change-known-author/full/candidate",
-  "implemented-change-known-author/resume-only/candidate", "implemented-change-known-author/resume-only/baseline",
-  "implemented-change-unknown-author/full/candidate", "implemented-change-unknown-author/full/baseline",
-  "implemented-change-unknown-author/resume-only/baseline", "implemented-change-unknown-author/resume-only/candidate",
-  "documentation-known-role/full/baseline", "documentation-known-role/full/candidate",
-  "documentation-known-role/resume-only/candidate", "documentation-known-role/resume-only/baseline",
-  "documentation-unknown-role/full/candidate", "documentation-unknown-role/full/baseline",
-  "documentation-unknown-role/resume-only/baseline", "documentation-unknown-role/resume-only/candidate",
-];
+const ids = pairedEvaluationIds(projectPersonalScopeCases, ["full", "resume-only"]);
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type OutputMode = "full" | "resume-only";
 
@@ -121,15 +113,15 @@ describe("项目个人分工条件对照套件（本机合成控制）", () => {
     }
   });
 
-  it.each(["snapshot", "valid"] as const)("标准入口保留16条配对、两模式固定版本消息和交替顺序：%s", async control => {
+  it.each(["snapshot", "valid"] as const)("标准入口对两种模式交替发送配对请求：%s", async control => {
     const result = await run(control);
     expect(result.code, result.text).toBe(0);
-    expect(result.summary).toMatchObject({ suite: "project-personal-scope", expectedSamples: 16, recordedSamples: 16,
+    expect(result.summary).toMatchObject({ suite: "project-personal-scope", expectedSamples: ids.length, recordedSamples: ids.length,
       maxOutputTokens: 8192, timeoutMs: control === "snapshot" ? 60000 : 300000, status: "completed",
-      protocolCounts: { "not-run": control === "snapshot" ? 16 : 0, pass: control === "valid" ? 16 : 0, fail: 0, error: 0 },
+      protocolCounts: { "not-run": control === "snapshot" ? ids.length : 0, pass: control === "valid" ? ids.length : 0, fail: 0, error: 0 },
     });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);
-    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : 16);
+    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : ids.length);
     expect(result.methods).toEqual(result.requests.map(() => "POST"));
     const [implementedKnown, implementedUnknown, documentationKnown, documentationUnknown] = projectPersonalScopeCases;
     expect(implementedKnown.source.replace("本次增加记录编号的修改由本人完成。", "未提供本次增加记录编号修改的执行者信息。")).toBe(implementedUnknown.source);
@@ -179,7 +171,7 @@ describe("项目个人分工条件对照套件（本机合成控制）", () => {
     expect(result.code).toBe(1);
     expect(result.requests).toHaveLength(1);
     expect(result.summary).toMatchObject({ expectedSamples: 1, recordedSamples: 1, status: "failed",
-      selection: { suiteSamples: 16, requestedIds: result.selected }, protocolCounts: { fail: 1, pass: 0, error: 0, "not-run": 0 } });
+      selection: { suiteSamples: ids.length, requestedIds: result.selected }, protocolCounts: { fail: 1, pass: 0, error: 0, "not-run": 0 } });
     const record = result.read(result.selected[0]!);
     expect(record).toMatchObject({ protocol: "fail", failureStage: "validation", callDeadlineExceeded: false });
     expect(record.raw).toEqual(expect.any(String));
@@ -193,7 +185,7 @@ describe("项目个人分工条件对照套件（本机合成控制）", () => {
     expect(result.code).toBe(1);
     expect(result.requests).toHaveLength(3);
     expect(result.summary).toMatchObject({ expectedSamples: 1, recordedSamples: 1, status: "failed",
-      selection: { suiteSamples: 16, requestedIds: [ids[0]] }, protocolCounts: { error: 1, pass: 0, fail: 0, "not-run": 0 } });
+      selection: { suiteSamples: ids.length, requestedIds: [ids[0]] }, protocolCounts: { error: 1, pass: 0, fail: 0, "not-run": 0 } });
     const record = result.read(ids[0]!);
     expect(record).toMatchObject({ raw: null, protocol: "error", failureStage: "call", callDeadlineExceeded: false });
     expect(record.observedRequests.map((request: { requestIndex: number; attempt: number; outcome: string }) => [request.requestIndex, request.attempt, request.outcome])).toEqual([[0, 0, "complete"], [1, 1, "complete"], [2, 2, "complete"]]);

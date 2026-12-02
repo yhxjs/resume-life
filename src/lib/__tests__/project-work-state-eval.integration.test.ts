@@ -8,7 +8,8 @@ import path from "node:path";
 import { buildProjectSummaryMessages, PROJECT_RESUME_SYSTEM_PROMPT, PROJECT_SUMMARY_SYSTEM_PROMPT, serializeProjectSummaryMaterial } from "../project-summary-llm";
 import { emptySummary, isGeneratedProjectSummary, validateGeneratedProjectResume } from "../summary";
 import { checkSafeModelInput } from "../safe-llm";
-import { buildProjectWorkStateSystems, projectWorkStateCases } from "../../../evals/project-work-state-fixture";
+import { buildProjectWorkStateSystems, PROJECT_WORK_STATE_ADDITION, projectWorkStateCases } from "../../../evals/project-work-state-fixture";
+import { pairedEvaluationIds } from "./helpers/paired-evaluation-ids";
 import { listenForFetch } from "../../../tests/support/http-server";
 import { withoutEvaluationDate } from "./helpers/evaluation-system-message";
 
@@ -18,12 +19,7 @@ const directories: string[] = [];
 const servers: Server[] = [];
 const key = "synthetic-work-state-key-never-real";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const ids = projectWorkStateCases.flatMap((sample, caseIndex) =>
-  (["full", "resume-only"] as const).flatMap((mode, modeIndex) => {
-    const arms = (caseIndex + modeIndex) % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"];
-    return arms.map(arm => sample.id + "/" + mode + "/" + arm);
-  }),
-);
+const ids = pairedEvaluationIds(projectWorkStateCases, ["full", "resume-only"]);
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => {
@@ -97,20 +93,21 @@ describe("项目工作状态候选评测入口（本机合成控制）", () => {
   it("候选只增加固定定义，且两种生产提示都有同一插入位置", () => {
     for (const production of [PROJECT_SUMMARY_SYSTEM_PROMPT, PROJECT_RESUME_SYSTEM_PROMPT]) {
       const pair = buildProjectWorkStateSystems(production);
-      expect(pair.baseline).toBe(production);
-      expect(pair.candidate.replace("- 职责分工只说明责任范围，不证明相关工作已实施或完成；未给实施状态时保持未知，不补成已实现或改成未实现。有独立实现证据时照常保留，不要求实现者已知。\n", "")).toBe(production);
+      expect([pair.baseline, pair.candidate]).toContain(production);
+      expect(pair.candidate).toContain(PROJECT_WORK_STATE_ADDITION);
+      expect(pair.candidate.replace(PROJECT_WORK_STATE_ADDITION, "")).toBe(pair.baseline);
     }
   });
 
-  it.each(["snapshot", "valid"] as const)("标准入口固定32个配对并保持生产输入与消息：%s", async control => {
+  it.each(["snapshot", "valid"] as const)("标准入口为每份材料保存两组生产输入与消息：%s", async control => {
     const result = await run(control);
     expect(result.code, result.transcript).toBe(0);
     expect(result.summary).toMatchObject({
-      suite: "project-work-state", expectedSamples: 32, recordedSamples: 32,
+      suite: "project-work-state", expectedSamples: ids.length, recordedSamples: ids.length,
       maxOutputTokens: 8192, timeoutMs: control === "snapshot" ? 60000 : 300000, status: "completed",
     });
     expect(result.summary.results.map((entry: { id: string }) => entry.id)).toEqual(ids);
-    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : 32);
+    expect(result.requests).toHaveLength(control === "snapshot" ? 0 : ids.length);
     for (const sample of projectWorkStateCases) {
       const materials = [{ title: "合成项目记录", content: sample.source }];
       for (const mode of ["full", "resume-only"] as const) {

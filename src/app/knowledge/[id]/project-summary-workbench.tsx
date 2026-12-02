@@ -122,9 +122,9 @@ export function ProjectSummaryWorkbench({
       )}
       {summarizing && (
         <div className="rounded-2xl border border-primary/30 bg-primary-soft/40 p-5 shadow-card-subtle animate-in fade-in duration-200">
-          <div className="flex items-center gap-2 text-xs font-bold text-primary">
+          <div role="status" className="flex items-center gap-2 text-xs font-bold text-primary">
             <span className="inline-block h-2 w-2 animate-ping rounded-full bg-primary" />
-            AI 架构师正在深入分析材料，构思五维 STAR 提炼与简历三要素…
+            正在根据项目材料生成总结…
           </div>
           <div
             ref={containerRef}
@@ -266,7 +266,6 @@ export function ProjectSummaryWorkbench({
         )}
       </fieldset>
 
-      {/* 原有五维 STAR 结构化亮点提炼面板（完整保留） */}
       <fieldset disabled={savingSummary} className="relative space-y-5 rounded-2xl border border-line bg-card p-6 shadow-card-subtle">
         <LoadingOverlay
           show={savingSummary}

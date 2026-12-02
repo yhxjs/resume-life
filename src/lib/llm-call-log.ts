@@ -23,10 +23,7 @@ export const LLM_CALL_LOG_RETENTION_DAYS = 180;
 const DAY_MS = 24 * 60 * 60 * 1000;
 let lastPrunedDay = "";
 
-/**
- * 每天首次写入前清理过期日志。刻意不放在启动钩子里：启动阶段不应无谓地打开数据库
- * （构建追踪要求启动时不碰数据目录），而计量路径上数据库本来就已打开。
- */
+/** 在计量写入成功后清理。每个进程每个 UTC 日清理一次，失败时下次写入再试。 */
 function pruneExpiredLlmCalls(now: Date): void {
   const day = now.toISOString().slice(0, 10);
   if (lastPrunedDay === day) return;
