@@ -2,6 +2,61 @@ const byId = id => document.getElementById(id);
 const ticket = location.hash.slice(1);
 let resumes = [], app = null, groups = [], fields = [], frames = [], selection = new Map(), loading = 0;
 let writing = false;
+let downloading = false, pendingDownload;
+let targetTabId, documentToken, sourceScope;
+const sidePanel = new URLSearchParams(location.search).has("tabId");
+byId("side-connect").hidden = !sidePanel;
+byId("side-connect").onclick = () => location.replace("sidepanel.html");
+let history = [], previousSources = [], preferences = { checks: {}, choices: {}, mappings: {} }, ready = false, confirmation;
+let saveQueue = Promise.resolve();
+const currentSource = () => ({ scope: sourceScope, resume: Number(byId("resume").value), version: Number(byId("version").value) || null,
+  label: byId("resume").selectedOptions[0]?.text + " · " + byId("version").selectedOptions[0]?.text });
+const sameSource = (a, b) => a?.scope === b?.scope && a?.resume === b?.resume && a?.version === b?.version;
+const usedSources = () => [...previousSources, ...history.map(batch => batch.source)].filter(Boolean);
+const sourceConflict = () => usedSources().some(source => !sameSource(source, currentSource()));
+const groupId = group => group.id || JSON.stringify([group.type, group.title]);
+const fieldRef = (group, field) => JSON.stringify([groupId(group), field.id || field.key]);
+function reconcilePreferences() {
+  const savedFields = preferences.fields || [];
+  const sameDocument = preferences.documentToken === documentToken;
+  const retainedFields = sameDocument ? savedFields.filter(saved => !fields.some(field => field.id === saved.id)) : [];
+  const knownFields = [...fields, ...retainedFields];
+  const restored = { checks: {}, choices: {}, mappings: {} };
+  const restoredBindings = { checks: {}, choices: {}, mappings: {} };
+  const savedValues = id => Object.fromEntries(Object.keys(restored).filter(key => Object.hasOwn(preferences[key], id))
+    .map(key => [key, preferences[key][id]]));
+  const pending = { ...preferences.pending };
+  if (!sameDocument) for (const saved of savedFields) {
+    if (saved.unique && !fields.some(field => field.identity === saved.identity)) pending[saved.identity] = savedValues(saved.id);
+  }
+  for (const field of knownFields) {
+    // DOM order is not identity; only unique fields may rebind after a reload.
+    const matches = savedFields.filter(saved => saved.identity === field.identity &&
+      (sameDocument ? saved.id === field.id : saved.unique && field.unique));
+    const values = matches.length === 1 ? savedValues(matches[0].id) : field.unique ? pending[field.identity] : undefined;
+    for (const key of Object.keys(restored)) {
+      if (!values || !Object.hasOwn(values, key)) continue;
+      const rebound = !sameDocument || !matches.length || preferences.restoredBindings?.[key]?.[field.id];
+      // A reload binding is tentative until the user confirms it on this page.
+      if (rebound && !field.unique) continue;
+      restored[key][field.id] = values[key];
+      if (rebound) restoredBindings[key][field.id] = true;
+    }
+  }
+  // Once an identity appears, consume it even if ambiguous; never retry a replacement.
+  for (const field of fields) delete pending[field.identity];
+  preferences = { ...preferences, ...restored, restoredBindings, pending, documentToken,
+    fields: knownFields.map(({ id, identity, unique }) => ({ id, identity, unique })) };
+}
+function setPreference(key, id, value) {
+  preferences[key][id] = value;
+  delete preferences.restoredBindings?.[key]?.[id];
+}
+function remember() {
+  if (!ready) return;
+  const state = { ...preferences, resume: Number(byId("resume").value), version: Number(byId("version").value) || null };
+  saveQueue = saveQueue.catch(() => {}).then(() => command("preferences", { state })).catch(error => notice(error.message, true));
+}
 const titles = { basic: "基本信息", education: "教育经历", work: "工作经历", projects: "项目经历", skills: "技能", summary: "自我评价", custom: "其他资料" };
 const element = (tag, text, css) => {
   const el = document.createElement(tag);
@@ -76,12 +131,21 @@ function tab(form) {
 }
 function renderApplication() {
   byId("application").hidden = !app;
+  byId("analysis").hidden = !app;
+  for (const kind of ["pdf", "docx"]) byId(kind).disabled = writing || downloading || !groups.length || !Number(byId("version").value);
   byId("confirm").hidden = true;
+  confirmation = null;
+  const conflict = sourceConflict();
+  const labels = [...new Set(usedSources().map(source => source.label))];
+  byId("provenance").hidden = !labels.length;
+  byId("provenance").textContent = "已使用：" + labels.join("、") + (conflict ? "。与当前看板或所选版本不一致，请撤销后重新填写，或切回原看板及版本。" : "");
+  byId("provenance").dataset.error = String(conflict);
+  byId("undo").disabled = writing || !history.length;
   if (!app) return;
   const done = Boolean(app.submitted_at || app.stage !== "interested");
   byId("job").textContent = app.company + " · " + app.role + (app.submitted_at ? " · 已记录投递" : "");
   byId("mark").hidden = done;
-  byId("mark").disabled = !groups.length || !Number(byId("version").value);
+  byId("mark").disabled = writing || downloading || conflict || !groups.length || !Number(byId("version").value);
   byId("mark").title = byId("mark").disabled ? "请选择本次投递使用的发布版" : "";
 }
 function renderLibrary() {
@@ -97,7 +161,15 @@ function renderLibrary() {
     }
     notice("已复制");
   };
-  const insert = async value => { const reason = await command("current", { value }); notice(reason || "已填入当前输入框", Boolean(reason)); };
+  const insert = async value => {
+    if (writing) return;
+    writing = true; lockSource(true);
+    try {
+      const result = await command("current", { value, source: currentSource() });
+      history = result.history; const reason = result.results[0]?.reason;
+      notice(reason || "已填入当前输入框", Boolean(reason));
+    } finally { writing = false; lockSource(false); renderApplication(); }
+  };
   for (const [i, group] of groups.entries()) {
     const details = element("details"); details.open = i === 0;
     details.append(element("summary", group.title === titles[group.type] ? group.title : titles[group.type] + " · " + group.title));
@@ -115,6 +187,18 @@ function renderLibrary() {
 function renderFields() {
   hidePreview();
   const container = byId("fields"); container.replaceChildren(); selection = new Map();
+  const mappingFields = new Map();
+  for (const group of groups) for (const field of group.fields) {
+    const ref = fieldRef(group, field);
+    mappingFields.set(ref, mappingFields.has(ref) ? null : { group, field });
+  }
+  for (const [id, ref] of Object.entries(preferences.mappings)) {
+    // An ambiguous legacy reference must not revive when one duplicate disappears.
+    if (mappingFields.has(ref) && !mappingFields.get(ref)) setPreference("mappings", id, "unavailable");
+  }
+  if ([...mappingFields.values()].some(value => !value)) {
+    container.append(element("p", "部分资料无法唯一识别，请从「简历资料」复制。", "muted"));
+  }
   const sections = new Map(), sectionCounts = new Map();
   for (const field of fields) {
     const key = field.section + "|" + field.type;
@@ -145,6 +229,9 @@ function renderFields() {
     if (needsChoice) {
       choice.add(option("", "选择对应的简历条目"));
       candidates.forEach((g, index) => choice.add(option(String(index), g.title)));
+      const matches = candidates.filter(g => groupId(g) === preferences.choices[first.id]);
+      choice.value = matches.length === 1 ? String(candidates.indexOf(matches[0])) : "";
+      if (matches.length > 1) setPreference("choices", first.id, "");
       box.append(choice);
     }
     function draw() {
@@ -155,19 +242,41 @@ function renderFields() {
       for (const field of list) {
         const row = element("div", undefined, "field"), label = element("label"), check = element("input");
         check.type = "checkbox";
-        const value = selected?.fields.find(f => f.key === field.key)?.value || "";
+        const mapping = preferences.mappings[field.id];
+        const mapped = mappingFields.get(mapping);
+        const value = (mapping ? mapped?.field.value : selected?.fields.find(f => f.key === field.key)?.value) || "";
         const exact = text => text.toLowerCase().replace(/\s+/g, "");
         const optionMissing = field.kind === "select" && value && field.options.filter(o => exact(o) === exact(value)).length !== 1;
         const reason = field.reason || (optionMissing ? "选项不匹配" : "") ||
           (!value ? (needsChoice && !selected && field.key ? "待选择简历条目" : "待手填") : "");
-        check.checked = Boolean(value && !reason); check.disabled = Boolean(reason);
-        check.onchange = update; label.append(check, document.createTextNode(field.label));
+        check.checked = Boolean(value && !reason && preferences.checks[field.id] !== false); check.disabled = Boolean(reason);
+        check.onchange = () => { setPreference("checks", field.id, check.checked); update(); remember(); };
+        label.append(check, document.createTextNode(field.label));
         row.append(label, reason ? element("div", reason, "muted") : fieldValue(field.label, value));
+        if (!["本人填写", "只读", "已有内容"].includes(field.reason)) {
+          const mappingSelect = element("select"); mappingSelect.setAttribute("aria-label", field.label + "对应的简历字段");
+          mappingSelect.add(option("", "自动匹配"));
+          for (const [ref, item] of mappingFields) {
+            if (item) mappingSelect.add(option(ref, item.group.title + " · " + item.field.label));
+          }
+          if (mapping && !mapped) {
+            const missing = option(mapping, "原对应字段不可用，请重新选择"); missing.disabled = true; mappingSelect.add(missing);
+          }
+          mappingSelect.value = mapping || "";
+          mappingSelect.onchange = () => { setPreference("mappings", field.id, mappingSelect.value); draw(); remember(); };
+          const details = element("details"); details.append(element("summary", "调整字段对应"), mappingSelect); row.append(details);
+        }
         selection.set(field.id, { check, value, label: field.label }); rows.append(row);
       }
       update();
     }
-    choice.onchange = draw; draw(); box.append(rows); container.append(box);
+    choice.onchange = () => {
+      const selected = choice.value === "" ? undefined : candidates[Number(choice.value)];
+      const id = selected ? groupId(selected) : "";
+      setPreference("choices", first.id, candidates.filter(g => groupId(g) === id).length === 1 ? id : "");
+      draw(); remember();
+    };
+    draw(); box.append(rows); container.append(box);
   }
   update();
   const links = byId("frames"); links.replaceChildren();
@@ -175,10 +284,14 @@ function renderFields() {
 }
 async function scan() {
   const result = await command("scan");
-  fields = result.fields; frames = result.frames; renderFields();
+  fields = result.fields; frames = result.frames; history = result.history || [];
+  documentToken = result.documentToken; reconcilePreferences(); remember();
+  previousSources = result.previousSources || previousSources;
+  renderFields(); renderApplication();
 }
 async function loadResume() {
   const seq = ++loading;
+  pendingDownload = null; byId("export-review").hidden = true;
   groups = []; renderLibrary(); renderFields(); renderApplication(); notice();
   const id = Number(byId("resume").value), version = Number(byId("version").value) || null;
   if (!id) return;
@@ -186,6 +299,7 @@ async function loadResume() {
     const result = await command("resume", { id, version });
     if (loading !== seq) return;
     groups = result.groups; renderLibrary(); renderFields(); renderApplication();
+    remember();
     if (groups.length && !fields.length) tab(false);
   } catch (error) { if (seq === loading) notice(error.message, true); }
 }
@@ -203,12 +317,24 @@ async function start() {
     const result = await command("catalog");
     const priorId = Number(byId("resume").value), priorVersion = byId("version").value;
     resumes = result.resumes; app = result.app;
+    sourceScope = result.sourceScope;
+    previousSources = result.previousSources || [];
+    byId("analysis-content").replaceChildren();
+    targetTabId = result.tabId;
+    byId("side-open").hidden = sidePanel || !targetTabId;
+    byId("page-context").hidden = !sidePanel;
+    byId("page-context").textContent = result.href || "";
+    if (!ready && result.preferences) preferences = { checks: {}, choices: {}, mappings: {}, ...result.preferences };
+    reconcilePreferences();
+    ready = true;
+    byId("continue").hidden = !result.continuation;
+    byId("continue").title = result.continuation ? "继续来自 " + result.continuation + " 的申请及简历版本" : "";
     const select = byId("resume"); select.replaceChildren(option("", "选择简历"));
     for (const r of resumes) select.add(option(String(r.id), r.title));
-    const preferred = app?.resume_id || priorId;
+    const preferred = priorId || preferences.resume || app?.resume_id;
     select.value = String(preferred || (resumes.length === 1 ? resumes[0].id : ""));
     byId("connection").hidden = true;
-    await versions(app?.resume_id ? app.resume_version_id : priorId ? priorVersion : undefined);
+    await versions(priorId ? priorVersion : preferences.resume ? preferences.version : app?.resume_id ? app.resume_version_id : undefined);
     if (!resumes.length) { notice("看板中还没有简历"); byId("connection").hidden = false; }
   } catch (error) { byId("connection").hidden = false; notice(error.message, true); }
 }
@@ -217,32 +343,127 @@ byId("version").onchange = loadResume;
 byId("form-tab").onclick = () => tab(true);
 byId("copy-tab").onclick = () => tab(false);
 byId("retry").onclick = start;
+byId("side-open").onclick = () => chrome.sidePanel.open({ tabId: targetTabId }).catch(error => notice(error.message, true));
+byId("capture").onclick = async () => {
+  const button = byId("capture"), status = byId("capture-status");
+  if (button.disabled) return;
+  button.disabled = true; status.hidden = false; status.dataset.error = "false"; status.removeAttribute("role");
+  status.textContent = "正在读取职位信息…";
+  try { await command("capture"); status.textContent = "已打开看板，请核对职位信息后保存。"; }
+  catch (error) { status.dataset.error = "true"; status.setAttribute("role", "alert"); status.textContent = "保存失败：" + error.message; }
+  finally { button.disabled = false; }
+};
+async function download(source, format, confirmedIssueIds) {
+  if (downloading) return;
+  downloading = true; lockSource(true); renderApplication();
+  byId("export-review").hidden = true; pendingDownload = null;
+  try {
+    const result = await command("download", { id: source.resume, version: source.version, format, filename: source.label, confirmedIssueIds });
+    if (result.review) {
+      pendingDownload = { source, format };
+      byId("export-source").textContent = source.label + " · " + format.toUpperCase();
+      const container = byId("export-issues"); container.replaceChildren();
+      const checks = [], hasPlaceholder = result.review.some(issue => issue.kind !== "unconfirmed_metric");
+      const update = () => { byId("export-confirm").disabled = hasPlaceholder || !checks.length || checks.some(check => !check.checked); };
+      for (const issue of result.review) {
+        const row = element("div", undefined, "field");
+        row.append(element("strong", [issue.moduleLabel, issue.entryLabel].filter(Boolean).join(" · ")),
+          element("p", issue.context || issue.excerpt, "value"), element("p", issue.message, "muted"));
+        if (issue.kind === "unconfirmed_metric") {
+          const label = element("label"), check = element("input"); check.type = "checkbox"; check.value = issue.id;
+          check.onchange = update; checks.push(check); label.append(check, "已核实数字：" + issue.excerpt); row.append(label);
+        }
+        container.append(row);
+      }
+      update(); byId("export-review").hidden = false;
+      notice(hasPlaceholder ? "请回到简历修改占位内容并重新发布，再下载新版本。" : "请逐项核实数字后继续下载。", true);
+    } else notice("已发起下载：" + source.label + "." + format);
+  }
+  catch (error) { notice(error.message, true); }
+  finally { downloading = false; lockSource(false); renderApplication(); }
+}
+for (const format of ["pdf", "docx"]) byId(format).onclick = () => download(currentSource(), format);
+byId("export-cancel").onclick = () => { pendingDownload = null; byId("export-review").hidden = true; notice(); };
+byId("export-confirm").onclick = () => {
+  if (!pendingDownload || !sameSource(pendingDownload.source, currentSource())) return;
+  const ids = [...byId("export-issues").querySelectorAll("input:checked")].map(input => input.value);
+  void download(pendingDownload.source, pendingDownload.format, ids);
+};
+byId("preparation").onclick = () => command("preparation").catch(error => notice(error.message, true));
+byId("analysis-load").onclick = async () => {
+  byId("analysis-load").disabled = true;
+  try {
+    const result = await command("analysis"); const content = byId("analysis-content"); content.replaceChildren();
+    content.append(element("p", "以下分析采用看板中关联的 JD 和简历发布版，可在投递准备页更新。", "muted"));
+    if (result.portrait) {
+      content.append(element("h3", "岗位要求"));
+      for (const skill of result.portrait.mustSkills || []) content.append(element("p", skill.name + "：" + skill.why));
+    }
+    if (result.diagnosis) {
+      content.append(element("h3", "简历匹配度 " + result.diagnosis.match + "/10"), element("p", result.diagnosis.summary));
+      for (const section of result.diagnosis.modules || []) {
+        if (section.gaps) content.append(element("p", section.label + "：" + section.gaps));
+        for (const suggestion of section.suggestions || []) content.append(element("p", suggestion.reason));
+      }
+    }
+    if (!result.portrait && !result.diagnosis) content.append(element("p", "暂无与当前 JD 和发布版一致的分析，可在投递准备页生成。", "muted"));
+    notice("已读取当前投递的分析");
+  } catch (error) { notice(error.message, true); }
+  finally { byId("analysis-load").disabled = false; }
+};
+byId("continue").onclick = async () => {
+  try { await command("continue"); ready = false; byId("resume").value = ""; await start(); }
+  catch (error) { notice(error.message, true); }
+};
 byId("login").onclick = () => command("login").catch(e => notice(e.message, true));
 byId("scan").onclick = () => scan().then(() => notice("已重新识别当前页"), e => notice(e.message, true));
 byId("fill").onclick = async () => {
   if (writing) return;
   const entries = [...selection].filter(([, item]) => item.check.checked && item.value).map(([id, item]) => ({ id, value: item.value }));
   if (!entries.length) return;
-  writing = true; byId("fill").disabled = true;
+  writing = true; byId("fill").disabled = true; lockSource(true);
   try {
-    const result = await command("fill", { entries });
-    const issues = result.filter(r => r.reason);
+    const result = await command("fill", { entries, source: currentSource() });
+    history = result.history;
+    const issues = result.results.filter(r => r.reason);
     const summary = issues.map(r => selection.get(r.id)?.label + " · " + r.reason).join("，");
-    await scan(); notice(`已填入 ${result.length - issues.length} 项` + (summary ? "；" + summary : ""));
+    await scan(); notice(`已填入 ${result.results.length - issues.length} 项` + (summary ? "；" + summary : ""));
   } catch (error) { notice(error.message, true); }
-  finally { writing = false; renderFields(); }
+  finally { writing = false; lockSource(false); renderFields(); renderApplication(); }
+};
+function lockSource(locked) {
+  locked = locked || writing || downloading;
+  byId("resume").disabled = locked;
+  byId("version").disabled = locked || !byId("resume").value;
+  byId("scan").disabled = locked;
+}
+byId("undo").onclick = async () => {
+  if (writing) return;
+  writing = true; renderApplication();
+  try {
+    const result = await command("undo"); history = result.history;
+    await scan();
+    const issues = result.results.filter(r => r.reason);
+    notice(`已撤销 ${result.results.length - issues.length} 项` + (issues.length ? "；" + issues.map(r => r.label + " · " + r.reason).join("，") : ""));
+  } catch (error) { notice(error.message, true); }
+  finally { writing = false; renderFields(); renderApplication(); }
 };
 byId("mark").onclick = () => {
+  if (sourceConflict()) return;
+  confirmation = { id: app.id, updated: app.updated_at, resume: Number(byId("resume").value), version: Number(byId("version").value) };
   byId("confirm-text").textContent = app.company + " · " + app.role + "\n" + byId("resume").selectedOptions[0].text + " · " + byId("version").selectedOptions[0].text;
   byId("confirm").hidden = false; byId("mark").hidden = true;
 };
 byId("cancel").onclick = renderApplication;
 byId("commit").onclick = async () => {
+  if (!confirmation) return;
+  const selected = confirmation;
   byId("commit").disabled = true;
+  lockSource(true);
   try {
-    await command("mark", { id: app.id, updated: app.updated_at, resume: Number(byId("resume").value), version: Number(byId("version").value) });
+    await command("mark", selected);
     await start(); notice("已标记为已投递");
   } catch (error) { byId("connection").hidden = false; byId("confirm").hidden = true; notice(error.message, true); }
-  finally { byId("commit").disabled = false; }
+  finally { byId("commit").disabled = false; lockSource(false); }
 };
 void start();

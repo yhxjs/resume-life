@@ -3,23 +3,32 @@
 <title>简历资料与网页填表</title><link rel="stylesheet" href="panel.css"></head>
 <body>
 <main>
+  <div class="actions"><button id="side-open" hidden>使用浏览器侧栏</button><button id="side-connect" hidden>连接当前网页</button></div><p id="page-context" class="muted" hidden></p>
+  <div class="actions"><button id="capture">保存当前职位</button><button id="continue" hidden>继续上次申请</button></div>
+  <p id="capture-status" aria-live="polite" hidden></p>
   <div id="source">
     <label>简历<select id="resume"><option value="">选择简历</option></select></label>
     <label>版本<select id="version" disabled><option>请选择简历</option></select></label>
   </div>
+  <div class="actions"><button id="pdf" disabled>下载发布版 PDF</button><button id="docx" disabled>下载发布版 DOCX</button></div>
+  <section id="export-review" hidden><h2>下载前核对</h2><p id="export-source"></p><div id="export-issues"></div>
+    <div class="actions"><button id="export-confirm" class="primary" disabled>确认并下载</button><button id="export-cancel">取消下载</button></div>
+  </section>
   <div id="connection" hidden><button id="login">打开本机看板</button> <button id="retry">重新读取</button></div>
+  <p id="provenance" aria-live="polite" hidden></p>
   <div class="tabs" role="tablist" aria-label="简历工具">
     <button id="form-tab" role="tab" aria-selected="true" aria-controls="form-pane">填写网页</button>
     <button id="copy-tab" role="tab" aria-selected="false" aria-controls="copy-pane">简历资料</button>
   </div>
   <section id="form-pane" role="tabpanel" aria-labelledby="form-tab">
-    <div class="actions"><button id="fill" class="primary" disabled>填入本页</button><button id="scan">重新识别</button></div>
+    <div class="actions"><button id="fill" class="primary" disabled>填入本页</button><button id="scan">重新识别</button><button id="undo" disabled>撤销上次填入</button></div>
     <div id="fields"></div><div id="frames"></div>
   </section>
   <section id="copy-pane" role="tabpanel" aria-labelledby="copy-tab" hidden><div id="library"></div></section>
   <section id="application" hidden><h2>看板投递</h2><p id="job"></p><button id="mark">在看板标记已投递</button>
     <div id="confirm" hidden><p id="confirm-text"></p><button id="commit" class="primary">确认标记已投递</button> <button id="cancel">取消</button></div>
   </section>
+  <section id="analysis" hidden><h2>岗位分析</h2><div class="actions"><button id="analysis-load">读取分析</button><button id="preparation">打开投递准备</button></div><div id="analysis-content"></div></section>
 </main><p id="status" role="status" aria-live="polite"></p>
 <div id="field-preview" role="tooltip" hidden><strong id="field-preview-label"></strong><div id="field-preview-text"></div></div>
 <script src="panel.js" type="module"></script>

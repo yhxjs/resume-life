@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { InlineError } from "@/components/common/inline-error";
 import { LoadingOverlay } from "@/components/common/loading-overlay";
 import { modalOverlayCls, dialogCardCls, btnPrimary, btnGhost, inputCls, textareaCls, textareaShortCls, labelCls } from "@/lib/ui";
@@ -17,6 +17,25 @@ import { ResumeVersionSelect } from "@/components/resume/resume-version-select";
 import { errorMessage } from "@/lib/error-message";
 import { DateTimePicker } from "@/components/common/date-time-picker";
 import { APPLICATION_TERMINAL_STAGES, APPLICATION_TERMINAL_STAGE_CONFIG, type ApplicationTerminalStage } from "@/lib/applications-types";
+import { changedTextRanges } from "@/lib/resume-inline-diff";
+
+function CapturedJdComparison({ before, after }: { before: string; after: string }) {
+  const ranges = useMemo(() => changedTextRanges(before, after), [before, after]);
+  return <details className="my-2 rounded border border-line p-3 text-xs">
+    <summary className="cursor-pointer">对照原 JD 与本次采集内容</summary>
+    <div className="mt-3 grid gap-4 sm:grid-cols-2">{(["before", "after"] as const).map(side => {
+      const content = side === "before" ? before : after;
+      const spans = ranges[side];
+      return <div key={side}><h3 className="font-semibold">{side === "before" ? "原 JD（删除内容）" : "本次采集（新增内容）"}</h3>
+        <p className="mt-2 whitespace-pre-wrap">{spans.flatMap(({ start, end }, index) => [
+          content.slice(spans[index - 1]?.end ?? 0, start), side === "before"
+            ? <del key={index} className="bg-danger/15 text-danger">{content.slice(start, end)}</del>
+            : <ins key={index} className="bg-primary/15 text-primary">{content.slice(start, end)}</ins>,
+        ])}{content.slice(spans.at(-1)?.end ?? 0) || (!content ? "（空）" : "")}</p>
+      </div>;
+    })}</div>
+  </details>;
+}
 
 interface InterviewOption {
   id: number;
@@ -36,7 +55,7 @@ interface SeriesOption {
 
 interface ApplicationDialogProps {
   initialData?: Application | null;
-  capture?: { company: string; role: string; jd: string; source_url: string };
+  capture?: { company: string; role: string; jd: string; source_url: string; salary_range?: string; location?: string };
   onDuplicate?: () => void;
   defaultStage?: ApplicationStage;
   stageOverride?: ApplicationStage;
@@ -71,7 +90,7 @@ function ApplicationDialogContent({
 
   const [company, setCompany] = useState(initialData?.company ?? capture?.company ?? "");
   const [role, setRole] = useState(initialData?.role ?? capture?.role ?? "");
-  const [salaryRange, setSalaryRange] = useState(initialData?.salary_range ?? "");
+  const [salaryRange, setSalaryRange] = useState(initialData?.salary_range ?? capture?.salary_range ?? "");
   const [stage, setStage] = useState<ApplicationStage>(stageOverride ?? initialData?.stage ?? defaultStage);
   const [batchName, setBatchName] = useState(initialData?.batch_name ?? "");
   const [hiringStage, setHiringStage] = useState<ApplicationTerminalStage | "">(initialData?.hiring_stage ?? "");
@@ -91,7 +110,7 @@ function ApplicationDialogContent({
   const [nextInterviewAt, setNextInterviewAt] = useState(
     toLocalDateTime(initialData?.next_interview_at ?? "")
   );
-  const [notes, setNotes] = useState(initialData?.notes ?? "");
+  const [notes, setNotes] = useState(initialData?.notes ?? (capture?.location ? "工作地点：" + capture.location : ""));
 
   const [saving, setSaving] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -537,9 +556,10 @@ function ApplicationDialogContent({
           <div>
             <div className="flex items-center justify-between">
               <label htmlFor={`${formId}-jd`} className={labelCls}>岗位 JD / 职位要求</label>
-              {initialData && capture && jd !== capture.jd && <button type="button" className={btnGhost} onClick={() => setJd(capture.jd)}>采用本次选中的 JD</button>}
+              {initialData && capture && jd !== capture.jd && <button type="button" className={btnGhost} onClick={() => setJd(capture.jd)}>采用本次采集的 JD</button>}
               <span className="text-[11px] text-faint">用于复习、针对性模考与考点画像</span>
             </div>
+            {initialData && capture && initialData.jd !== capture.jd && <CapturedJdComparison before={initialData.jd} after={capture.jd} />}
             <textarea
               id={`${formId}-jd`}
               value={jd}

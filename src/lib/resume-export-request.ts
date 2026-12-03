@@ -1,5 +1,15 @@
 import { parseApiJson, type ApiJsonResult } from "./api-request";
 import { isAnonymizeConfig, type AnonymizeConfig } from "./resume-anonymize";
+import { parseCanonicalPositiveId } from "./id-parsing";
+
+export function parseResumeExportVersion(request: Request): ApiJsonResult<number | null> {
+  const values = new URL(request.url).searchParams.getAll("version");
+  if (!values.length) return { ok: true, data: null };
+  const id = parseCanonicalPositiveId(values[0]!);
+  return values.length === 1 && Number.isSafeInteger(id)
+    ? { ok: true, data: id }
+    : { ok: false, response: Response.json({ error: "简历版本无效" }, { status: 400 }) };
+}
 
 export type ResumeExportOptions = {
   anonymizeConfig?: AnonymizeConfig;

@@ -9,7 +9,7 @@ import { errorMessage } from "@/lib/error-message";
 import { btnGhost, btnPrimary } from "@/lib/ui";
 import type { Application } from "@/lib/applications-types";
 
-type Capture = { jd: string; company: string; role: string; source_url: string };
+type Capture = { jd: string; company: string; role: string; source_url: string; salary_range?: string; location?: string };
 type Match = Pick<Application, "id" | "company" | "role">;
 
 function extensionRequest<T>(action: string, capture: string, applicationId?: number): Promise<T> {

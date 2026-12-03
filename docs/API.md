@@ -315,7 +315,11 @@
 
 `GET /api/resumes/[id]/versions` 返回 `{ versions, base_version_id, draft_revision }`；列表仅包含版本 ID、所属简历 ID、版本号、父节点、名称、说明和发布时间，不含 `snapshot`。正文和排版快照经 `GET /api/resumes/[id]/versions/[versionId]` 按需读取。`POST` 接受 `{ name, description?, draft_revision }`，发布成功后将草稿来源推进到新版本。`POST .../[versionId]/branch` 接受 `{ draft_revision }`，将历史版本载入草稿；并发修改返回 409，不覆盖新草稿。版本本身没有编辑或删除接口。
 
-`GET /api/resumes/[id]?format=autofill` 返回已保存草稿的 `{title,groups}`。传入 `version` 时使用该简历的指定发布版，每组包含 `type`、`title` 和 `{key,label,value}` 字段，富文本转换为保留换行的纯文本。草稿包含无法解析的模块时返回 `422`，版本参数格式无效返回 `400`，找不到简历或所属版本返回 `404`。
+`GET /api/resumes/[id]?format=autofill` 返回已保存草稿的 `{title,groups}`。传入 `version` 时使用该简历的指定发布版，每组包含稳定的 `id`、`type`、`title` 和 `{key,label,value}` 字段；补充字段另含稳定的 `id`，字段映射使用 `id ?? key`，不依赖名称或数组位置。富文本转换为保留换行的纯文本。草稿包含无法解析的模块时返回 `422`，版本参数格式无效返回 `400`，找不到简历或所属版本返回 `404`。
+
+`GET/POST /api/resumes/[id]/export/pdf?version=...` 和 `.../export/docx?version=...` 可指定正整数发布版本 ID，导出使用发布时的正文与已解析排版；不传则沿用当前草稿。重复或非法版本参数返回 `400`，版本不存在或不属于简历返回 `404`。原有导出核对和脱敏检查保持生效。
+
+`GET /api/applications/[id]/browser-analysis` 返回 `{resume_id,resume_version_id,portrait,diagnosis}`，仅展示此投递已关联且 JD 仍一致的画像和诊断；诊断还须匹配当前关联的简历与发布版。不存在或过期的报告为 `null`，不返回其他投递或其他版本的报告。该接口只读，生成入口仍在投递准备页。
 
 ### 数据库与备份兼容
 
@@ -465,6 +469,7 @@ DOCX 上传额外保存由服务端提取器生成的 `tableProvenance`，材料
 |---|---|
 | `/api/applications` | GET, POST |
 | `/api/applications/[id]` | GET, PATCH, DELETE |
+| `/api/applications/[id]/browser-analysis` | GET |
 | `/api/applications/[id]/versions` | GET |
 | `/api/applications/[id]/preparation` | GET |
 | `/api/applications/[id]/preparation/resources` | GET, POST, DELETE |

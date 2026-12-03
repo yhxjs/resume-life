@@ -17,7 +17,7 @@ it("条目保持独立并兼容旧正文，富文本和列表转换后保留换�
   expect(groups[0]?.fields).toEqual([{ key: "name", label: "姓名", value: "示例" }]);
   expect(groups[1]?.fields).toContainEqual({ key: "description", label: "描述", value: "第一行\n第二行" });
   expect(groups[2]?.fields).toContainEqual({ key: "description", label: "描述", value: "性能优化\n修复 & 验证" });
-  expect(groups[3]?.fields).toContainEqual({ key: "extra", label: "链接", value: "https://example.test" });
+  expect(groups[3]?.fields).toContainEqual({ id: "extra:extra", key: "extra", label: "链接", value: "https://example.test" });
   expect(groups[4]?.fields).toContainEqual({ key: "subtitle", label: "副标题", value: "一等奖" });
   expect(groups[5]?.fields).toEqual([{ key: "skills", label: "技能", value: "TypeScript\nSQL" }]);
 });

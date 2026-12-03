@@ -56,6 +56,18 @@ function submit() {
 }
 
 describe("ApplicationDialog 新建/编辑投递卡片", () => {
+  it("再次采集展示 JD 增删差异，只有明确采用才替换原文", async () => {
+    renderDialog({ initialData: { ...savedApplication, jd: "负责 React 开发" },
+      capture: { company: "公司", role: "前端", jd: "负责 Vue 开发", source_url: "https://example.test/job" } });
+    expect(document.querySelector("del")?.textContent).toBe("React");
+    expect(document.querySelector("ins")?.textContent).toBe("Vue");
+    expect((screen.getByLabelText("岗位 JD / 职位要求") as HTMLTextAreaElement).value).toBe("负责 React 开发");
+    fireEvent.click(screen.getByRole("button", { name: "采用本次采集的 JD" }));
+    expect((screen.getByLabelText("岗位 JD / 职位要求") as HTMLTextAreaElement).value).toBe("负责 Vue 开发");
+    await screen.findByRole("option", { name: /#5 · 后端 JD 描述/ });
+    expect(vi.mocked(jsonFetch).mock.calls.some(([, init]) => init?.method)).toBe(false);
+  });
+
   it.each([
     ["/api/interviews", "关联单轮模拟面试", "加载更多单轮面试", "interview_id"],
     ["/api/interviews/series", "或 关联进阶多轮面试", "加载更多多轮面试", "interview_series_id"],

@@ -13,6 +13,11 @@
     if (event.target !== host) dismissPreview();
   }, true);
   const controls = new Map();
+  const elementIds = new WeakMap();
+  const historyTargets = new WeakMap();
+  const documentToken = crypto.randomUUID ? crypto.randomUUID() : String(Math.random());
+  let controlSequence = 0;
+  let history = [];
   const listening = new WeakSet();
   const selector = 'input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],[role="combobox"]';
   const clean = text => (text || "").replace(/[\s*＊:：()（）_-]+/g, "").toLowerCase();
@@ -22,6 +27,9 @@
     ["basic", "email", /^(电子邮件|电子邮箱|联系邮箱|邮箱|邮箱地址|email|emailaddress)$/],
     ["basic", "location", /^(现居住地|居住地|现居地|现居城市|当前居住城市|所在城市|currentcity|currentlocation)$/],
     ["basic", "links", /^(个人网站|个人主页|个人链接|个人作品链接|website|portfolio)$/],
+    ["basic", "birthday", /^(生日|出生日期|出生年月|出生年月日|birthday|dateofbirth|dob)$/],
+    ["basic", "gender", /^(性别|gender|sex)$/],
+    ["basic", "age", /^(年龄|age)$/],
     ["education", "school", /^(学校|学校名称|院校|院校名称|毕业院校|毕业学校|school|university|schoolname)$/],
     ["education", "field", /^(所学专业|专业|专业名称|major|fieldofstudy)$/],
     ["education", "degree", /^(学历|最高学历|degree|educationlevel)$/],
@@ -54,7 +62,7 @@
     const root = el.getRootNode();
     const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent || "").join(" ").trim();
     const item = el.closest(".ant-form-item,.el-form-item,.form-item,.form-group,[data-field]");
-    const caption = (el.labels?.[0] || item?.querySelector("label,.label,.ant-form-item-label"))?.cloneNode(true);
+    const caption = (el.labels?.[0] || el.closest("label") || item?.querySelector("label,.label,.ant-form-item-label"))?.cloneNode(true);
     caption?.querySelectorAll(selector).forEach(control => control.remove());
     const label = (el.getAttribute("aria-label") || labelled || caption?.textContent ||
       el.placeholder || el.name || el.id || "未命名字段").trim().slice(0, 160);
@@ -66,23 +74,27 @@
     const rule = rules.find(([, , regex]) => regex.test(search));
     let type = rule?.[0] || scope, key = rule?.[1] || "";
     if (scope === "projects" && /^(角色|职位|职务|role)$/.test(search)) { type = scope; key = "role"; }
-    const custom = el.getAttribute("role") === "combobox" || Boolean(el.closest('.ant-select,.el-select,.ant-picker,.el-date-editor,[aria-haspopup=listbox]'));
-    const value = el.isContentEditable ? el.textContent : el.value;
+    const combo = el.getAttribute("role") === "combobox" || Boolean(el.closest('.ant-select,.el-select,[aria-haspopup=listbox]'));
+    const custom = combo || Boolean(el.closest('.ant-picker,.el-date-editor'));
+    const supportedCombo = combo && Boolean(el.getAttribute("aria-controls") || el.getAttribute("aria-owns"));
+    const datePattern = el.placeholder?.match(/^(YYYY|yyyy)[-/.](MM|mm)(?:[-/.](DD|dd))?$/);
+    const supportedDate = !combo && custom && datePattern && el.tagName === "INPUT" && !el.readOnly;
+    const value = valueOf(el);
     const hasValue = el.tagName === "SELECT"
       ? Boolean(el.value && !/^(请选择|请选择.*|select|please select.*)$/i.test(el.selectedOptions[0]?.textContent?.trim() || ""))
-      : Boolean(value?.trim());
+      : Boolean(value?.trim() && !(combo && /^(请选择.*|select|please select.*)$/i.test(value.trim())));
     let reason = "";
     if (denied) reason = "本人填写";
     else if (el.disabled || el.matches(":disabled") || el.readOnly || el.closest('[aria-readonly=true],[aria-disabled=true]')) reason = "只读";
-    else if (custom || (el.tagName === "SELECT" && el.multiple)) reason = "请手动选择";
+    else if ((custom && !supportedCombo && !supportedDate) || (el.tagName === "SELECT" && el.multiple)) reason = "请手动选择";
     else if (hasValue) reason = "已有内容";
-    return { label, type, key, reason, heading: heading.trim().slice(0, 60), kind: el.tagName === "SELECT" ? "select" : el.type || "text",
+    return { label, type, key, reason, heading: heading.trim().slice(0, 60), kind: supportedCombo ? "combobox" : supportedDate ? datePattern[3] ? "custom-date" : "custom-month" : el.tagName === "SELECT" ? "select" : el.type || "text",
       options: el.tagName === "SELECT" ? Array.from(el.options).filter(o => !o.disabled && !o.parentElement?.disabled).map(o => o.textContent.trim()) : [] };
   }
   function scan() {
-    const fields = [], frames = new Set(), sections = new Map();
+    const fields = [], frames = new Set(), sections = new Map(), occurrences = new Map();
     controls.clear();
-    function walk(root) {
+    function walk(root, path = "") {
       if (!listening.has(root)) {
         listening.add(root);
         root.addEventListener("focusin", event => {
@@ -92,24 +104,114 @@
       }
       if (root.activeElement?.matches(selector)) lastFocused = root.activeElement;
       for (const el of root.querySelectorAll(selector)) {
-        if (!visible(el) || nonText.test(el.type || "") || el.parentElement?.closest('[contenteditable=true],[contenteditable=plaintext-only]')) continue;
-        const id = crypto.randomUUID ? crypto.randomUUID() : String(Math.random());
+        if (!visible(el) || (nonText.test(el.type || "") && el.getAttribute("role") !== "combobox") || el.parentElement?.closest('[contenteditable=true],[contenteditable=plaintext-only],[role=combobox]')) continue;
+        if (!elementIds.has(el)) elementIds.set(el, String(++controlSequence));
+        const id = elementIds.get(el);
         const info = fieldInfo(el);
         const section = el.closest("fieldset,section,[role=group],.resume-section,.resume-block,.resume-item") || root;
         if (!sections.has(section)) sections.set(section, sections.size);
-        controls.set(id, { el, info }); fields.push({ id, section: sections.get(section), ...info });
+        const identity = JSON.stringify([path, section.id || info.heading, el.id, el.name, el.tagName, info.kind, info.label]);
+        const occurrence = occurrences.get(identity) || 0; occurrences.set(identity, occurrence + 1);
+        const fingerprint = identity + ":" + occurrence;
+        controls.set(id, { el, info, identity, fingerprint }); fields.push({ id, identity, fingerprint, section: sections.get(section), ...info });
       }
       for (const el of root.querySelectorAll("*")) {
-        if (el.shadowRoot) walk(el.shadowRoot);
+        if (el.shadowRoot) walk(el.shadowRoot, path + "/shadow:" + (el.id || el.tagName));
         if (el.tagName !== "IFRAME" || !visible(el)) continue;
-        if (el.contentDocument) walk(el.contentDocument);
+        if (el.contentDocument) walk(el.contentDocument, path + "/frame:" + (el.id || el.src));
         else if (/^https?:\/\//.test(el.src)) frames.add(el.src);
       }
     }
     walk(document);
-    return { fields, frames: [...frames] };
+    for (const field of fields) field.unique = controls.get(field.id).unique = occurrences.get(field.identity) === 1;
+    // Wait for lazy fields, but never retry a binding that was ambiguous or replaced.
+    for (const batch of history) for (const entry of batch.entries) {
+      const binding = historyTargets.get(entry);
+      if (entry.unsettled && (entry.unsettled !== documentToken || (binding && valueOf(binding.el) !== entry.before))) delete entry.unsettled;
+      if (binding?.restored) {
+        // Restored bindings must remain unique as more fields appear.
+        const target = controls.get(elementIds.get(binding.el));
+        if (target && (!target.unique || target.fingerprint !== entry.fingerprint)) historyTargets.set(entry, undefined);
+      } else if (!historyTargets.has(entry)) {
+        const target = [...controls.values()].find(c => c.fingerprint === entry.fingerprint);
+        if (target || !entry.unique) historyTargets.set(entry, entry.unique && target?.unique ? { el: target.el, restored: true } : undefined);
+      }
+    }
+    return { fields, frames: [...frames], history, documentToken };
   }
-  function write(el, text, previous) {
+  const valueOf = el => el.isContentEditable ? el.innerText : el.getAttribute("aria-valuetext") ||
+    el.closest('.ant-select,.el-select')?.querySelector('.ant-select-selection-item,.el-select__selected-item')?.textContent || el.value || (el.getAttribute("role") === "combobox" ? el.textContent : "") || "";
+  function setValue(el, value) {
+    if (el.isContentEditable) el.innerText = value;
+    else {
+      const win = el.ownerDocument.defaultView;
+      const proto = el.tagName === "INPUT" ? win.HTMLInputElement.prototype : el.tagName === "SELECT" ? win.HTMLSelectElement.prototype : win.HTMLTextAreaElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+    }
+  }
+  function notify(el) {
+    for (const name of ["input", "change"]) el.dispatchEvent(new el.ownerDocument.defaultView.Event(name, { bubbles: true, composed: true }));
+  }
+  function undo() {
+    const results = [], blocked = new Set();
+    for (let index = history.length - 1; index >= 0; index--) {
+      const batch = history[index], batchResults = [];
+      for (const entry of batch.entries) {
+        const el = historyTargets.get(entry)?.el;
+        if (entry.unsettled) { batchResults.push({ label: entry.label, reason: "下拉选择结果尚未确认，请刷新页面核对并还原此字段后再次撤销" }); continue; }
+        if (el && valueOf(el) === entry.before) { batchResults.push({ label: entry.label, reason: "" }); continue; }
+        if (entry.pending) { batchResults.push({ label: entry.label, reason: "填写曾中断或结果未确认，请在网页核对并还原此字段后再次撤销" }); continue; }
+        if (!el || blocked.has(el) || !visible(el) || valueOf(el) !== entry.value || ["只读", "本人填写"].includes(fieldInfo(el).reason)) {
+          batchResults.push({ label: entry.label, reason: "字段已修改或不可用，保留当前内容" }); continue;
+        }
+        if (fieldInfo(el).kind === "combobox") { batchResults.push({ label: entry.label, reason: "请在网页手动清空此下拉项后再次撤销" }); continue; }
+        setValue(el, entry.before); notify(el);
+        batchResults.push({ label: entry.label, reason: valueOf(el) === entry.before ? "" : "网页未接受撤销" });
+      }
+      // Keep failed provenance in place, but let older batches remain reachable.
+      const retained = batch.entries.filter((_, entryIndex) => batchResults[entryIndex].reason);
+      // A newer failed entry still owns its control, even if it matches an older value.
+      for (const entry of retained) blocked.add(historyTargets.get(entry)?.el);
+      if (retained.length) history[index] = { ...batch, entries: retained };
+      else history.splice(index, 1);
+      results.push(...batchResults);
+      if (retained.length < batch.entries.length) break;
+    }
+    return { results, history };
+  }
+  function waitForPage(read, root = document) {
+    return new Promise(resolve => {
+      const initial = read(); if (initial) { resolve(initial); return; }
+      const observer = new MutationObserver(() => { const value = read(); if (value) finish(value); });
+      const timer = setTimeout(() => finish(read()), 1500);
+      function finish(value) { clearTimeout(timer); observer.disconnect(); resolve(value); }
+      observer.observe(root.documentElement || root, { childList: true, subtree: true, attributes: true, characterData: true });
+    });
+  }
+  async function writeCombo(el, text, previous, operationTicket, attempt) {
+    const info = fieldInfo(el);
+    if (!visible(el) || info.reason) return info.reason || "输入框不可用";
+    if (previous && (info.label !== previous.label || info.heading !== previous.heading)) return "字段已变化";
+    el.click();
+    const root = el.getRootNode();
+    const matchingOptions = () => {
+      const list = (el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "").split(/\s+/)
+        .map(id => root.getElementById(id)).find(node => node && visible(node));
+      return list ? [...list.querySelectorAll('[role="option"]')].filter(node => visible(node) && !node.matches('[aria-disabled="true"],:disabled') && clean(node.textContent) === clean(text)) : [];
+    };
+    await waitForPage(() => matchingOptions().length > 0, root);
+    if (ticket !== operationTicket || pageUrl !== location.href) return "网页或助手已切换";
+    const current = fieldInfo(el);
+    if (!visible(el) || current.reason) return current.reason || "输入框不可用";
+    if (current.label !== info.label || current.heading !== info.heading || current.key !== info.key || current.type !== info.type) return "字段已变化";
+    const options = matchingOptions();
+    if (options.length !== 1) return "下拉选项不匹配，请手动选择";
+    attempt.written = true;
+    options[0].click();
+    await waitForPage(() => clean(valueOf(el)) === clean(text), root);
+    return clean(valueOf(el)) === clean(text) ? "" : "网页未确认下拉选择，请手动核对";
+  }
+  function write(el, text, previous, attempt) {
     if (!el || typeof text !== "string" || !text || !visible(el) || nonText.test(el.type || "")) return "输入框不可用";
     const info = fieldInfo(el);
     if (info.reason) return info.reason;
@@ -121,17 +223,23 @@
       if (candidates.length !== 1) return "选项不匹配";
       value = candidates[0].value;
     } else if (el.tagName === "INPUT") {
-      if (info.kind === "month") {
+      if (info.kind === "month" || info.kind === "custom-month") {
         const match = /^(\d{4})[年./-](\d{1,2})月?(?:[-/.]\d{1,2})?$/.exec(text);
         if (!match) return "月份格式不匹配";
         value = match[1] + "-" + match[2].padStart(2, "0");
+      } else if (info.kind === "date" || info.kind === "custom-date") {
+        const match = /^(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})日?$/.exec(text);
+        if (!match) return "日期格式不匹配";
+        value = match[1] + "-" + match[2].padStart(2, "0") + "-" + match[3].padStart(2, "0");
       }
+      if (info.kind.startsWith("custom-")) value = value.replace(/-/g, el.placeholder.includes("/") ? "/" : el.placeholder.includes(".") ? "." : "-");
       if (/[\r\n]/.test(value) || (el.maxLength >= 0 && value.length > el.maxLength)) return "字段长度或格式不匹配";
     } else if (el.tagName === "TEXTAREA" && el.maxLength >= 0 && value.length > el.maxLength) return "超过字数限制";
     let restore;
     const notifyChange = () => {
       for (const name of ["input", "change"]) el.dispatchEvent(new win.Event(name, { bubbles: true, composed: true }));
     };
+    attempt.written = true;
     if (el.isContentEditable) el.innerText = value;
     else {
       const proto = el.tagName === "INPUT" ? win.HTMLInputElement.prototype : el.tagName === "SELECT" ? win.HTMLSelectElement.prototype : win.HTMLTextAreaElement.prototype;
@@ -149,10 +257,13 @@
     if (restore && !el.validity.valid) { restore(); notifyChange(); return "网页校验未通过"; }
     return "";
   }
-  function open(nextTicket) {
+  function open(nextTicket, savedHistory, sidePanel) {
+    const samePage = pageUrl === location.href;
     ticket = nextTicket;
     pageUrl = location.href;
+    if (!samePage) history = savedHistory || [];
     host?.remove();
+    if (sidePanel) { host = null; scan(); return; }
     host = document.createElement("div");
     host.onpointerleave = dismissPreview;
     host.setAttribute("data-resume-life-assistant", "");
@@ -188,16 +299,59 @@
     if (sender.id !== chrome.runtime.id || m?.channel !== "resume-life:form") return;
     if (m.action === "open") {
       if (m.href !== location.href) { reply({ error: "网页地址已变化，请重新打开浮窗" }); return; }
-      open(m.ticket); reply(true); return;
+      open(m.ticket, m.history, m.sidePanel); reply(true); return;
     }
-    if (!host?.isConnected || !ticket || ticket !== m.ticket) { reply({ error: "浮窗已失效" }); return; }
+    if (!ticket || ticket !== m.ticket) { reply({ error: "助手已失效" }); return; }
     if (pageUrl !== location.href) { reply({ error: "网页地址已变化，请重新打开浮窗" }); return; }
     if (m.action === "check") reply(true);
     else if (m.action === "scan") reply(scan());
-    else if (m.action === "current") reply(write(lastFocused, m.value));
-    else if (m.action === "fill") reply(m.entries.map(({ id, value }) => {
-      const target = controls.get(id);
-      return { id, reason: write(target?.el, value, target?.info) };
-    }));
+    else if (m.action === "undo") { scan(); reply(undo()); }
+    else if (m.action === "current" || m.action === "fill") {
+      if (m.action === "current") {
+        const focused = lastFocused;
+        scan(); lastFocused = focused;
+      }
+      const entries = m.action === "current" ? [{ id: [...controls].find(([, c]) => c.el === lastFocused)?.[0], value: m.value }] : m.entries;
+      (async () => {
+        const recorded = [], results = [];
+        const batch = { source: m.source, entries: recorded };
+        const operationTicket = ticket;
+        for (const { id, value } of entries) {
+          if (ticket !== operationTicket || pageUrl !== location.href) { results.push({ id, reason: "网页或助手已切换" }); continue; }
+          const target = controls.get(id), before = target && valueOf(target.el);
+          const entry = target && typeof value === "string" && value && visible(target.el) && !fieldInfo(target.el).reason
+            ? { fingerprint: target.fingerprint, unique: target.unique, label: target.info.label, before, pending: true } : null;
+          const discard = () => {
+            recorded.pop();
+            if (!recorded.length) history.splice(history.indexOf(batch), 1);
+          };
+          if (entry) {
+            if (!recorded.length) history.push(batch);
+            historyTargets.set(entry, { el: target.el, restored: false }); recorded.push(entry);
+            if (m.checkpoint) {
+              try {
+                // Persist intent before the page can navigate in response to input.
+                const saved = await chrome.runtime.sendMessage({ type: "history", ticket: operationTicket, history });
+                if (!saved?.value || saved.error) throw new Error("来源保存失败");
+              } catch (error) { discard(); throw error; }
+            }
+          }
+          const attempt = { written: false };
+          const reason = ticket !== operationTicket || pageUrl !== location.href ? "网页或助手已切换"
+            : target?.info.kind === "combobox" ? await writeCombo(target.el, value, target.info, operationTicket, attempt) : write(target?.el, value, target?.info, attempt);
+          const actual = target && valueOf(target.el);
+          // Page formatting can change a value even when validation reports failure.
+          if (entry) {
+            if (attempt.written && actual !== before) { entry.value = actual; delete entry.pending; }
+            // A timed-out click may still take effect, including after SPA navigation.
+            else if (attempt.written && target.info.kind === "combobox") entry.unsettled = documentToken;
+            else discard();
+          }
+          results.push({ id, reason });
+        }
+        reply({ results, history });
+      })().catch(() => reply({ error: "填写未完成，请重新打开助手核对已填内容" }));
+      return true;
+    }
   });
 })();

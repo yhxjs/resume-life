@@ -161,3 +161,38 @@ it("原链接随加密备份恢复，非法地址拒绝导出", async () => {
   const invalid = await (await import("@/app/api/backup/export/route")).POST(request({ password: "test-backup-password", confirmation: "test-backup-password" }));
   await expect(invalid.arrayBuffer()).rejects.toThrow();
 });
+
+it.each(["pdf", "docx"])("%s 导出指定发布版正文，拒绝无效、重复及越权版本", async format => {
+  const route = format === "pdf" ? await import("@/app/api/resumes/[id]/export/pdf/route") : await import("@/app/api/resumes/[id]/export/docx/route");
+  const read = (version: string, id = 1) => route.GET(new Request(`http://localhost/api/resumes/${id}/export/${format}?${version}`), context(id));
+  expect((await read("version=1.0")).status).toBe(400);
+  expect((await read(`version=${publishedId}&version=${publishedId}`)).status).toBe(400);
+  expect((await read(`version=${publishedId}`, 2)).status).toBe(404);
+  const exported = await read(`version=${publishedId}`);
+  expect(exported.status).toBe(200);
+  const bytes = Buffer.from(await exported.arrayBuffer());
+  const text = format === "docx"
+    ? (await (await import("mammoth")).extractRawText({ buffer: bytes })).value
+    : await (await import("../parse-file")).extractTextFromFile("resume.pdf", bytes);
+  expect(text).toContain("发布时姓名");
+  expect(text).not.toContain("草稿姓名");
+});
+
+it("插件分析仅展示当前 JD、发布版和投递所属报告", async () => {
+  const app = apps.createApplication({ ...input, resume_id: 1, resume_version_id: publishedId });
+  const other = apps.createApplication({ company: "其他公司", role: "开发", jd: input.jd, resume_id: 1, resume_version_id: publishedId });
+  const { saveJdPortrait } = await import("../jd-portrait-store");
+  saveJdPortrait(input.jd, { role: "开发", mustSkills: [{ name: "TypeScript", weight: 8, why: "负责开发" }], followups: [], companyStyle: { style: "协作", signals: [] } }, app.id);
+  const { saveDiagnosis } = await import("../diagnosis-history");
+  saveDiagnosis({ resume_id: 1, resume_version_id: publishedId, job_id: "browser", job_title: "开发", jd: input.jd,
+    report: JSON.stringify({ textFormat: "plain-text", match: 8, summary: "匹配依据", modules: [] }), resume_snapshot: JSON.stringify({ title: "发布时标题", modules: [] }), created_at: "2026-01-01" }, app.id);
+  const route = await import("@/app/api/applications/[id]/browser-analysis/route");
+  const read = async (id: number) => (await route.GET(new Request("http://localhost/api/applications/" + id + "/browser-analysis"), context(id))).json();
+  expect(await read(app.id)).toMatchObject({ portrait: { role: "开发" }, diagnosis: { summary: "匹配依据" } });
+  expect(await read(other.id)).toMatchObject({ portrait: null, diagnosis: null });
+  const latest = (await import("../resume-versions")).publishResumeVersion(1, { name: "分析之后发布" }).id;
+  apps.updateApplication(app.id, { resume_version_id: latest });
+  expect(await read(app.id)).toMatchObject({ portrait: { role: "开发" }, diagnosis: null });
+  apps.updateApplication(app.id, { jd: "新 JD" });
+  expect(await read(app.id)).toMatchObject({ portrait: null, diagnosis: null });
+});

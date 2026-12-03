@@ -109,6 +109,7 @@ label {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   margin: 8px 0;
@@ -230,9 +231,33 @@ summary {
   display: none;
 }
 
-#status[data-error=true] {
+#status[data-error=true],#capture-status[data-error=true] {
   background: #fff0eb;
   color: #7e3225;
+}
+
+#capture-status {
+  padding: 8px;
+  border-radius: 5px;
+  background: #eff5f0;
+  overflow-wrap: anywhere;
+}
+
+#provenance {
+  padding: 8px;
+  background: #eff5f0;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+
+#provenance[data-error=true] {
+  background: #fff0eb;
+  color: #7e3225;
+}
+
+#page-context,#analysis-content {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 [hidden] {

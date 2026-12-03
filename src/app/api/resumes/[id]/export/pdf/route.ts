@@ -11,7 +11,7 @@ import {
   renderResumeToHtml,
 } from "@/lib/pdf-render";
 import { anonymizeResumeData, type AnonymizeConfig } from "@/lib/resume-anonymize";
-import { parseResumeExportRequest } from "@/lib/resume-export-request";
+import { parseResumeExportRequest, parseResumeExportVersion } from "@/lib/resume-export-request";
 import { guardResumeExport } from "@/lib/resume-export-guard";
 
 async function exportPdfCore(
@@ -26,7 +26,9 @@ async function exportPdfCore(
     return NextResponse.json({ error: "无效的简历 ID" }, { status: 400 });
   }
 
-  let data = loadResume(numericId);
+  const version = parseResumeExportVersion(req);
+  if (!version.ok) return version.response;
+  let data = version.data === null ? loadResume(numericId) : loadResume(numericId, version.data);
   if (!data) {
     return NextResponse.json({ error: "简历不存在" }, { status: 404 });
   }
@@ -39,7 +41,7 @@ async function exportPdfCore(
     if (blockedOutput) return blockedOutput;
   }
 
-  const customs = data.resume.template.startsWith("custom:")
+  const customs = !data.resume.resolved_style && data.resume.template.startsWith("custom:")
     ? [loadCustomTemplate(Number(data.resume.template.slice("custom:".length)))]
     : [];
   const html = renderResumeToHtml(data, customs);
@@ -67,6 +69,7 @@ async function exportPdfCore(
       "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename*=UTF-8''${safeFilename}`,
       "Content-Length": String(pdfBuffer.length),
+      "Cache-Control": "no-store",
     },
   });
 }
