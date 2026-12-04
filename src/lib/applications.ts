@@ -72,11 +72,11 @@ export function findApplicationSource(value: unknown): { id: number; company: st
     JOIN applications a ON a.id=s.application_id WHERE s.url=?`).get(url) as
     { id: number; company: string; role: string } | undefined;
   if (exact) return exact;
-  // Older records may contain %20 or unescaped ~. Compare their queries using the current encoding.
+  // Older records may retain tracking parameters, fragments or legacy query encodings.
   const parsed = new URL(url);
   const candidates = db.prepare(`SELECT a.id, a.company, a.role, s.url FROM application_sources s
-    JOIN applications a ON a.id=s.application_id WHERE s.url LIKE ? ESCAPE '\\' ORDER BY a.id`)
-    .iterate(`${escapeLike(parsed.origin + parsed.pathname)}?%`) as Iterable<{ id: number; company: string; role: string; url: string }>;
+    JOIN applications a ON a.id=s.application_id WHERE s.url LIKE ? ESCAPE '\\' OR s.url LIKE ? ESCAPE '\\' ORDER BY a.id`)
+    .iterate(`${escapeLike(parsed.origin + parsed.pathname)}?%`, `${escapeLike(parsed.origin + parsed.pathname)}#%`) as Iterable<{ id: number; company: string; role: string; url: string }>;
   for (const { url: storedUrl, ...application } of candidates) {
     if (jobSourceUrl(storedUrl) === url) return application;
   }

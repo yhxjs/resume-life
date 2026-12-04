@@ -58,7 +58,8 @@ function submit() {
 describe("ApplicationDialog 新建/编辑投递卡片", () => {
   it("再次采集展示 JD 增删差异，只有明确采用才替换原文", async () => {
     renderDialog({ initialData: { ...savedApplication, jd: "负责 React 开发" },
-      capture: { company: "公司", role: "前端", jd: "负责 Vue 开发", source_url: "https://example.test/job" } });
+      capture: { company: "公司", role: "前端", jd: "负责 Vue 开发", source_url: "https://example.test/job", warning: "当前 JD 仅展示部分内容，请登录后重新采集。" } });
+    expect(screen.getByText("当前 JD 仅展示部分内容，请登录后重新采集。")).toBeTruthy();
     expect(document.querySelector("del")?.textContent).toBe("React");
     expect(document.querySelector("ins")?.textContent).toBe("Vue");
     expect((screen.getByLabelText("岗位 JD / 职位要求") as HTMLTextAreaElement).value).toBe("负责 React 开发");

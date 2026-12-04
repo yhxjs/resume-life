@@ -19,12 +19,37 @@
   <div class="tabs" role="tablist" aria-label="简历工具">
     <button id="form-tab" role="tab" aria-selected="true" aria-controls="form-pane">填写网页</button>
     <button id="copy-tab" role="tab" aria-selected="false" aria-controls="copy-pane">简历资料</button>
+    <button id="answer-tab" role="tab" aria-selected="false" aria-controls="answer-pane">常用回答</button>
   </div>
   <section id="form-pane" role="tabpanel" aria-labelledby="form-tab">
+    <details id="draft-tools"><summary>本页草稿</summary>
+      <p class="muted">保存已填写内容和字段对应，仅存于当前浏览器。恢复时只填空白且能唯一匹配的字段，验证码和登录信息不保存。</p>
+      <p id="draft-status" aria-live="polite">正在读取草稿…</p>
+      <div id="draft-applications" hidden><p id="draft-candidate-hint">本页保存过以下岗位的草稿，请确认本次申请的岗位后继续。</p>
+        <label>草稿所属岗位<select id="draft-application"><option value="">选择岗位</option></select></label>
+        <button id="draft-resume" disabled>确认岗位并读取草稿</button>
+      </div>
+      <label><input id="draft-auto" type="checkbox" checked>保存后自动更新（助手打开期间）</label>
+      <p id="draft-auto-status" class="muted" aria-live="polite"></p>
+      <div class="actions"><button id="draft-save">保存本页草稿</button><button id="draft-load">重新读取草稿</button><button id="draft-restore" disabled>恢复草稿</button><button id="draft-delete" disabled>清除草稿</button></div>
+    </details>
     <div class="actions"><button id="fill" class="primary" disabled>填入本页</button><button id="scan">重新识别</button><button id="undo" disabled>撤销上次填入</button></div>
+    <div id="fill-results" aria-live="polite" hidden></div>
     <div id="fields"></div><div id="frames"></div>
   </section>
   <section id="copy-pane" role="tabpanel" aria-labelledby="copy-tab" hidden><div id="library"></div></section>
+  <section id="answer-pane" role="tabpanel" aria-labelledby="answer-tab" hidden>
+    <p id="answer-context" class="muted"></p>
+    <div class="actions"><button id="answer-new">新增回答</button><button id="answer-reload">重新读取回答</button></div>
+    <div id="answer-editor" hidden>
+    <label>问题或用途<input id="answer-question" maxlength="200" placeholder="如：为什么选择这家公司"></label>
+    <label>适用范围<select id="answer-target"><option value="application">当前岗位</option><option value="company">当前公司</option><option value="global">通用</option></select></label>
+    <label>回答<textarea id="answer-text" maxlength="10000" rows="6"></textarea></label><p id="answer-length" class="muted">0 / 10000 字</p>
+    <div class="actions"><button id="answer-save" class="primary">保存回答</button><button id="answer-cancel">取消编辑</button></div>
+    </div>
+    <p class="muted">回答仅存于当前浏览器。先点击网页输入框，再选「填到当前框」；已有内容会保留。</p>
+    <div id="answers"></div>
+  </section>
   <section id="application" hidden><h2>看板投递</h2><p id="job"></p><button id="mark">在看板标记已投递</button>
     <div id="confirm" hidden><p id="confirm-text"></p><button id="commit" class="primary">确认标记已投递</button> <button id="cancel">取消</button></div>
   </section>

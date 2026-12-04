@@ -73,8 +73,11 @@ it.each([false, true])("含转义查询的职位链接去重，先采集跟踪�
   expect(db.prepare("SELECT COUNT(*) AS n FROM applications").get()).toEqual({ n: 1 });
 });
 
-it("旧编码链接仍能查询和去重，并原样往返加密备份", async () => {
-  const legacyUrl = "https://jobs.example.test/job?id=abc%20def~ghi";
+it.each([
+  "https://jobs.example.test/job?id=abc%20def~ghi",
+  "https://www.zhipin.com/job_detail/abc123.html?_security_check=first&lid=abc%20def~ghi",
+  "https://www.liepin.com/job/123.shtml?ckId=first",
+])("旧链接仍能查询和去重，并原样往返加密备份：%s", async legacyUrl => {
   const app = apps.createApplication(input);
   db.prepare("UPDATE application_sources SET url=? WHERE application_id=?").run(legacyUrl, app.id);
   const tracked = legacyUrl + "&utm_source=mail";
@@ -94,6 +97,13 @@ it("旧编码链接仍能查询和去重，并原样往返加密备份", async (
   expect(restored.status).toBe(200);
   expect(apps.getApplicationById(app.id)?.source_url).toBe(legacyUrl);
   expect(apps.findApplicationSource(tracked)?.id).toBe(app.id);
+});
+
+it("已保存的猎聘详情页锚点链接不会生成重复职位", async () => {
+  const app = apps.createApplication(input);
+  db.prepare("UPDATE application_sources SET url=? WHERE application_id=?").run("https://www.liepin.com/a/123.shtml#company", app.id);
+  expect(apps.findApplicationSource("https://www.liepin.com/a/123.shtml?ckId=new")?.id).toBe(app.id);
+  expect(() => apps.createApplication({ ...input, source_url: "https://www.liepin.com/a/123.shtml" })).toThrow();
 });
 
 it.each([null, 123, "file:///tmp/resume", "javascript:alert(1)", "https://user:pass@jobs.example.test/", ""]) (

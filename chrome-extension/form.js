@@ -15,11 +15,19 @@
   const controls = new Map();
   const elementIds = new WeakMap();
   const historyTargets = new WeakMap();
+  const snapshotTargets = new WeakMap();
+  const observedAmbiguous = new Set();
+  let fieldFingerprints = new WeakMap();
+  const sensitiveFingerprints = new Set();
   const documentToken = crypto.randomUUID ? crypto.randomUUID() : String(Math.random());
   let controlSequence = 0;
   let history = [];
   const listening = new WeakSet();
   const selector = 'input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],[role="combobox"]';
+  const domesticRecruitment = /(^|\.)(zhipin|liepin)\.com$/.test(location.hostname);
+  const sectionsSelector = "fieldset,section,[role=group],.resume-section,.resume-block,.resume-item";
+  const loginSelector = '[class*="login"],[class*="signin"],[class*="sign-in"],[id*="login"],form[action*="login"],.sign-form,.sign-content';
+  const loginScopeSelector = sectionsSelector + ",form,dialog,[role=dialog]," + loginSelector;
   const clean = text => (text || "").replace(/[\s*＊:：()（）_-]+/g, "").toLowerCase();
   const rules = [
     ["basic", "name", /^(姓名|中文名|真实姓名|fullname|name|yourname)$/],
@@ -50,7 +58,7 @@
     ["", "end", /^(结束时间|结束日期|结束年月|截止时间|enddate|to)$/],
     ["", "description", /^(描述|经历描述|description|responsibilities)$/],
   ];
-  const protect = /验证码|校验码|密码|证件|身份证|授权|隐私|同意|声明|紧急联系人|推荐人|captcha|password|verificationcode|onetimecode|consent|referee|emergencycontact/i;
+  const protect = /验证码|校验码|密码|证件|身份证|授权|隐私|同意|声明|紧急联系人|推荐人|captcha|password|verificationcode|onetimecode|smscode|consent|referee|emergencycontact/i;
   const nonText = /^(hidden|password|file|checkbox|radio|button|submit|reset|image|color|range|search)$/;
   function visible(el) {
     if (!el.isConnected || !el.getClientRects().length || el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
@@ -61,21 +69,27 @@
   function fieldInfo(el) {
     const root = el.getRootNode();
     const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent || "").join(" ").trim();
-    const item = el.closest(".ant-form-item,.el-form-item,.form-item,.form-group,[data-field]");
-    const caption = (el.labels?.[0] || el.closest("label") || item?.querySelector("label,.label,.ant-form-item-label"))?.cloneNode(true);
+    const item = el.closest(".ant-form-item,.el-form-item,.form-item,.form-group,[data-field]" + (domesticRecruitment ? ",.form-row,.ant-c-form-item" : ""));
+    const caption = (el.labels?.[0] || el.closest("label") || item?.querySelector("label,.label,.ant-form-item-label" +
+      (domesticRecruitment ? ",.item-label,.form-label,.ant-c-form-item-label" : "")))?.cloneNode(true);
     caption?.querySelectorAll(selector).forEach(control => control.remove());
     const label = (el.getAttribute("aria-label") || labelled || caption?.textContent ||
       el.placeholder || el.name || el.id || "未命名字段").trim().slice(0, 160);
-    const section = el.closest("fieldset,section,[role=group],.resume-section,.resume-block,.resume-item");
+    const section = el.closest(sectionsSelector);
     const heading = section?.querySelector("legend,h2,h3,h4,.section-title")?.textContent || section?.getAttribute("aria-label") || "";
     const scope = /教育|学历|education/i.test(heading) ? "education" : /项目|project/i.test(heading) ? "projects" : /工作|实习|work|employment/i.test(heading) ? "work" : "";
-    const denied = protect.test(clean([label, el.name, el.autocomplete, heading].join(" ")));
-    const search = clean(label).replace(/^(请输入|请填写|请选择|填写|选择)/, "");
+    const loginScope = el.closest(loginScopeSelector) || el.form;
+    // A hidden or separately grouped login must not classify the entire application form as credentials.
+    const login = /(?:^|\s)username(?:\s|$)/i.test(el.autocomplete || "") || el.closest(loginSelector) ||
+      [...(loginScope?.querySelectorAll('input[type="password"],input[autocomplete~="current-password" i],input[autocomplete~="new-password" i]') || [])]
+        .some(password => visible(password) && (password.closest(loginScopeSelector) || password.form) === loginScope);
+    const denied = Boolean(login) || protect.test(clean([label, el.name, el.autocomplete, heading].join(" ")));
+    const search = clean(label).replace(/^(请输入|请填写|请选择|填写|选择)(您的|你的)?/, "");
     const rule = rules.find(([, , regex]) => regex.test(search));
     let type = rule?.[0] || scope, key = rule?.[1] || "";
     if (scope === "projects" && /^(角色|职位|职务|role)$/.test(search)) { type = scope; key = "role"; }
-    const combo = el.getAttribute("role") === "combobox" || Boolean(el.closest('.ant-select,.el-select,[aria-haspopup=listbox]'));
-    const custom = combo || Boolean(el.closest('.ant-picker,.el-date-editor'));
+    const combo = el.getAttribute("role") === "combobox" || Boolean(el.closest('.ant-select,.el-select,[aria-haspopup=listbox]' + (domesticRecruitment ? ',.ant-c-select,.dropdown-select' : '')));
+    const custom = combo || Boolean(el.closest('.ant-picker,.el-date-editor' + (domesticRecruitment ? ',.ant-c-picker' : '')));
     const supportedCombo = combo && Boolean(el.getAttribute("aria-controls") || el.getAttribute("aria-owns"));
     const datePattern = el.placeholder?.match(/^(YYYY|yyyy)[-/.](MM|mm)(?:[-/.](DD|dd))?$/);
     const supportedDate = !combo && custom && datePattern && el.tagName === "INPUT" && !el.readOnly;
@@ -85,13 +99,45 @@
       : Boolean(value?.trim() && !(combo && /^(请选择.*|select|please select.*)$/i.test(value.trim())));
     let reason = "";
     if (denied) reason = "本人填写";
-    else if (el.disabled || el.matches(":disabled") || el.readOnly || el.closest('[aria-readonly=true],[aria-disabled=true]')) reason = "只读";
+    else if (el.disabled || el.matches(":disabled") || (el.readOnly && !supportedCombo) || el.closest('[aria-readonly=true],[aria-disabled=true]')) reason = "只读";
     else if ((custom && !supportedCombo && !supportedDate) || (el.tagName === "SELECT" && el.multiple)) reason = "请手动选择";
     else if (hasValue) reason = "已有内容";
     return { label, type, key, reason, heading: heading.trim().slice(0, 60), kind: supportedCombo ? "combobox" : supportedDate ? datePattern[3] ? "custom-date" : "custom-month" : el.tagName === "SELECT" ? "select" : el.type || "text",
       options: el.tagName === "SELECT" ? Array.from(el.options).filter(o => !o.disabled && !o.parentElement?.disabled).map(o => o.textContent.trim()) : [] };
   }
-  function scan() {
+  const observations = () => ({ ambiguous: [...observedAmbiguous], sensitive: [...sensitiveFingerprints] });
+  function redactHistory(batches) {
+    for (const batch of batches) for (const entry of batch.entries) {
+      if (!entry.redacted && !sensitiveFingerprints.has(entry.fingerprint)) continue;
+      sensitiveFingerprints.add(entry.fingerprint);
+      delete entry.before; delete entry.value; delete entry.pending; delete entry.unsettled;
+      entry.redacted = true;
+    }
+  }
+  function scan(draftValues = [], savedHistory, preserveHistory = false, sensitive = []) {
+    for (const fingerprint of sensitive) sensitiveFingerprints.add(fingerprint);
+    for (const batch of savedHistory || []) for (const entry of batch.entries) {
+      if (entry.redacted) sensitiveFingerprints.add(entry.fingerprint);
+    }
+    redactHistory(history);
+    if (savedHistory?.length) {
+      redactHistory(savedHistory);
+      const entryKey = (batch, entry) => JSON.stringify([batch.source, { ...entry, unique: false }]);
+      const invalid = new Set(savedHistory.flatMap(batch => batch.entries.filter(entry => entry.unique === false)
+        .map(entry => entryKey(batch, entry))));
+      for (const batch of history) for (const entry of batch.entries) {
+        if (invalid.has(entryKey(batch, entry))) entry.unique = false;
+      }
+      // Recovered documents may have used different versions for the same field.
+      const key = (batch, entry) => preserveHistory ? entryKey(batch, entry) : entry.fingerprint;
+      const current = new Set(history.flatMap(batch => batch.entries.map(entry => key(batch, entry))));
+      const recovered = [];
+      for (const batch of savedHistory) {
+        const entries = batch.entries.filter(entry => !current.has(key(batch, entry)));
+        if (entries.length) recovered.push({ ...batch, entries });
+      }
+      history = [...recovered, ...history];
+    }
     const fields = [], frames = new Set(), sections = new Map(), occurrences = new Map();
     controls.clear();
     function walk(root, path = "") {
@@ -104,43 +150,124 @@
       }
       if (root.activeElement?.matches(selector)) lastFocused = root.activeElement;
       for (const el of root.querySelectorAll(selector)) {
-        if (!visible(el) || (nonText.test(el.type || "") && el.getAttribute("role") !== "combobox") || el.parentElement?.closest('[contenteditable=true],[contenteditable=plaintext-only],[role=combobox]')) continue;
+        const info = fieldInfo(el);
+        // Keep former identities only for deletion, never to rebind a changed field.
+        if (el.type === "password" || info.reason === "本人填写") {
+          for (const fingerprint of fieldFingerprints.get(el) || []) sensitiveFingerprints.add(fingerprint);
+        }
+        if ((nonText.test(el.type || "") && el.getAttribute("role") !== "combobox") || el.parentElement?.closest('[contenteditable=true],[contenteditable=plaintext-only],[role=combobox]')) continue;
+        const section = el.closest(sectionsSelector) || root;
+        const identity = JSON.stringify([path, section.id ? [section.id, info.heading] : info.heading, el.id, el.name, el.tagName, info.kind, info.label]);
+        // Hidden steps also count: visibility must not turn repeated fields into
+        // a unique identity that can replace or receive another step's draft.
+        const occurrence = occurrences.get(identity) || 0; occurrences.set(identity, occurrence + 1);
+        if (!visible(el)) continue;
         if (!elementIds.has(el)) elementIds.set(el, String(++controlSequence));
         const id = elementIds.get(el);
-        const info = fieldInfo(el);
-        const section = el.closest("fieldset,section,[role=group],.resume-section,.resume-block,.resume-item") || root;
         if (!sections.has(section)) sections.set(section, sections.size);
-        const identity = JSON.stringify([path, section.id || info.heading, el.id, el.name, el.tagName, info.kind, info.label]);
-        const occurrence = occurrences.get(identity) || 0; occurrences.set(identity, occurrence + 1);
         const fingerprint = identity + ":" + occurrence;
+        if (info.reason === "本人填写") sensitiveFingerprints.add(fingerprint);
+        if (!fieldFingerprints.has(el)) fieldFingerprints.set(el, new Set());
+        fieldFingerprints.get(el).add(fingerprint);
         controls.set(id, { el, info, identity, fingerprint }); fields.push({ id, identity, fingerprint, section: sections.get(section), ...info });
       }
       for (const el of root.querySelectorAll("*")) {
         if (el.shadowRoot) walk(el.shadowRoot, path + "/shadow:" + (el.id || el.tagName));
-        if (el.tagName !== "IFRAME" || !visible(el)) continue;
-        if (el.contentDocument) walk(el.contentDocument, path + "/frame:" + (el.id || el.src));
-        else if (/^https?:\/\//.test(el.src)) frames.add(el.src);
+        if (el.tagName !== "IFRAME") continue;
+        // A stable iframe ID can host different jobs; src may also stay stale after in-frame navigation.
+        if (el.contentDocument) walk(el.contentDocument, path + "/frame:" + JSON.stringify([el.id, el.contentDocument.URL]));
+        else if (visible(el) && /^https?:\/\//.test(el.src)) frames.add(el.src);
       }
     }
     walk(document);
+    redactHistory(history);
     for (const field of fields) field.unique = controls.get(field.id).unique = occurrences.get(field.identity) === 1;
+    // Keep observations until an explicit save confirms a currently unique field.
+    const ambiguous = [...occurrences].filter(([, count]) => count > 1).map(([identity]) => identity + ":0");
+    for (const fingerprint of ambiguous) observedAmbiguous.add(fingerprint);
     // Wait for lazy fields, but never retry a binding that was ambiguous or replaced.
     for (const batch of history) for (const entry of batch.entries) {
+      if (ambiguous.includes(entry.fingerprint)) { entry.unique = false; snapshotTargets.set(entry, undefined); }
+      const snapshotBinding = snapshotTargets.get(entry);
+      if (snapshotBinding) {
+        const target = controls.get(elementIds.get(snapshotBinding.el));
+        if (occurrences.get(snapshotBinding.identity) > 1 || (target && target.fingerprint !== entry.fingerprint)) snapshotTargets.set(entry, undefined);
+      }
       const binding = historyTargets.get(entry);
       if (entry.unsettled && (entry.unsettled !== documentToken || (binding && valueOf(binding.el) !== entry.before))) delete entry.unsettled;
       if (binding?.restored) {
         // Restored bindings must remain unique as more fields appear.
         const target = controls.get(elementIds.get(binding.el));
-        if (target && (!target.unique || target.fingerprint !== entry.fingerprint)) historyTargets.set(entry, undefined);
+        if (!entry.unique || (target && (!target.unique || target.fingerprint !== entry.fingerprint))) historyTargets.set(entry, undefined);
       } else if (!historyTargets.has(entry)) {
         const target = [...controls.values()].find(c => c.fingerprint === entry.fingerprint);
         if (target || !entry.unique) historyTargets.set(entry, entry.unique && target?.unique ? { el: target.el, restored: true } : undefined);
       }
     }
-    return { fields, frames: [...frames], history, documentToken };
+    // Browsers can retain form content after the extension session is lost.
+    // Reattach known provenance without writing fields or replacing newer sources.
+    for (const saved of draftValues) {
+      if (!saved.source || saved.blocked || observedAmbiguous.has(saved.fingerprint) || sensitiveFingerprints.has(saved.fingerprint)) continue;
+      const target = [...controls.values()].find(control => control.unique && control.fingerprint === saved.fingerprint);
+      if (!target || !["已有内容", "只读"].includes(target.info.reason)) continue;
+      const actual = valueOf(target.el);
+      if ((target.el.tagName === "SELECT" ? target.el.selectedOptions[0]?.textContent.trim() : actual) !== saved.value) continue;
+      if (sourceOf(target) !== undefined) continue;
+      const entry = { fingerprint: saved.fingerprint, unique: true, label: target.info.label, before: "", value: actual };
+      historyTargets.set(entry, { el: target.el, restored: true });
+      snapshotTargets.set(entry, { el: target.el, identity: target.identity });
+      history.push({ source: saved.source, entries: [entry] });
+    }
+    return { fields, frames: [...frames], history, documentToken, ...observations() };
+  }
+  function snapshot() {
+    const { fields, ambiguous } = scan(), values = [], skipped = [], seen = new Set(sensitiveFingerprints);
+    const batches = [...history].reverse();
+    for (const field of fields) {
+      // Remove older saved values once a field is recognized as sensitive.
+      if (field.reason === "本人填写" || sensitiveFingerprints.has(field.fingerprint)) { seen.add(field.fingerprint); continue; }
+      if (field.reason && field.reason !== "已有内容") continue;
+      if (!field.unique) { skipped.push(field.label); continue; }
+      seen.add(field.fingerprint);
+      const el = controls.get(field.id).el, actual = valueOf(el);
+      if (!actual.trim() || !field.reason) continue;
+      const source = sourceOf(controls.get(field.id), batches);
+      if (source === null) return { error: field.label + "的历史填写来源不唯一，请核对并撤销后重新填写", ...observations() };
+      values.push({ fingerprint: field.fingerprint, label: field.label,
+        value: el.tagName === "SELECT" ? el.selectedOptions[0]?.textContent.trim() : actual, source });
+    }
+    return { values, skipped, seen: [...seen], ambiguous, sensitive: [...sensitiveFingerprints], documentToken,
+      fields: fields.map(({ id, identity, unique }) => ({ id, identity, unique })) };
+  }
+  function sourceOf({ el, fingerprint, identity }, batches = [...history].reverse()) {
+    const actual = valueOf(el);
+    const direct = batches.filter(batch => batch.entries.some(entry => historyTargets.get(entry)?.el === el));
+    const confirmed = direct.find(batch => batch.entries.some(entry => {
+      const binding = historyTargets.get(entry);
+      return binding?.el === el && (!binding.restored || snapshotTargets.get(entry)?.el === el);
+    }));
+    if (confirmed) return confirmed.source;
+    const sourceKey = source => JSON.stringify([source?.scope, source?.kind, source?.resume, source?.version, source?.answer]);
+    // Text (including a saved manual edit) cannot identify which document filled
+    // a restored field. Keep conflicting sources until the user resolves them.
+    if (new Set(direct.map(batch => sourceKey(batch.source))).size > 1) return null;
+    if (direct.length) {
+      const batch = direct[0];
+      for (const entry of batch.entries) if (historyTargets.get(entry)?.el === el) snapshotTargets.set(entry, { el, identity });
+      return batch.source;
+    }
+    return batches.find(batch => batch.entries.some(entry => {
+        const previous = snapshotTargets.has(entry) ? snapshotTargets.get(entry)?.el : historyTargets.get(entry)?.el;
+        // Preserve provenance across a remount, including manual edits, without rebinding undo.
+        if (entry.unique && !entry.pending && entry.fingerprint === fingerprint && previous &&
+            (previous === el || (!previous.isConnected && (entry.value === actual || valueOf(previous) === actual)))) {
+          snapshotTargets.set(entry, { el, identity }); return true;
+        }
+        return false;
+      }))?.source;
   }
   const valueOf = el => el.isContentEditable ? el.innerText : el.getAttribute("aria-valuetext") ||
-    el.closest('.ant-select,.el-select')?.querySelector('.ant-select-selection-item,.el-select__selected-item')?.textContent || el.value || (el.getAttribute("role") === "combobox" ? el.textContent : "") || "";
+    el.closest('.ant-select,.el-select,.ant-c-select')?.querySelector('.ant-select-selection-item,.el-select__selected-item,.ant-c-select-selection-item')?.textContent || el.value || (el.getAttribute("role") === "combobox" ? el.textContent : "") || "";
   function setValue(el, value) {
     if (el.isContentEditable) el.innerText = value;
     else {
@@ -158,6 +285,11 @@
       const batch = history[index], batchResults = [];
       for (const entry of batch.entries) {
         const el = historyTargets.get(entry)?.el;
+        if (entry.redacted) {
+          batchResults.push({ label: entry.label, reason: el?.isConnected && !valueOf(el)
+            ? "" : "敏感字段内容已从历史清除，请手动清空原字段后再撤销" });
+          continue;
+        }
         if (entry.unsettled) { batchResults.push({ label: entry.label, reason: "下拉选择结果尚未确认，请刷新页面核对并还原此字段后再次撤销" }); continue; }
         if (el && valueOf(el) === entry.before) { batchResults.push({ label: entry.label, reason: "" }); continue; }
         if (entry.pending) { batchResults.push({ label: entry.label, reason: "填写曾中断或结果未确认，请在网页核对并还原此字段后再次撤销" }); continue; }
@@ -206,6 +338,7 @@
     if (current.label !== info.label || current.heading !== info.heading || current.key !== info.key || current.type !== info.type) return "字段已变化";
     const options = matchingOptions();
     if (options.length !== 1) return "下拉选项不匹配，请手动选择";
+    if (attempt.matches && !attempt.matches()) return "字段不能唯一匹配，请重新识别";
     attempt.written = true;
     options[0].click();
     await waitForPage(() => clean(valueOf(el)) === clean(text), root);
@@ -261,7 +394,10 @@
     const samePage = pageUrl === location.href;
     ticket = nextTicket;
     pageUrl = location.href;
-    if (!samePage) history = savedHistory || [];
+    if (!samePage) {
+      history = savedHistory || []; observedAmbiguous.clear();
+      fieldFingerprints = new WeakMap(); sensitiveFingerprints.clear();
+    }
     host?.remove();
     if (sidePanel) { host = null; scan(); return; }
     host = document.createElement("div");
@@ -303,9 +439,23 @@
     }
     if (!ticket || ticket !== m.ticket) { reply({ error: "助手已失效" }); return; }
     if (pageUrl !== location.href) { reply({ error: "网页地址已变化，请重新打开浮窗" }); return; }
-    if (m.action === "check") reply(true);
-    else if (m.action === "scan") reply(scan());
-    else if (m.action === "undo") { scan(); reply(undo()); }
+    for (const fingerprint of m.sensitive || []) sensitiveFingerprints.add(fingerprint);
+    redactHistory(history);
+    if (m.action === "check") reply(observations());
+    else if (m.action === "scan") reply(scan(m.draftValues, m.history, m.preserveHistory, m.sensitive));
+    else if (m.action === "snapshot") reply(snapshot());
+    else if (m.action === "acknowledgeDraft") {
+      const { fields } = scan();
+      for (const field of fields) if (field.unique && m.fingerprints.includes(field.fingerprint)) observedAmbiguous.delete(field.fingerprint);
+      reply(observations());
+    }
+    else if (m.action === "focus") {
+      scan();
+      const target = controls.get(m.id);
+      if (!target || !visible(target.el)) reply({ error: "字段已变化，请重新识别", ...observations() });
+      else { target.el.scrollIntoView({ block: "center" }); target.el.focus({ preventScroll: true }); reply(observations()); }
+    }
+    else if (m.action === "undo") { scan(); reply({ ...undo(), ...observations() }); }
     else if (m.action === "current" || m.action === "fill") {
       if (m.action === "current") {
         const focused = lastFocused;
@@ -316,11 +466,29 @@
         const recorded = [], results = [];
         const batch = { source: m.source, entries: recorded };
         const operationTicket = ticket;
-        for (const { id, value } of entries) {
+        for (const { id, value, fingerprint, requireUnique } of entries) {
           if (ticket !== operationTicket || pageUrl !== location.href) { results.push({ id, reason: "网页或助手已切换" }); continue; }
           const target = controls.get(id), before = target && valueOf(target.el);
-          const entry = target && typeof value === "string" && value && visible(target.el) && !fieldInfo(target.el).reason
-            ? { fingerprint: target.fingerprint, unique: target.unique, label: target.info.label, before, pending: true } : null;
+          const unique = m.restore || requireUnique;
+          if ((unique || fingerprint !== undefined) && (target?.fingerprint !== fingerprint || (unique && !target?.unique))) {
+            results.push({ id, reason: "字段不能唯一匹配，请重新识别" }); continue;
+          }
+          const adopting = m.restore && target?.unique && fieldInfo(target.el).reason === "已有内容" &&
+            (target.el.tagName === "SELECT" ? target.el.selectedOptions[0]?.textContent.trim() : before) === value;
+          // Equal text is not permission to relabel an existing fill. Preserve
+          // its resume/version constraint instead of laundering it through a draft.
+          const existingSource = adopting && sourceOf(target);
+          if (existingSource === null) { results.push({ id, reason: "已有多个填写来源，请核对并撤销后重新填写" }); continue; }
+          if (existingSource) {
+            scan();
+            const current = controls.get(id);
+            const matches = current?.fingerprint === fingerprint && current.unique && !observedAmbiguous.has(fingerprint);
+            const sameSource = ["scope", "kind", "resume", "version", "answer"].every(key => existingSource[key] === m.source?.[key]);
+            results.push({ id, reason: !matches ? "字段不能唯一匹配，请重新识别" : sameSource ? "" : "已有填写来源，保留当前内容与来源" });
+            continue;
+          }
+          const writable = target && typeof value === "string" && value && visible(target.el) && !fieldInfo(target.el).reason;
+          const entry = writable || adopting ? { fingerprint: target.fingerprint, unique: target.unique, label: target.info.label, before: adopting ? "" : before, pending: true } : null;
           const discard = () => {
             recorded.pop();
             if (!recorded.length) history.splice(history.indexOf(batch), 1);
@@ -337,20 +505,30 @@
             }
           }
           const attempt = { written: false };
-          const reason = ticket !== operationTicket || pageUrl !== location.href ? "网页或助手已切换"
+          // Check again after the checkpoint and after lazy dropdown options load.
+          if (unique || fingerprint !== undefined) attempt.matches = () => {
+            if (ticket !== operationTicket || pageUrl !== location.href) return false;
+            scan();
+            const current = controls.get(id);
+            return current?.fingerprint === fingerprint && (!unique || (current.unique && !observedAmbiguous.has(fingerprint)));
+          };
+          const matches = !attempt.matches || attempt.matches();
+          const adopted = matches && adopting && visible(target.el) && valueOf(target.el) === before && fieldInfo(target.el).reason === "已有内容";
+          const reason = ticket !== operationTicket || pageUrl !== location.href ? "网页或助手已切换" : !matches ? "字段不能唯一匹配，请重新识别" : adopting ? adopted ? "" : "字段已变化"
             : target?.info.kind === "combobox" ? await writeCombo(target.el, value, target.info, operationTicket, attempt) : write(target?.el, value, target?.info, attempt);
           const actual = target && valueOf(target.el);
           // Page formatting can change a value even when validation reports failure.
           if (entry) {
-            if (attempt.written && actual !== before) { entry.value = actual; delete entry.pending; }
+            if (adopted || (attempt.written && actual !== before)) { entry.value = actual; delete entry.pending; }
             // A timed-out click may still take effect, including after SPA navigation.
             else if (attempt.written && target.info.kind === "combobox") entry.unsettled = documentToken;
             else discard();
           }
           results.push({ id, reason });
+          if (ticket === operationTicket && pageUrl === location.href) scan();
         }
-        reply({ results, history });
-      })().catch(() => reply({ error: "填写未完成，请重新打开助手核对已填内容" }));
+        reply({ results, history, ...observations() });
+      })().catch(() => reply({ error: "填写未完成，请重新打开助手核对已填内容", ...observations() }));
       return true;
     }
   });

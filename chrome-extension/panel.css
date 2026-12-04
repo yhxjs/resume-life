@@ -22,6 +22,30 @@ button,select {
   color: inherit;
 }
 
+#answer-editor>label {
+  display: block;
+  margin: 8px 0;
+}
+
+#answer-pane input,#answer-pane textarea {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  border: 1px solid #adbbb4;
+  border-radius: 4px;
+}
+
+#answer-pane textarea {
+  resize: vertical;
+}
+
+#fill-results {
+  padding: 8px;
+  background: #fff6eb;
+  border-radius: 5px;
+}
+
 button,select,summary,input {
   accent-color: #23624e;
 }

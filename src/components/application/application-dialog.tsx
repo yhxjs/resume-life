@@ -55,7 +55,7 @@ interface SeriesOption {
 
 interface ApplicationDialogProps {
   initialData?: Application | null;
-  capture?: { company: string; role: string; jd: string; source_url: string; salary_range?: string; location?: string };
+  capture?: { company: string; role: string; jd: string; source_url: string; salary_range?: string; location?: string; warning?: string };
   onDuplicate?: () => void;
   defaultStage?: ApplicationStage;
   stageOverride?: ApplicationStage;
@@ -553,6 +553,7 @@ function ApplicationDialogContent({
           )}
 
           {/* 岗位 JD */}
+          {capture?.warning && <p role="status" className="rounded-lg border border-line bg-surface p-3 text-sm text-muted">{capture.warning}</p>}
           <div>
             <div className="flex items-center justify-between">
               <label htmlFor={`${formId}-jd`} className={labelCls}>岗位 JD / 职位要求</label>

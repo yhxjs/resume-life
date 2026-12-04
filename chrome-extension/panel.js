@@ -13,10 +13,11 @@ const currentSource = () => ({ scope: sourceScope, resume: Number(byId("resume")
   label: byId("resume").selectedOptions[0]?.text + " · " + byId("version").selectedOptions[0]?.text });
 const sameSource = (a, b) => a?.scope === b?.scope && a?.resume === b?.resume && a?.version === b?.version;
 const usedSources = () => [...previousSources, ...history.map(batch => batch.source)].filter(Boolean);
-const sourceConflict = () => usedSources().some(source => !sameSource(source, currentSource()));
+const sourceConflict = () => usedSources().some(source => source.scope !== sourceScope ||
+  (!["answer", "manual"].includes(source.kind) && !sameSource(source, currentSource())));
 const groupId = group => group.id || JSON.stringify([group.type, group.title]);
 const fieldRef = (group, field) => JSON.stringify([groupId(group), field.id || field.key]);
-function reconcilePreferences() {
+function reconcilePreferences(ambiguous = []) {
   const savedFields = preferences.fields || [];
   const sameDocument = preferences.documentToken === documentToken;
   const retainedFields = sameDocument ? savedFields.filter(saved => !fields.some(field => field.id === saved.id)) : [];
@@ -38,7 +39,7 @@ function reconcilePreferences() {
       if (!values || !Object.hasOwn(values, key)) continue;
       const rebound = !sameDocument || !matches.length || preferences.restoredBindings?.[key]?.[field.id];
       // A reload binding is tentative until the user confirms it on this page.
-      if (rebound && !field.unique) continue;
+      if (rebound && (!field.unique || ambiguous.includes(field.identity + ":0"))) continue;
       restored[key][field.id] = values[key];
       if (rebound) restoredBindings[key][field.id] = true;
     }
@@ -126,8 +127,97 @@ async function command(action, params = {}) {
 }
 function tab(form) {
   hidePreview();
-  byId("form-pane").hidden = !form; byId("copy-pane").hidden = form;
-  byId("form-tab").setAttribute("aria-selected", String(form)); byId("copy-tab").setAttribute("aria-selected", String(!form));
+  const selected = form === "answer" ? "answer" : form ? "form" : "copy";
+  for (const name of ["form", "copy", "answer"]) {
+    byId(name + "-pane").hidden = name !== selected;
+    byId(name + "-tab").setAttribute("aria-selected", String(name === selected));
+  }
+}
+function showResults(results) {
+  const box = byId("fill-results"); box.replaceChildren();
+  const issues = results.filter(item => item.reason); box.hidden = !issues.length;
+  if (!issues.length) return;
+  box.append(element("strong", "以下字段需要核对"));
+  for (const issue of issues) {
+    const row = element("div", undefined, "field");
+    row.append(element("p", (issue.label || fields.find(field => field.id === issue.id)?.label || "当前输入框") + " · " + issue.reason));
+    if (issue.id) row.append(button("定位字段", () => command("focus", { id: issue.id })));
+    box.append(row);
+  }
+}
+let draft = null, answers = [], editingAnswer = null, draftWatching = false, draftSaving = false;
+let draftApplications = [], draftPaused = "";
+let answerLocks = 0;
+function lockAnswers(locked) {
+  answerLocks += locked ? 1 : -1;
+  byId("answer-pane").inert = answerLocks > 0;
+}
+function renderDraft() {
+  byId("draft-status").textContent = draft ? `已保存 ${draft.count} 项 · ${new Date(draft.savedAt).toLocaleString()}` +
+    (draft.skipped?.length ? "；同名重复字段未保存：" + draft.skipped.join("、") : "") +
+    (draft.blocked?.length ? "；旧草稿字段曾重复，需手动核对：" + draft.blocked.join("、") : "") : "本页还没有保存草稿";
+  byId("draft-restore").disabled = writing || !draft;
+  byId("draft-delete").disabled = writing || !draft;
+  byId("draft-resume").disabled = writing || !byId("draft-application").value;
+  byId("draft-auto-status").textContent = !byId("draft-auto").checked ? "自动更新已关闭。" : draftPaused
+    ? "自动更新已暂停：" + draftPaused + "。核对网页后点击「保存本页草稿」可继续自动更新。"
+    : draftWatching ? "自动更新已开启（助手打开期间）。" : "自动更新尚未开启；先恢复或保存本页草稿。";
+}
+async function loadDraft() {
+  const result = await Promise.all([command("draft"), command("draftApplications")]);
+  draft = result[0]; draftApplications = Array.isArray(result[1]) ? result[1] : [];
+  const select = byId("draft-application"); select.replaceChildren(option("", "选择岗位"));
+  for (const candidate of draftApplications) select.add(option(String(candidate.id),
+    candidate.id === null ? "未关联岗位的本页草稿" : [candidate.company, candidate.role].filter(Boolean).join(" · ") || "已保存岗位 #" + candidate.id));
+  byId("draft-candidate-hint").textContent = app ? "本页还有未关联岗位的草稿，可确认认领到当前岗位；原草稿会保留，已有岗位草稿不会被覆盖。" : "本页保存过以下岗位的草稿，请确认本次申请的岗位后继续。";
+  byId("draft-resume").textContent = app ? "认领到当前岗位并读取" : "确认岗位并读取草稿";
+  byId("draft-applications").hidden = !draftApplications.length;
+  renderDraft();
+}
+function resetAnswer() {
+  byId("answer-editor").hidden = true;
+  editingAnswer = null; byId("answer-question").value = ""; byId("answer-text").value = "";
+  byId("answer-target").value = app ? "application" : "global";
+  byId("answer-length").textContent = "0 / 10000 字";
+}
+function renderAnswers() {
+  const box = byId("answers"); box.replaceChildren();
+  byId("answer-context").textContent = app ? app.company + " · " + app.role + "（仅显示通用及本公司、本岗位回答）" : "先保存并关联职位，即可使用公司和岗位专属回答。";
+  for (const choice of byId("answer-target").options) choice.disabled = choice.value !== "global" && !app;
+  if (!answers.length) box.append(element("p", "暂无适用于当前岗位的回答", "muted"));
+  for (const answer of answers) {
+    const row = element("div", undefined, "copy-field");
+    const scope = answer.target === "global" ? "通用" : answer.target === "company" ? "公司 · " + answer.company : "当前岗位";
+    row.append(element("strong", answer.question), element("p", scope, "muted"), fieldValue(answer.question, answer.text));
+    row.append(button("复制回答", async () => { await navigator.clipboard.writeText(answer.text); notice("已复制回答"); }),
+      button("填到当前框", async () => {
+        if (writing) return;
+        writing = true; lockSource(true);
+        try {
+          const result = await command("useAnswer", { id: answer.id, revision: answer.revision }); history = result.history;
+          showResults(result.results);
+          const reason = result.results[0]?.reason;
+          notice(reason || "已填入回答", Boolean(reason));
+          if (reason) tab(true);
+        } finally { writing = false; lockSource(false); renderApplication(); }
+      }), button("编辑回答", () => {
+        byId("answer-editor").hidden = false;
+        editingAnswer = answer; byId("answer-question").value = answer.question; byId("answer-text").value = answer.text;
+        byId("answer-target").value = answer.target; byId("answer-text").oninput(); byId("answer-question").focus();
+      }), button("删除回答", async () => {
+        if (!confirm("删除这条本机回答？")) return;
+        answers = await command("deleteAnswer", { id: answer.id, revision: answer.revision });
+        if (editingAnswer?.id === answer.id) resetAnswer(); renderAnswers();
+      }));
+    box.append(row);
+  }
+}
+async function loadLocal() {
+  draftWatching = false; draftPaused = "";
+  const result = await Promise.all([loadDraft(), command("answers")]);
+  answers = Array.isArray(result[1]) ? result[1] : [];
+  renderDraft(); resetAnswer(); renderAnswers();
+  await scan();
 }
 function renderApplication() {
   byId("application").hidden = !app;
@@ -266,7 +356,9 @@ function renderFields() {
           mappingSelect.onchange = () => { setPreference("mappings", field.id, mappingSelect.value); draw(); remember(); };
           const details = element("details"); details.append(element("summary", "调整字段对应"), mappingSelect); row.append(details);
         }
-        selection.set(field.id, { check, value, label: field.label }); rows.append(row);
+        const requireUnique = ["checks", "choices", "mappings"].some(key => preferences.restoredBindings?.[key]?.[field.id] ||
+          (key === "choices" && preferences.restoredBindings?.choices?.[first.id]));
+        selection.set(field.id, { check, value, label: field.label, fingerprint: field.fingerprint, requireUnique }); rows.append(row);
       }
       update();
     }
@@ -285,8 +377,13 @@ function renderFields() {
 async function scan() {
   const result = await command("scan");
   fields = result.fields; frames = result.frames; history = result.history || [];
-  documentToken = result.documentToken; reconcilePreferences(); remember();
+  documentToken = result.documentToken; reconcilePreferences(result.ambiguous); remember();
   previousSources = result.previousSources || previousSources;
+  if (result.draft) {
+    draft = result.draft;
+    if (draft.blocked?.length) { draftWatching = false; draftPaused = "草稿字段曾出现重复，请手动核对"; }
+    renderDraft();
+  }
   renderFields(); renderApplication();
 }
 async function loadResume() {
@@ -294,12 +391,14 @@ async function loadResume() {
   pendingDownload = null; byId("export-review").hidden = true;
   groups = []; renderLibrary(); renderFields(); renderApplication(); notice();
   const id = Number(byId("resume").value), version = Number(byId("version").value) || null;
+  remember();
   if (!id) return;
   try {
+    await saveQueue;
+    if (loading !== seq) return;
     const result = await command("resume", { id, version });
     if (loading !== seq) return;
     groups = result.groups; renderLibrary(); renderFields(); renderApplication();
-    remember();
     if (groups.length && !fields.length) tab(false);
   } catch (error) { if (seq === loading) notice(error.message, true); }
 }
@@ -312,6 +411,7 @@ function versions(preferred) {
   return loadResume();
 }
 async function start() {
+  lockAnswers(true);
   try {
     notice("正在读取本机看板…"); await scan();
     const result = await command("catalog");
@@ -335,13 +435,103 @@ async function start() {
     select.value = String(preferred || (resumes.length === 1 ? resumes[0].id : ""));
     byId("connection").hidden = true;
     await versions(priorId ? priorVersion : preferences.resume ? preferences.version : app?.resume_id ? app.resume_version_id : undefined);
+    await loadLocal();
     if (!resumes.length) { notice("看板中还没有简历"); byId("connection").hidden = false; }
-  } catch (error) { byId("connection").hidden = false; notice(error.message, true); }
+    return true;
+  } catch (error) { byId("connection").hidden = false; notice(error.message, true); return false; }
+  finally { lockAnswers(false); }
 }
 byId("resume").onchange = () => versions();
 byId("version").onchange = loadResume;
 byId("form-tab").onclick = () => tab(true);
 byId("copy-tab").onclick = () => tab(false);
+byId("answer-tab").onclick = () => tab("answer");
+byId("draft-auto").onchange = renderDraft;
+byId("draft-application").onchange = renderDraft;
+byId("draft-resume").onclick = async () => {
+  const candidate = draftApplications.find(item => String(item.id) === byId("draft-application").value);
+  if (writing || !candidate) return;
+  if (candidate.id === null && (!app || !confirm(`将这份未关联草稿认领到 ${app.company} · ${app.role}？原草稿会保留。`))) return;
+  writing = true; draftWatching = false; lockSource(true); lockAnswers(true);
+  try {
+    await command("resumeDraft", { id: candidate.id, revision: candidate.revision, applicationId: app?.id });
+    if (await start()) notice(candidate.id === null ? "已认领草稿，请核对后点击「恢复草稿」。" : "已关联所选岗位，请核对后点击「恢复草稿」。");
+  } catch (error) { notice(error.message, true); }
+  finally { writing = false; lockSource(false); lockAnswers(false); renderFields(); renderApplication(); }
+};
+byId("answer-cancel").onclick = resetAnswer;
+byId("answer-new").onclick = () => { resetAnswer(); byId("answer-editor").hidden = false; byId("answer-question").focus(); };
+byId("answer-text").oninput = () => { byId("answer-length").textContent = byId("answer-text").value.length + " / 10000 字"; };
+byId("answer-save").onclick = async () => {
+  byId("answer-save").disabled = true;
+  byId("answer-save").textContent = "正在保存…";
+  lockAnswers(true);
+  try {
+    answers = await command("saveAnswer", { id: editingAnswer?.id, revision: editingAnswer?.revision,
+      question: byId("answer-question").value, text: byId("answer-text").value, target: byId("answer-target").value });
+    resetAnswer(); renderAnswers(); notice("已保存回答");
+  } catch (error) { notice(error.message, true); }
+  finally {
+    lockAnswers(false);
+    byId("answer-save").disabled = false; byId("answer-save").textContent = "保存回答";
+  }
+};
+byId("answer-reload").onclick = async () => {
+  byId("answer-reload").disabled = true; byId("answer-reload").textContent = "正在读取…";
+  lockAnswers(true);
+  try { answers = await command("answers"); resetAnswer(); renderAnswers(); notice("已重新读取回答"); }
+  catch (error) { notice(error.message, true); }
+  finally {
+    lockAnswers(false);
+    byId("answer-reload").disabled = false; byId("answer-reload").textContent = "重新读取回答";
+  }
+};
+for (const [id, action] of [["draft-save", "saveDraft"], ["draft-load", "draft"], ["draft-delete", "deleteDraft"], ["draft-restore", "restoreDraft"]]) {
+  byId(id).onclick = async () => {
+    if (writing || (action === "deleteDraft" && !confirm("清除本页保存的草稿？"))) return;
+    writing = true; draftWatching = false; lockSource(true);
+    try {
+      // A background snapshot may have observed fields the panel has never seen.
+      // Reconcile before acknowledging ambiguity so stale mappings cannot return.
+      if (action === "saveDraft") await scan();
+      await saveQueue;
+      const result = await command(action);
+      if (action === "restoreDraft") {
+        history = result.history;
+        draft = result.draft || draft;
+        if (result.preferences) {
+          preferences = { checks: {}, choices: {}, mappings: {}, ...result.preferences }; reconcilePreferences();
+          byId("resume").value = String(preferences.resume || ""); await versions(preferences.version);
+        }
+        await scan(); showResults(result.results);
+        draftWatching = !draft?.blocked?.length && result.results.every(item => !item.reason);
+        draftPaused = draftWatching ? "" : "部分字段尚未恢复";
+        notice(`已恢复 ${result.results.filter(item => !item.reason).length} 项，请核对网页内容。`);
+      } else {
+        draft = result;
+        draftWatching = action === "saveDraft" && !draft?.blocked?.length;
+        draftPaused = draft?.blocked?.length ? "草稿字段曾出现重复，请手动核对" : "";
+        if (action === "draft") await loadDraft();
+        notice(action === "saveDraft" ? "草稿已保存，关闭浏览器后仍可恢复。" : action === "deleteDraft" ? "草稿已清除" : "已重新读取草稿");
+      }
+      renderDraft();
+    } catch (error) { draftPaused = error.message; notice(error.message, true); }
+    finally { writing = false; lockSource(false); renderDraft(); renderFields(); renderApplication(); }
+  };
+}
+setInterval(async () => {
+  if (!draftWatching || !byId("draft-auto").checked || !ready || writing || downloading || draftSaving) return;
+  draftSaving = true;
+  try {
+    await saveQueue;
+    if (!draftWatching || !byId("draft-auto").checked || !ready || writing || downloading) return;
+    draft = await command("saveDraft", { automatic: true });
+    if (draft.blocked?.length) { draftWatching = false; draftPaused = "草稿字段曾出现重复，请手动核对"; }
+    renderDraft();
+  }
+  catch (error) { draftWatching = false; draftPaused = error.message; renderDraft(); notice("自动保存已暂停：" + error.message, true); }
+  finally { draftSaving = false; }
+}, 2000);
 byId("retry").onclick = start;
 byId("side-open").onclick = () => chrome.sidePanel.open({ tabId: targetTabId }).catch(error => notice(error.message, true));
 byId("capture").onclick = async () => {
@@ -349,7 +539,10 @@ byId("capture").onclick = async () => {
   if (button.disabled) return;
   button.disabled = true; status.hidden = false; status.dataset.error = "false"; status.removeAttribute("role");
   status.textContent = "正在读取职位信息…";
-  try { await command("capture"); status.textContent = "已打开看板，请核对职位信息后保存。"; }
+  try {
+    const result = await command("capture");
+    status.textContent = "已打开看板，请核对职位信息后保存。" + (result?.warning ? " " + result.warning : "");
+  }
   catch (error) { status.dataset.error = "true"; status.setAttribute("role", "alert"); status.textContent = "保存失败：" + error.message; }
   finally { button.disabled = false; }
 };
@@ -412,14 +605,17 @@ byId("analysis-load").onclick = async () => {
   finally { byId("analysis-load").disabled = false; }
 };
 byId("continue").onclick = async () => {
+  lockAnswers(true);
   try { await command("continue"); ready = false; byId("resume").value = ""; await start(); }
   catch (error) { notice(error.message, true); }
+  finally { lockAnswers(false); }
 };
 byId("login").onclick = () => command("login").catch(e => notice(e.message, true));
 byId("scan").onclick = () => scan().then(() => notice("已重新识别当前页"), e => notice(e.message, true));
 byId("fill").onclick = async () => {
   if (writing) return;
-  const entries = [...selection].filter(([, item]) => item.check.checked && item.value).map(([id, item]) => ({ id, value: item.value }));
+  const entries = [...selection].filter(([, item]) => item.check.checked && item.value)
+    .map(([id, item]) => ({ id, value: item.value, fingerprint: item.fingerprint, requireUnique: item.requireUnique }));
   if (!entries.length) return;
   writing = true; byId("fill").disabled = true; lockSource(true);
   try {
@@ -427,7 +623,7 @@ byId("fill").onclick = async () => {
     history = result.history;
     const issues = result.results.filter(r => r.reason);
     const summary = issues.map(r => selection.get(r.id)?.label + " · " + r.reason).join("，");
-    await scan(); notice(`已填入 ${result.results.length - issues.length} 项` + (summary ? "；" + summary : ""));
+    await scan(); showResults(result.results); notice(`已填入 ${result.results.length - issues.length} 项` + (summary ? "；" + summary : ""));
   } catch (error) { notice(error.message, true); }
   finally { writing = false; lockSource(false); renderFields(); renderApplication(); }
 };
@@ -436,6 +632,8 @@ function lockSource(locked) {
   byId("resume").disabled = locked;
   byId("version").disabled = locked || !byId("resume").value;
   byId("scan").disabled = locked;
+  for (const id of ["draft-save", "draft-load"]) byId(id).disabled = locked;
+  renderDraft();
 }
 byId("undo").onclick = async () => {
   if (writing) return;
@@ -459,11 +657,11 @@ byId("commit").onclick = async () => {
   if (!confirmation) return;
   const selected = confirmation;
   byId("commit").disabled = true;
-  lockSource(true);
+  lockSource(true); lockAnswers(true);
   try {
     await command("mark", selected);
     await start(); notice("已标记为已投递");
   } catch (error) { byId("connection").hidden = false; byId("confirm").hidden = true; notice(error.message, true); }
-  finally { byId("commit").disabled = false; lockSource(false); }
+  finally { byId("commit").disabled = false; lockSource(false); lockAnswers(false); }
 };
 void start();

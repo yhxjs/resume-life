@@ -1,6 +1,9 @@
 import { chromium, expect, test, type Page, type Worker } from "@playwright/test";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
 import { createServer } from "node:http";
+import { listenForFetch } from "../support/http-server";
 import { publishResume } from "./resume-version-helpers";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
@@ -27,6 +30,7 @@ function sample(role: string) {
 // handler in the actual MV3 worker, keeping the browser selection and frame real.
 async function invoke(worker: Worker, page: Page, save: boolean | "job") {
   const url = page.url();
+  await page.bringToFront();
   await worker.evaluate(async ({ url, save }) => {
     const api = globalThis as unknown as {
       chrome: {
@@ -35,7 +39,7 @@ async function invoke(worker: Worker, page: Page, save: boolean | "job") {
       };
       onContextMenuClick: (info: object, tab: object) => Promise<void>;
     };
-    const target = (await api.chrome.tabs.query({})).find(tab => tab.url === url)!;
+    const target = (await api.chrome.tabs.query({ active: true, lastFocusedWindow: true })).find(tab => tab.url === url)!;
     if (!api.chrome.contextMenus.onClicked.hasListener(api.onContextMenuClick)) throw new Error("右键菜单事件未注册");
     await api.onContextMenuClick({ menuItemId: save === "job" ? "save-job" : save ? "save-jd" : "open-resume-assistant",
       selectionText: save ? "原生菜单简写" : undefined, frameId: 0, pageUrl: url }, target);
@@ -45,6 +49,875 @@ async function selectJD(page: Page) {
   await page.locator("pre").evaluate(el => { const range = document.createRange(); range.selectNodeContents(el);
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); });
 }
+
+async function draftRegressionFixture(html: string, versions = [{ id: 11, version: 1, name: "V1" }]) {
+  let linked = false;
+  const server = createServer((req, res) => {
+    res.setHeader("X-Resume-Life-Workspace-Binding", "d".repeat(64));
+    res.setHeader("X-Resume-Life-Data-Generation", "draft-regression");
+    const url = new URL(req.url!, "http://localhost");
+    let data;
+    if (url.pathname === "/api/resumes") data = [{ id: 1, title: "草稿回归简历", versions }];
+    else if (url.pathname === "/api/resumes/1") data = { groups: [{ id: "basic", type: "basic", title: "基本信息", fields: [{ key: "name", label: "姓名", value: "测试姓名" }] }] };
+    else if (url.pathname === "/api/applications") data = { application: linked ? { id: 9 } : null };
+    else if (url.pathname === "/api/applications/9") data = { id: 9, company: "草稿公司", role: "开发", stage: "interested" };
+    else {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end('<!doctype html><meta charset="utf-8"><main style="width:400px">' + html + '</main>'); return;
+    }
+    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
+  });
+  await listenForFetch(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试看板未启动");
+  const origin = "http://127.0.0.1:" + address.port, extension = path.resolve("chrome-extension");
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-draft-regression-"));
+  const launch = () => chromium.launchPersistentContext(profile, { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  let context = await launch();
+  let worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+  await worker.evaluate(async origin => {
+    const api = globalThis as unknown as { chrome: { storage: { local: { set: (values: object) => Promise<void> } } } };
+    await api.chrome.storage.local.set({ origin });
+  }, origin);
+  return {
+    link: (value = true) => { linked = value; },
+    open: async (pathname = "/apply") => {
+      const page = await context.newPage(); await page.goto(origin + pathname); await invoke(worker, page, false);
+      await expect.poll(() => page.frames().find(frame => frame.url().includes("/panel.html#"))?.url()).toBeTruthy();
+      const panel = page.frames().find(frame => frame.url().includes("/panel.html#"))!;
+      await expect(panel.locator("#draft-status")).not.toHaveText("正在读取草稿…");
+      await panel.locator("#draft-tools summary").click();
+      return { page, panel };
+    },
+    values: () => worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<Record<string, { values?: { value: string }[] }>> } } } };
+      return Object.entries(await api.chrome.storage.local.get(null)).filter(([key]) => key.startsWith("draft:"))
+        .flatMap(([, draft]) => draft.values?.map(entry => entry.value) || []);
+    }),
+    stored: () => worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<object> }; session: { get: (key: null) => Promise<object> } } } };
+      return JSON.stringify([await api.chrome.storage.local.get(null), await api.chrome.storage.session.get(null)]);
+    }),
+    restart: async () => {
+      await context.close(); context = await launch();
+      worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    },
+    close: async () => {
+      await context.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      const resolved = path.resolve(profile);
+      if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith("resume-life-draft-regression-")) throw new Error("Unsafe cleanup");
+      fs.rmSync(resolved, { recursive: true, force: true });
+    },
+  };
+}
+
+test("同址空标签不能清除已关闭文档的来源，跨重启恢复后显式撤销才能切换版本", async () => {
+  const fixture = await draftRegressionFixture('<label>姓名<input id="name"></label>',
+    [{ id: 11, version: 1, name: "V1" }, { id: 12, version: 2, name: "V2" }]);
+  try {
+    fixture.link();
+    const empty = await fixture.open(), filled = await fixture.open();
+    await filled.panel.locator("#version").selectOption("11");
+    await expect(filled.panel.locator("#library")).toContainText("测试姓名");
+    await filled.panel.locator("#fill").click(); await expect(filled.page.locator("#name")).toHaveValue("测试姓名");
+    await filled.panel.locator("#draft-auto").uncheck(); await filled.panel.locator("#draft-save").click();
+    await expect(filled.panel.locator("#status")).toContainText("草稿已保存");
+    const next = await fixture.open("/step2");
+    await next.panel.locator("#draft-auto").uncheck(); await next.panel.locator("#draft-save").click();
+    await expect(next.panel.locator("#status")).toContainText("草稿已保存");
+    await filled.page.close(); await next.page.close();
+    await empty.panel.locator("#scan").click(); await expect(empty.panel.locator("#status")).toHaveText("已重新识别当前页");
+    await fixture.restart();
+    const restored = await fixture.open("/step2");
+    await restored.panel.locator("#draft-restore").click(); await expect(restored.panel.locator("#status")).toContainText("已恢复");
+    await restored.panel.locator("#version").selectOption("12"); await expect(restored.panel.locator("#library")).toContainText("测试姓名");
+    await expect(restored.panel.locator("#provenance")).toContainText("V1");
+    await expect(restored.panel.locator("#mark")).toBeDisabled();
+    const original = await fixture.open();
+    await expect(original.panel.locator("#undo")).toBeEnabled();
+    await original.panel.locator("#undo").click(); await expect(original.panel.locator("#undo")).toBeDisabled();
+    await restored.panel.locator("#scan").click(); await expect(restored.panel.locator("#mark")).toBeEnabled();
+    await fixture.restart();
+    const checked = await fixture.open("/step2");
+    await expect(checked.panel.locator("#provenance")).toBeHidden();
+    await expect(checked.panel.locator("#mark")).toBeEnabled();
+  } finally { await fixture.close(); }
+});
+
+for (const change of ["label", "heading", "password"]) test(`字段变为敏感项后清除旧身份草稿，保留隐藏步骤：${change}`, async () => {
+  const fixture = await draftRegressionFixture('<section><h3 id="heading">补充信息</h3><label><span id="caption">附加信息</span><input id="extra"></label></section>' +
+    '<label id="other-step">其他步骤<textarea id="other"></textarea></label>');
+  try {
+    let { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck();
+    await page.locator("#extra").fill("需要移除的私密内容"); await page.locator("#other").fill("保留隐藏步骤内容");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 2 项");
+    await page.locator("#extra").fill("");
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 2 项");
+    await page.evaluate(change => {
+      document.getElementById("other-step")!.hidden = true;
+      if (change === "label") document.getElementById("caption")!.textContent = "身份证";
+      else if (change === "heading") document.getElementById("heading")!.textContent = "证件信息";
+      else (document.getElementById("extra") as HTMLInputElement).type = "password";
+    }, change);
+    // Multiple scans must not forget the earlier identity before the next save.
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toHaveText("已重新识别当前页");
+    await panel.locator("#draft-save").click();
+    await expect.poll(fixture.values).toEqual(["保留隐藏步骤内容"]);
+    expect(await fixture.stored()).not.toContain("需要移除的私密内容");
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复");
+    await expect(page.locator("#extra")).toHaveValue("");
+    await expect(page.locator("#other")).toHaveValue("保留隐藏步骤内容");
+  } finally { await fixture.close(); }
+});
+
+test("重复字段消失后手动确认的映射只需保存一次，重启仍可恢复", async () => {
+  const fixture = await draftRegressionFixture('<label>自定义姓名<input id="custom"></label>');
+  try {
+    let { page, panel } = await fixture.open();
+    await page.locator("label").evaluate(el => el.after(el.cloneNode(true)));
+    await panel.locator("#scan").click(); await expect(panel.locator("#fields summary")).toHaveCount(2);
+    await page.locator("label").last().evaluate(el => el.remove());
+    await panel.locator("#scan").click(); await expect(panel.locator("#fields summary")).toHaveCount(1);
+    await panel.locator("#fields summary").click();
+    await panel.getByRole("combobox", { name: "自定义姓名对应的简历字段" }).selectOption({ label: "基本信息 · 姓名" });
+    await panel.getByRole("checkbox", { name: "自定义姓名", exact: true }).uncheck();
+    await panel.locator("#draft-auto").uncheck(); await panel.locator("#draft-save").click();
+    await expect(panel.locator("#status")).toContainText("草稿已保存");
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复");
+    await expect(panel.locator("#fields select")).toHaveValue(JSON.stringify(["basic", "name"]));
+    await expect(panel.getByRole("checkbox", { name: "自定义姓名", exact: true })).not.toBeChecked();
+    await expect(page.locator("input")).toHaveValue("");
+    await panel.getByRole("checkbox", { name: "自定义姓名", exact: true }).check();
+    await panel.locator("#fill").click(); await expect(page.locator("input")).toHaveValue("测试姓名");
+  } finally { await fixture.close(); }
+});
+
+test("同表单登录区域出现后自动保存仍保留申请草稿，重启可恢复", async () => {
+  const fixture = await draftRegressionFixture('<form><label>姓名<input id="name"></label>' +
+    '<label>联系邮箱<input id="contact"></label><label>申请原因<textarea id="reason"></textarea></label></form>');
+  try {
+    let { page, panel } = await fixture.open();
+    await page.locator("#name").fill("原姓名"); await page.locator("#contact").fill("contact@test.invalid");
+    await page.locator("#reason").fill("原申请原因");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 3 项");
+    await page.locator("main form").evaluate(form => {
+      const login = document.createElement("div"); login.className = "sign-form"; login.hidden = true;
+      login.innerHTML = '<label>邮箱<input id="account" value="account@test.invalid"></label><label>密码<input type="password" value="secret"></label>';
+      form.append(login);
+    });
+    await page.locator("#name").fill("更新姓名");
+    await expect.poll(fixture.values).toEqual(expect.arrayContaining(["更新姓名", "contact@test.invalid", "原申请原因"]));
+    await page.locator(".sign-form").evaluate((el: HTMLElement) => { el.hidden = false; });
+    await page.locator("#reason").fill("更新申请原因");
+    await expect.poll(fixture.values).toEqual(expect.arrayContaining(["更新姓名", "contact@test.invalid", "更新申请原因"]));
+    expect(await fixture.values()).toHaveLength(3);
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await expect(panel.locator("#draft-status")).toContainText("已保存 3 项");
+    await panel.locator("#draft-restore").click();
+    await expect(page.locator("#name")).toHaveValue("更新姓名");
+    await expect(page.locator("#contact")).toHaveValue("contact@test.invalid");
+    await expect(page.locator("#reason")).toHaveValue("更新申请原因");
+  } finally { await fixture.close(); }
+});
+
+for (const observedBy of ["scan", "automatic", "resave"]) test(`空值草稿经 ${observedBy} 观察重复后，重启不能恢复旧字段对应`, async () => {
+  test.setTimeout(60_000);
+  const fixture = await draftRegressionFixture('<section><label>附加信息<textarea></textarea></label></section>');
+  try {
+    let { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#fields summary").click();
+    await panel.getByRole("combobox", { name: "附加信息对应的简历字段" }).selectOption({ label: "基本信息 · 姓名" });
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    await page.locator("main > section").evaluate(el => el.after(el.cloneNode(true)));
+    if (observedBy === "scan") {
+      await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    } else {
+      await panel.locator("#draft-auto").check(); await expect(panel.locator("#draft-status")).toContainText("重复");
+    }
+    if (observedBy === "resave") {
+      await page.locator("main > section").first().evaluate(el => el.remove());
+      await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+      await panel.locator("#version").selectOption("");
+      await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    }
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 0 项");
+    await panel.locator("#fields summary").click();
+    await expect(panel.getByRole("combobox", { name: "附加信息对应的简历字段" })).toHaveValue("");
+    await expect(panel.locator("#fill")).toBeDisabled(); await expect(page.locator("textarea")).toHaveValue("");
+    // A fresh explicit mapping must still be usable after old bindings expire.
+    await panel.getByRole("combobox", { name: "附加信息对应的简历字段" }).selectOption({ label: "基本信息 · 姓名" });
+    await panel.locator("#fill").click(); await expect(page.locator("textarea")).toHaveValue("测试姓名");
+  } finally { await fixture.close(); }
+});
+
+test("旧手填草稿不能把当前简历来源洗成手填并跨重启丢失", async () => {
+  test.setTimeout(60_000);
+  const fixture = await draftRegressionFixture('<label>姓名<input></label>');
+  try {
+    let { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck(); await page.locator("input").fill("测试姓名");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    await page.locator("input").fill("");
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await panel.locator("#fill").click(); await expect(panel.locator("#provenance")).toContainText("V1");
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 0 项");
+    await expect(panel.locator("#fill-results")).toContainText("已有填写来源");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#draft-restore").click(); await expect(page.locator("input")).toHaveValue("测试姓名");
+    await expect(panel.locator("#provenance")).toContainText("V1");
+    await expect(panel.locator("#provenance")).not.toContainText("手动填写");
+  } finally { await fixture.close(); }
+});
+
+for (const delayed of [false, true]) test(`重启读取网页保留内容即可恢复版本约束，延迟加载只读内容 ${delayed}`, async () => {
+  const fixture = await draftRegressionFixture('<label>姓名<input id="name"></label>' +
+    '<script>document.getElementById("name").value = localStorage.getItem("retained-name") || ""</script>',
+  [{ id: 11, version: 1, name: "V1" }, { id: 12, version: 2, name: "V2" }]);
+  try {
+    fixture.link();
+    let { page, panel } = await fixture.open();
+    await panel.locator("#version").selectOption("11");
+    await panel.locator("#fill").click(); await expect(page.locator("#name")).toHaveValue("测试姓名");
+    await panel.locator("#draft-auto").uncheck(); await panel.locator("#draft-save").click();
+    await expect(panel.locator("#draft-save")).toBeEnabled();
+    if (!delayed) await page.evaluate(() => localStorage.setItem("retained-name", "测试姓名"));
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    if (delayed) {
+      await page.locator("#name").fill("测试姓名");
+      await page.locator("#name").evaluate(el => { (el as HTMLInputElement).readOnly = true; });
+      const rejected = await panel.evaluate(async () => {
+        const api = globalThis as unknown as { chrome: { runtime: { sendMessage: (message: object) => Promise<{ error?: string }> } } };
+        return api.chrome.runtime.sendMessage({ type: "panel", ticket: location.hash.slice(1), action: "mark", id: 9, resume: 1, version: 12 });
+      });
+      expect(rejected.error).toContain("与所选发布版不一致");
+      await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    }
+    await expect(page.locator("#name")).toHaveValue("测试姓名");
+    await expect(panel.locator("#provenance")).toContainText("V1");
+    await expect(panel.locator("#version")).toHaveValue("12");
+    await expect(panel.locator("#mark")).toBeDisabled();
+    if (delayed) await page.locator("#name").evaluate(el => { (el as HTMLInputElement).readOnly = false; });
+    await panel.locator("#undo").click(); await expect(page.locator("#name")).toHaveValue("");
+    await expect(panel.locator("#mark")).toBeEnabled();
+    await panel.locator("#fill").click(); await expect(page.locator("#name")).toHaveValue("测试姓名");
+    await expect(panel.locator("#provenance")).toContainText("V2");
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await expect(panel.locator("#mark")).toBeEnabled();
+  } finally { await fixture.close(); }
+});
+
+test("关联岗位后显式认领未关联草稿，重启可恢复且保留原稿", async () => {
+  test.setTimeout(60_000);
+  const fixture = await draftRegressionFixture('<label>申请原因<textarea></textarea></label>');
+  try {
+    let { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck(); await page.locator("textarea").fill("建档前填写的重要内容");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    fixture.link(); await fixture.restart(); ({ page, panel } = await fixture.open());
+    await expect(panel.locator("#job")).toContainText("草稿公司");
+    await expect(panel.locator("#draft-restore")).toBeDisabled();
+    await panel.locator("#draft-application").selectOption("null");
+    page.once("dialog", dialog => dialog.dismiss()); await panel.locator("#draft-resume").click();
+    await expect(panel.locator("#draft-restore")).toBeDisabled();
+    page.once("dialog", dialog => dialog.accept()); await panel.locator("#draft-resume").click();
+    await expect(panel.locator("#status")).toContainText("已认领草稿");
+    await expect(page.locator("textarea")).toHaveValue("");
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#draft-restore").click(); await expect(page.locator("textarea")).toHaveValue("建档前填写的重要内容");
+    expect(await fixture.values()).toEqual(["建档前填写的重要内容", "建档前填写的重要内容"]);
+    await panel.locator("#draft-application").selectOption("null");
+    page.once("dialog", dialog => dialog.accept()); await panel.locator("#draft-resume").click();
+    await expect(panel.locator("#status")).toContainText("当前岗位已有草稿");
+    expect(await fixture.values()).toEqual(["建档前填写的重要内容", "建档前填写的重要内容"]);
+  } finally { await fixture.close(); }
+});
+
+for (const clearsEarlier of [false, true]) test(`草稿按表单顺序恢复并核对联动后的最终值，后字段清空前字段 ${clearsEarlier}`, async () => {
+  test.setTimeout(60_000);
+  const fixture = await draftRegressionFixture(
+    '<label>国家<select id="zcountry"><option value="">请选择</option><option value="CN">中国</option></select></label>' +
+    '<label>城市<input id="acity"></label>');
+  try {
+    const { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck();
+    await page.locator("#zcountry").selectOption("CN"); await page.locator("#acity").fill("上海");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 2 项");
+    await page.evaluate(clearsEarlier => {
+      const country = document.querySelector<HTMLSelectElement>("#zcountry")!, city = document.querySelector<HTMLInputElement>("#acity")!;
+      country.value = ""; city.value = "";
+      if (clearsEarlier) city.onchange = () => { country.value = ""; };
+      else country.onchange = () => { city.value = ""; };
+    }, clearsEarlier);
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复");
+    await panel.locator("#draft-auto").check();
+    await expect(page.locator("#acity")).toHaveValue("上海");
+    if (clearsEarlier) {
+      await expect(page.locator("#zcountry")).toHaveValue("");
+      await expect(panel.locator("#fill-results")).toContainText("国家");
+      await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已暂停");
+      await expect(panel.locator("#status")).toContainText("已恢复 1 项");
+    } else {
+      await expect(page.locator("#zcountry")).toHaveValue("CN");
+      await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已开启");
+      await expect(panel.locator("#status")).toContainText("已恢复 2 项");
+    }
+    // Let an automatic-save interval elapse before checking durable values.
+    await page.waitForTimeout(2300);
+    expect(await fixture.values()).toEqual(expect.arrayContaining(["中国", "上海"]));
+  } finally { await fixture.close(); }
+});
+
+test("恢复内部扫描见过的重复字段不能在下一次恢复时认领旧草稿", async () => {
+  test.setTimeout(60_000);
+  const fixture = await draftRegressionFixture('<label>公司<input id="company"></label><label>邮箱<input id="email"></label>');
+  try {
+    const { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck();
+    await page.locator("#company").fill("原经历的公司"); await page.locator("#email").fill("contact@test.invalid");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 2 项");
+    await page.evaluate(() => {
+      const company = document.querySelector<HTMLInputElement>("#company")!, email = document.querySelector<HTMLInputElement>("#email")!;
+      company.value = ""; email.value = "";
+      let replacement: HTMLElement;
+      company.oninput = () => {
+        replacement = company.closest("label")!.cloneNode(true) as HTMLElement;
+        replacement.querySelector("input")!.value = ""; replacement.hidden = true;
+        company.closest("label")!.after(replacement);
+      };
+      email.oninput = () => { company.closest("label")!.remove(); replacement.hidden = false; };
+    });
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 1 项");
+    await panel.locator("#draft-auto").check();
+    await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已暂停");
+    await expect(page.locator("#company")).toHaveValue("");
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 1 项");
+    await expect(page.locator("#company")).toHaveValue("");
+    await expect(panel.locator("#fill-results")).toContainText(/唯一|重复|歧义|冲突/);
+    await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已暂停");
+    expect(await fixture.values()).toContain("原经历的公司");
+  } finally { await fixture.close(); }
+});
+
+for (const observedBy of ["saveDraft", "scan"]) test(`重复字段旧草稿隔离跨浏览器重启，主动保存后才接受新的唯一字段，观察方式 ${observedBy}`, async () => {
+  test.setTimeout(60_000);
+  const fixture = await draftRegressionFixture('<section><label>公司<input name="company"></label></section>');
+  try {
+    let { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck(); await page.locator("input").fill("第一条经历的公司");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 1 项");
+    await page.locator("main > section").evaluate(el => {
+      const copy = el.cloneNode(true) as HTMLElement; copy.querySelector("input")!.value = ""; el.after(copy);
+    });
+    if (observedBy === "saveDraft") {
+      await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("重复");
+      await expect(panel.locator("#draft-save")).toBeEnabled();
+    } else {
+      await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    }
+    await page.locator("main > section").first().evaluate(el => el.remove());
+    if (observedBy === "scan") {
+      // Prove the scan itself persists ambiguity, without a save or restore checkpoint.
+      await fixture.restart(); ({ page, panel } = await fixture.open());
+      await panel.locator("#draft-auto").uncheck();
+    }
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 0 项");
+    await expect(page.locator("input")).toHaveValue("");
+    await expect(panel.locator("#fill-results")).toContainText(/唯一|重复|歧义|冲突/);
+    expect(await fixture.values()).toContain("第一条经历的公司");
+    await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 0 项");
+    await expect(page.locator("input")).toHaveValue("");
+    await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已暂停");
+    await expect(panel.locator("#fill-results")).toContainText(/唯一|重复|歧义|冲突/);
+    await page.waitForTimeout(2300); expect(await fixture.values()).toContain("第一条经历的公司");
+    await page.locator("input").fill("核对后的第二家公司");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已开启");
+    expect(await fixture.values()).toEqual(["核对后的第二家公司"]);
+    await panel.locator("#draft-auto").uncheck(); await page.locator("input").fill("");
+    await panel.locator("#draft-restore").click(); await expect(page.locator("input")).toHaveValue("核对后的第二家公司");
+  } finally { await fixture.close(); }
+});
+
+test("未关联页面见过重复字段后，重启关联岗位不能用旧历史撤销替代字段", async () => {
+  const fixture = await draftRegressionFixture('<section><label>姓名<input id="name"></label></section>' +
+    '<script>const input=document.getElementById("name");input.value=localStorage.getItem("name")||"";input.oninput=()=>localStorage.setItem("name",input.value);</script>');
+  try {
+    fixture.link();
+    let { page, panel } = await fixture.open();
+    await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#fill").click(); await expect(page.locator("#name")).toHaveValue("测试姓名");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 1 项");
+    fixture.link(false); await fixture.restart(); ({ page, panel } = await fixture.open());
+    await page.locator("main > section").evaluate(el => { el.after(el.cloneNode(true)); });
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    fixture.link(); await fixture.restart(); ({ page, panel } = await fixture.open());
+    await panel.locator("#undo").click();
+    await expect(panel.locator("#status")).toContainText("字段已修改或不可用，保留当前内容");
+    await expect(page.locator("#name")).toHaveValue("测试姓名");
+  } finally { await fixture.close(); }
+});
+
+for (const recovery of ["unsaved-first", "saved-first", "newer-first-tab"]) test(`跨页草稿重启保留版本约束，返回撤销并重填后持久更新：${recovery}`, async () => {
+  test.setTimeout(60_000);
+  const submissions: { resume_version_id: number }[] = [];
+  const server = createServer(async (req, res) => {
+    res.setHeader("X-Resume-Life-Workspace-Binding", "e".repeat(64));
+    res.setHeader("X-Resume-Life-Data-Generation", "draft-page-history");
+    const url = new URL(req.url!, "http://localhost");
+    let data;
+    if (url.pathname === "/api/resumes") data = [{ id: 1, title: "跨页来源简历", versions: [{ id: 11, version: 1, name: "V1" }, { id: 12, version: 2, name: "V2" }] }];
+    else if (url.pathname === "/api/resumes/1") data = { groups: [{ id: "basic", type: "basic", title: "基本信息",
+      fields: [{ key: "name", label: "姓名", value: url.searchParams.get("version") === "12" ? "第二版姓名" : "第一版姓名" }] }] };
+    else if (url.pathname === "/api/applications") data = { application: url.searchParams.get("sourceUrl")?.endsWith("/job") ? { id: 9 } : null };
+    else if (url.pathname === "/api/applications/9") {
+      if (req.method === "PATCH") {
+        let body = ""; for await (const chunk of req) body += chunk;
+        submissions.push(JSON.parse(body));
+      }
+      data = { id: 9, company: "跨页公司", role: "开发", updated_at: "original", resume_id: 1, resume_version_id: 11,
+        stage: submissions.length ? "applied" : "interested", submitted_at: submissions.length ? "2026-12-04" : null };
+    } else {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end('<!doctype html><meta charset="utf-8"><main style="width:400px">' + (url.pathname === "/job"
+        ? '<label>姓名<input id="name"></label><script>const input=document.getElementById("name");input.value=localStorage.getItem("name")||"";input.oninput=()=>localStorage.setItem("name",input.value);</script>'
+        : '<p>前页姓名：<span id="previous"></span></p><label>申请原因<textarea id="reason"></textarea></label><script>document.getElementById("previous").textContent=localStorage.getItem("name")||"";</script>') + '</main>'); return;
+    }
+    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
+  });
+  await listenForFetch(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试看板未启动");
+  const origin = "http://127.0.0.1:" + address.port, extension = path.resolve("chrome-extension");
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-draft-pages-"));
+  const launch = () => chromium.launchPersistentContext(profile, { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  let context = await launch();
+  try {
+    let worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    await worker.evaluate(async origin => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { set: (values: object) => Promise<void> } } } };
+      await api.chrome.storage.local.set({ origin });
+    }, origin);
+    let page = await context.newPage();
+    const open = async (suffix: string) => {
+      await page.goto(origin + suffix); await invoke(worker, page, false);
+      await expect.poll(() => page.frames().find(frame => frame.url().includes("/panel.html#"))?.url()).toBeTruthy();
+      const panel = page.frames().find(frame => frame.url().includes("/panel.html#"))!;
+      await expect(panel.locator("#draft-status")).not.toHaveText("正在读取草稿…");
+      return panel;
+    };
+    const restart = async () => {
+      await context.close(); context = await launch();
+      worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+      page = await context.newPage();
+    };
+    let panel = await open("/job");
+    await panel.locator("#fill").click(); await expect(page.locator("#name")).toHaveValue("第一版姓名");
+    if (recovery !== "unsaved-first") {
+      await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+      await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    }
+    panel = await open("/step2"); await panel.locator("#continue").click();
+    await expect(panel.locator("#job")).toContainText("跨页公司");
+    await page.locator("#reason").fill("第二页手填原因");
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    await restart(); panel = await open("/step2");
+    if (recovery === "newer-first-tab") {
+      const step2 = page;
+      page = await context.newPage(); const firstPanel = await open("/job");
+      await firstPanel.locator("#undo").click(); await expect(page.locator("#name")).toHaveValue("");
+      await firstPanel.locator("#version").selectOption("12"); await firstPanel.locator("#fill").click();
+      await expect(page.locator("#name")).toHaveValue("第二版姓名");
+      page = step2;
+    }
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#draft-application").selectOption("9"); await panel.locator("#draft-resume").click();
+    await expect(panel.locator("#status")).toContainText("已关联所选岗位");
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复");
+    const blockedVersion = recovery === "newer-first-tab" ? 11 : 12;
+    await panel.locator("#version").selectOption(String(blockedVersion)); await expect(panel.locator("#mark")).toBeDisabled();
+    await expect(page.locator("#previous")).toHaveText("第一版姓名");
+    const blocked = await panel.evaluate(async version => {
+      const api = globalThis as unknown as { chrome: { runtime: { sendMessage: (message: object) => Promise<{ error?: string }> } } };
+      return api.chrome.runtime.sendMessage({ type: "panel", ticket: location.hash.slice(1), action: "mark", id: 9, resume: 1, version, updated: "original" });
+    }, blockedVersion);
+    expect(blocked.error).toContain("与所选发布版不一致"); expect(submissions).toEqual([]);
+    if (recovery !== "newer-first-tab") {
+      panel = await open("/job");
+      await expect(panel.locator("#undo")).toBeEnabled(); await panel.locator("#undo").click();
+      await expect(page.locator("#name")).toHaveValue("");
+      await panel.locator("#version").selectOption("12"); await panel.locator("#fill").click();
+      await expect(page.locator("#name")).toHaveValue("第二版姓名");
+    }
+    // The actual fill checkpoint must supersede an old saved V1 draft without resaving its values.
+    await restart(); panel = await open("/step2");
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#draft-application").selectOption("9"); await panel.locator("#draft-resume").click();
+    await expect(panel.locator("#status")).toContainText("已关联所选岗位");
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复");
+    await expect(panel.locator("#mark")).toBeDisabled();
+    await panel.locator("#version").selectOption("12"); await expect(panel.locator("#mark")).toBeEnabled();
+    await expect(page.locator("#previous")).toHaveText("第二版姓名");
+    await panel.locator("#mark").click(); await panel.locator("#commit").click();
+    await expect(panel.locator("#status")).toContainText("已标记为已投递");
+    expect(submissions).toEqual([expect.objectContaining({ resume_version_id: 12 })]);
+  } finally {
+    await context.close(); await new Promise<void>(resolve => server.close(() => resolve()));
+    const resolved = path.resolve(profile);
+    if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith("resume-life-draft-pages-")) throw new Error("Unsafe cleanup");
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+});
+
+test("跨步骤草稿重启后确认岗位，部分恢复明确暂停并可继续自动更新", async () => {
+  test.setTimeout(60_000);
+  const server = createServer((req, res) => {
+    res.setHeader("X-Resume-Life-Workspace-Binding", "c".repeat(64));
+    res.setHeader("X-Resume-Life-Data-Generation", "cross-step-generation");
+    const url = new URL(req.url!, "http://localhost");
+    let data;
+    if (url.pathname === "/api/resumes") data = [{ id: 1, title: "跨步骤简历", versions: [{ id: 11, version: 1, name: "V1" }] }];
+    else if (url.pathname === "/api/resumes/1") data = { groups: [{ id: "basic", type: "basic", title: "基本信息", fields: [{ key: "name", label: "姓名", value: "林示例" }] }] };
+    else if (url.pathname === "/api/applications") data = { application: url.searchParams.get("sourceUrl")?.endsWith("/job") ? { id: 9 } : null };
+    else if (url.pathname === "/api/applications/9") data = { id: 9, company: "草稿公司", role: "前端开发", stage: "interested", updated_at: "original", resume_id: 1, resume_version_id: 11 };
+    else {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end('<!doctype html><meta charset="utf-8"><main style="width:400px">' +
+        '<section id="first"><label>姓名<input id="name"></label></section>' +
+        '<section id="second" hidden><label>申请原因<textarea id="reason"></textarea></label></section></main>'); return;
+    }
+    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
+  });
+  await listenForFetch(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试看板未启动");
+  const origin = "http://127.0.0.1:" + address.port, extension = path.resolve("chrome-extension");
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-draft-flow-"));
+  const launch = () => chromium.launchPersistentContext(profile, { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  let context = await launch();
+  try {
+    let worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    await worker.evaluate(async origin => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { set: (values: object) => Promise<void> } } } };
+      await api.chrome.storage.local.set({ origin });
+    }, origin);
+    const open = async (page: Page) => {
+      await invoke(worker, page, false);
+      await expect.poll(() => page.frames().find(frame => frame.url().includes("/panel.html#"))?.url()).toBeTruthy();
+      const panel = page.frames().find(frame => frame.url().includes("/panel.html#"))!;
+      await expect(panel.locator("#draft-status")).not.toHaveText("正在读取草稿…");
+      return panel;
+    };
+    const storedValues = () => worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<Record<string, { values?: { value: string }[] }>> } } } };
+      return Object.entries(await api.chrome.storage.local.get(null)).filter(([key]) => key.startsWith("draft:"))
+        .flatMap(([, draft]) => draft.values?.map(entry => entry.value) || []);
+    });
+    let page = await context.newPage(); await page.goto(origin + "/job"); await open(page);
+    await page.goto(origin + "/apply/step2"); let panel = await open(page);
+    await panel.locator("#continue").click(); await expect(panel.locator("#job")).toContainText("草稿公司");
+    await panel.locator("#fill").click(); await expect(page.locator("#name")).toHaveValue("林示例");
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 1 项");
+    await page.evaluate(() => { document.getElementById("first")!.hidden = true; document.getElementById("second")!.hidden = false; });
+    await page.locator("#reason").fill("第二步手填原因");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 2 项");
+    await context.close(); context = await launch();
+    worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    page = await context.newPage(); await page.goto(origin + "/apply/step2"); panel = await open(page);
+    await expect(panel.locator("#application")).toBeHidden();
+    await panel.locator("#draft-tools summary").click();
+    await expect(panel.locator("#draft-application option")).toContainText(["选择岗位", "草稿公司 · 前端开发"]);
+    await panel.locator("#draft-application").selectOption("9"); await panel.locator("#draft-resume").click();
+    await expect(panel.locator("#job")).toContainText("草稿公司");
+    await expect(panel.locator("#draft-status")).toContainText("已保存 2 项");
+    await expect(page.locator("#name")).toHaveValue("");
+    await panel.locator("#draft-restore").click(); await expect(page.locator("#name")).toHaveValue("林示例");
+    await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已暂停");
+    await expect(panel.locator("#draft-auto-status")).toContainText("保存本页草稿");
+    await expect(panel.locator("#provenance")).toContainText("V1");
+    await page.locator("#name").fill("核对后的姓名");
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已开启");
+    await page.locator("#name").fill("继续自动更新的姓名");
+    await expect.poll(storedValues).toContain("继续自动更新的姓名");
+    expect(await storedValues()).toContain("第二步手填原因");
+    await panel.locator("#draft-auto").uncheck(); await expect(panel.locator("#draft-auto-status")).toContainText("自动更新已关闭");
+    await page.evaluate(() => { document.getElementById("first")!.hidden = true; document.getElementById("second")!.hidden = false; });
+    await panel.locator("#draft-restore").click(); await expect(page.locator("#reason")).toHaveValue("第二步手填原因");
+  } finally {
+    await context.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    const resolved = path.resolve(profile);
+    if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith("resume-life-draft-flow-")) throw new Error("Unsafe cleanup");
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+});
+
+test("空值草稿跨浏览器重启恢复设置，自动保存不能放行旧字段对应", async () => {
+  test.setTimeout(60_000);
+  const server = createServer((req, res) => {
+    res.setHeader("X-Resume-Life-Workspace-Binding", "b".repeat(64));
+    res.setHeader("X-Resume-Life-Data-Generation", "preferences-generation");
+    const url = new URL(req.url!, "http://localhost");
+    let data;
+    if (url.pathname === "/api/resumes") data = [{ id: 1, title: "字段核对简历", versions: [{ id: 11, version: 1, name: "旧版" }, { id: 12, version: 2, name: "新版" }] }];
+    else if (url.pathname === "/api/resumes/1") data = { groups: [
+      { id: "basic", type: "basic", title: "基本信息", fields: [{ key: "name", label: "姓名", value: "林示例" }] },
+      { id: "work", type: "work", title: "工作经历", fields: [{ key: "company", label: "公司", value: "示例科技有限公司" }] },
+    ] };
+    else if (url.pathname === "/api/applications") data = { application: null };
+    else {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><main style="width:450px">' +
+        '<label><span id="caption">公司</span><input id="entry"></label><label>姓名<input id="name"></label>' +
+        '<label>附加信息<textarea id="extra"></textarea></label></main></html>'); return;
+    }
+    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
+  });
+  await listenForFetch(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试看板未启动");
+  const origin = "http://127.0.0.1:" + address.port, extension = path.resolve("chrome-extension");
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-preferences-"));
+  const launch = () => chromium.launchPersistentContext(profile, { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  let context = await launch();
+  try {
+    let worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    await worker.evaluate(async origin => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { set: (values: object) => Promise<void> } } } };
+      await api.chrome.storage.local.set({ origin });
+    }, origin);
+    const open = async () => {
+      const page = await context.newPage(); await page.goto(origin + "/apply"); await invoke(worker, page, false);
+      await expect.poll(() => page.frames().find(frame => frame.url().includes("/panel.html#"))?.url()).toBeTruthy();
+      const panel = page.frames().find(frame => frame.url().includes("/panel.html#"))!;
+      await expect(panel.locator("#library")).toContainText("示例科技有限公司");
+      await expect(panel.locator("#draft-status")).not.toHaveText("正在读取草稿…");
+      await panel.locator("#draft-tools summary").click();
+      return { page, panel };
+    };
+    let { page, panel } = await open();
+    await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#version").selectOption("11");
+    await panel.getByRole("checkbox", { name: "姓名", exact: true }).uncheck();
+    const row = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "附加信息", exact: true }) });
+    await row.locator("summary").click();
+    await row.getByRole("combobox").selectOption({ label: "基本信息 · 姓名" });
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 0 项");
+    await context.close(); context = await launch();
+    worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    ({ page, panel } = await open());
+    await expect(panel.locator("#version")).toHaveValue("12");
+    await expect(panel.locator("#draft-restore")).toBeEnabled();
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 0 项");
+    await expect(panel.locator("#version")).toHaveValue("11");
+    await expect(panel.getByRole("checkbox", { name: "姓名", exact: true })).not.toBeChecked();
+    await expect(panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "附加信息", exact: true }) }).locator("select"))
+      .toHaveValue(JSON.stringify(["basic", "name"]));
+    await page.locator("#caption").evaluate(el => { el.textContent = "学校"; });
+    await page.locator("#extra").fill("触发自动保存");
+    await expect.poll(() => worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<Record<string, { values?: { value: string }[] }>> } } } };
+      return Object.entries(await api.chrome.storage.local.get(null)).filter(([key]) => key.startsWith("draft:"))
+        .flatMap(([, draft]) => draft.values?.map(entry => entry.value) || []);
+    })).toContain("触发自动保存");
+    await panel.locator("#fill").click();
+    await expect(panel.locator("#fill-results")).toContainText("重新识别");
+    await expect(page.locator("#entry")).toHaveValue("");
+    await expect(page.locator("#name")).toHaveValue("");
+  } finally {
+    await context.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    const resolved = path.resolve(profile);
+    if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith("resume-life-preferences-")) throw new Error("Unsafe cleanup");
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+});
+
+for (const retainedValues of [false, true]) test(`草稿重启恢复、自动更新和公司岗位回答在真实扩展中闭环，网页保留内容 ${retainedValues}`, async () => {
+  test.setTimeout(100_000);
+  let restarted = false;
+  const server = createServer((req, res) => {
+    res.setHeader("X-Resume-Life-Workspace-Binding", "a".repeat(64));
+    res.setHeader("X-Resume-Life-Data-Generation", "draft-generation");
+    const url = new URL(req.url!, "http://localhost");
+    let data;
+    if (url.pathname === "/api/resumes") data = [{ id: 1, title: "恢复测试简历", versions: [{ id: 11, version: 1, name: "V1" }, { id: 12, version: 2, name: "V2" }] }];
+    else if (url.pathname === "/api/resumes/1") data = { groups: [{ id: "basic", type: "basic", title: "基本信息", fields: [{ key: "name", label: "姓名", value: "林示例" }] }] };
+    else if (url.pathname === "/api/applications") data = { application: { id: url.searchParams.get("sourceUrl")?.endsWith("/other") ? 10 : 9 } };
+    else if (url.pathname.startsWith("/api/applications/")) data = { id: Number(url.pathname.split("/").at(-1)), company: "示例公司", role: "前端开发", stage: "interested", updated_at: "original", resume_id: 1, resume_version_id: 11 };
+    else {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>main{width:520px}label{display:block;margin:12px 0}</style><main>' + (restarted ? '<label>额外字段<input id="extra"></label>' : '') +
+        '<label>姓名<input id="name"></label><label>学历<select id="degree"><option value="">请选择</option><option value="bachelor">本科</option></select></label>' +
+        '<label>入职原因<textarea id="reason"></textarea></label><label>简短回答<textarea id="short" maxlength="3"></textarea></label>' +
+        '<div class="sign-form"><label>手机<input id="loginPhone" value="13800000000"></label></div></main></html>'); return;
+    }
+    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
+  });
+  await listenForFetch(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试看板未启动");
+  const origin = "http://127.0.0.1:" + address.port, extension = path.resolve("chrome-extension");
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-extension-"));
+  const launch = () => chromium.launchPersistentContext(profile, { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  let context = await launch();
+  try {
+    let worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    await worker.evaluate(async origin => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { set: (values: object) => Promise<void> } } } };
+      await api.chrome.storage.local.set({ origin });
+    }, origin);
+    const open = async (suffix = "job") => {
+      const page = await context.newPage(); await page.goto(origin + "/" + suffix); await invoke(worker, page, false);
+      await expect.poll(() => page.frames().find(frame => frame.url().includes("/panel.html#"))?.url()).toBeTruthy();
+      const panel = page.frames().find(frame => frame.url().includes("/panel.html#"))!;
+      await expect(panel.locator("#library")).toContainText("林示例");
+      await expect(panel.locator("#draft-status")).not.toHaveText("正在读取草稿…");
+      return { page, panel };
+    };
+    let { page, panel } = await open();
+    await panel.locator("#fill").click(); await expect(page.locator("#name")).toHaveValue("林示例");
+    await page.locator("#name").fill("林示例（手动修改）"); await page.locator("#reason").fill("原始手填原因");
+    // Controlled forms can remount the input without changing its identity or value.
+    await page.locator("#name").evaluate(el => { el.replaceWith(el.cloneNode(true)); });
+    await page.locator("#degree").selectOption("bachelor");
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-save").click();
+    await expect(panel.locator("#draft-status")).toContainText("已保存 3 项");
+    await page.locator("#name").fill("林示例（再次修改）");
+    await panel.locator("#draft-save").click();
+    await expect.poll(() => worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<Record<string, { values?: { value: string; source?: { version: number } }[] }>> } } } };
+      return Object.entries(await api.chrome.storage.local.get(null)).filter(([key]) => key.startsWith("draft:"))
+        .flatMap(([, draft]) => draft.values || []).find(entry => entry.value === "林示例（再次修改）");
+    })).toMatchObject({ value: "林示例（再次修改）", source: { version: 11 } });
+    await panel.locator("#mark").click(); await expect(panel.locator("#confirm")).toBeVisible();
+    await page.locator("#reason").fill("自动更新的手填原因");
+    await expect.poll(() => worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<Record<string, { values?: { value: string }[] }>> } } } };
+      const entries = await api.chrome.storage.local.get(null);
+      return Object.entries(entries).filter(([key]) => key.startsWith("draft:")).flatMap(([, entry]) => entry.values?.map(value => value.value) || []);
+    })).toContain("自动更新的手填原因");
+    await expect(panel.locator("#confirm")).toBeVisible(); await panel.locator("#cancel").click();
+    await panel.locator("#answer-tab").click();
+    for (const target of ["global", "company", "application"]) {
+      await panel.locator("#answer-new").click();
+      await panel.locator("#answer-question").fill(target + "回答"); await panel.locator("#answer-text").fill("这是" + target + "范围的回答");
+      await panel.locator("#answer-target").selectOption(target); await panel.locator("#answer-save").click();
+      await expect(panel.locator("#answers")).toContainText(target + "回答");
+    }
+    await context.close(); restarted = true; context = await launch();
+    worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    ({ page, panel } = await open());
+    await expect(page.locator("#name")).toHaveValue("");
+    await panel.locator("#draft-tools summary").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 3 项");
+    if (retainedValues) {
+      await page.locator("#name").fill("林示例（再次修改）");
+      await page.locator("#degree").selectOption("bachelor");
+      await page.locator("#reason").fill("自动更新的手填原因");
+      await panel.locator("#draft-save").click();
+      await expect(panel.locator("#status")).toContainText("草稿已保存");
+      // Saving browser-retained content must restore its constraint before an
+      // explicit restore, including when confirmation bypasses the disabled UI.
+      await expect(panel.locator("#provenance")).toContainText("V1");
+      await panel.locator("#version").selectOption("12");
+      await expect(panel.locator("#mark")).toBeDisabled();
+      const rejected = await panel.evaluate(async () => {
+        const api = globalThis as unknown as { chrome: { runtime: { sendMessage: (message: object) => Promise<{ error?: string }> } } };
+        return api.chrome.runtime.sendMessage({ type: "panel", ticket: location.hash.slice(1), action: "mark", id: 9, resume: 1, version: 12, updated: "original" });
+      });
+      expect(rejected.error).toContain("与所选发布版不一致");
+      await panel.locator("#version").selectOption("11");
+    }
+    await panel.locator("#draft-restore").click();
+    await expect(page.locator("#name")).toHaveValue("林示例（再次修改）");
+    await expect(page.locator("#degree")).toHaveValue("bachelor");
+    await expect(page.locator("#reason")).toHaveValue("自动更新的手填原因");
+    await expect(page.locator("#extra")).toHaveValue("");
+    await expect(panel.locator("#provenance")).toContainText("V1");
+    await panel.locator("#version").selectOption("12"); await expect(panel.locator("#mark")).toBeDisabled();
+    await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#answer-tab").click(); await expect(panel.locator("#answers .copy-field")).toHaveCount(3);
+    await page.screenshot({ path: test.info().outputPath("persistent-answers.png") });
+    await page.locator("#short").click();
+    await panel.locator("#answers .copy-field").filter({ hasText: "global回答" }).getByRole("button", { name: "填到当前框", exact: true }).click();
+    await expect(panel.locator("#fill-results")).toContainText("超过字数限制");
+    await panel.locator("#fill-results").getByRole("button", { name: "定位字段" }).click();
+    await expect(page.locator("#short")).toBeFocused();
+    await expect(page.locator("#short")).toHaveValue("");
+    await panel.locator("#answer-tab").click(); await page.locator("#reason").fill("");
+    await panel.locator("#answers .copy-field").filter({ hasText: "application回答" }).getByRole("button", { name: "填到当前框", exact: true }).click();
+    await expect(page.locator("#reason")).toHaveValue("这是application范围的回答");
+    const other = await open("other"); await other.panel.locator("#answer-tab").click();
+    await expect(other.panel.locator("#answers .copy-field")).toHaveCount(2);
+    await expect(other.panel.locator("#answers")).not.toContainText("application回答");
+  } finally {
+    await context.close();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    if (path.resolve(profile).startsWith(path.join(path.resolve(os.tmpdir()), "resume-life-extension-"))) fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test("草稿恢复拒绝改变用途的字段，重新保存移除已识别的登录信息", async ({ request }) => {
+  const created = await request.post("/api/resumes", { data: { title: "草稿字段保护", modules: { basic: { name: "测试姓名" } } } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json(), extension = path.resolve("chrome-extension");
+  const context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  try {
+    await context.addCookies((await request.storageState()).cookies);
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    const settings = await context.newPage(); await settings.goto(new URL("options.html", worker.url()).href);
+    await settings.locator("input").fill(base); await settings.getByRole("button", { name: "保存" }).click();
+    await expect(settings.locator("output")).toHaveText("已保存");
+    const page = await context.newPage();
+    await page.route("**/draft-field-protection", route => route.fulfill({ contentType: "text/html; charset=utf-8",
+      body: '<!doctype html><main style="width:400px"><label>申请类型<input id="a"></label><label>姓名<input id="b"></label>' +
+        '<label><span id="school-label">学校</span><input id="c"></label><label>邮箱<input id="d"></label></main>' }));
+    await page.goto(base + "/draft-field-protection"); await invoke(worker, page, false);
+    await expect.poll(() => page.frames().find(frame => frame.url().includes("/panel.html#"))?.url()).toBeTruthy();
+    const panel = page.frames().find(frame => frame.url().includes("/panel.html#"))!;
+    await expect(panel.locator(`#resume option[value="${id}"]`)).toHaveCount(1);
+    await panel.locator("#resume").selectOption(String(id));
+    await expect(panel.locator("#library")).toContainText("测试姓名");
+    for (const [field, value] of [["a", "正式工作"], ["b", "测试姓名"], ["c", "示例大学"], ["d", "account@test.invalid"]]) {
+      await page.locator("#" + field).fill(value!);
+    }
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#draft-status")).toContainText("已保存 4 项");
+    for (const field of ["a", "b", "c"]) await page.locator("#" + field).fill("");
+    await page.evaluate(() => {
+      document.getElementById("a")!.oninput = () => { document.getElementById("school-label")!.textContent = "公司"; };
+      document.getElementById("d")!.setAttribute("autocomplete", "username");
+    });
+    await panel.locator("#draft-restore").click();
+    await expect(panel.locator("#status")).toContainText("已恢复 2 项");
+    await expect(panel.locator("#fill-results")).toContainText("学校 · 字段不能唯一匹配");
+    await expect(panel.locator("#fill-results")).toContainText("邮箱 · 本人填写");
+    await expect(page.locator("#c")).toHaveValue("");
+    await panel.locator("#draft-save").click();
+    await expect(panel.locator("#status")).toContainText("草稿已保存");
+    const storedValues = await worker.evaluate(async () => {
+      const api = globalThis as unknown as { chrome: { storage: { local: { get: (key: null) => Promise<Record<string, { values?: { value: string }[] }>> } } } };
+      const data = await api.chrome.storage.local.get(null);
+      return Object.entries(data).filter(([key]) => key.startsWith("draft:")).flatMap(([, draft]) => draft.values?.map(entry => entry.value) || []);
+    });
+    expect(storedValues).not.toContain("account@test.invalid");
+    expect(storedValues).toContain("测试姓名");
+  } finally { await context.close(); }
+});
 
 for (const crossStep of [false, true]) test(`切换看板后同编号版本不能认领原填写，撤销并重填后才可提交，跨步骤 ${crossStep}`, async () => {
   const submissions: string[] = [];
@@ -71,7 +944,7 @@ for (const crossStep of [false, true]) test(`切换看板后同编号版本不�
     }
     res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  await listenForFetch(server);
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("测试看板未启动");
   const firstOrigin = "http://127.0.0.1:" + address.port, secondOrigin = "http://localhost:" + address.port;

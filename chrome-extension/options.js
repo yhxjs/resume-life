@@ -13,3 +13,14 @@ form.addEventListener("submit", async event => {
     form.querySelector("output").value = "已保存";
   } catch (error) { form.querySelector("output").value = error.message; }
 });
+document.getElementById("clear-local").onclick = async () => {
+  if (!confirm("清除所有看板和职位的本机草稿及常用回答？此操作不可撤销。")) return;
+  const button = document.getElementById("clear-local"), status = document.getElementById("clear-status");
+  button.disabled = true;
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "clearLocal" });
+    if (!result?.value || result.error) throw new Error(result?.error || "请重新打开扩展选项");
+    status.textContent = "已清除本机草稿和常用回答";
+  } catch (error) { status.textContent = "清除失败：" + error.message; }
+  finally { button.disabled = false; }
+};

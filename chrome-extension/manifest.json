@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "简历奕生 · 求职助手",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minimum_chrome_version": "116",
   "description": "保存选中的职位描述，选择本机简历并填写当前网页的申请表。",
   "icons": {
