@@ -17,6 +17,8 @@ import { listenForFetch } from "../../../tests/support/http-server";
 
 const directories: string[] = [], servers: Server[] = [];
 const key = "synthetic-challenge-boundaries-key-never-real";
+// 为 CI/Windows 上嵌套 Vitest 的启动和整套评测留足调度余量。
+const fixtureTimeoutMs = process.env.CI || process.platform === "win32" ? 45_000 : 20_000;
 const ids = pairedEvaluationIds(projectChallengeBoundaryCases, [""]);
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -67,7 +69,7 @@ async function run(mode: "snapshot" | "valid" | "invalid-fields" | "invalid-json
   child.stdout.on("data", value => { text += value; });
   child.stderr.on("data", value => { text += value; });
   const code = await new Promise<number | null>((resolve, reject) => {
-    const timeout = setTimeout(() => { child.kill(); reject(new Error("Challenge evaluation fixture exceeded 20s")); }, 20_000);
+    const timeout = setTimeout(() => { child.kill(); reject(new Error(`Challenge evaluation fixture exceeded ${fixtureTimeoutMs}ms`)); }, fixtureTimeoutMs);
     child.once("error", error => { clearTimeout(timeout); reject(error); });
     child.once("exit", status => { clearTimeout(timeout); resolve(status); });
   });
@@ -128,7 +130,7 @@ describe("项目难点状态边界对照套件（本机合成控制）", () => {
       expect(request.messages).toEqual(result.read(ids[index]!).assembledMessages);
     });
     if (mode === "snapshot") expect(fs.existsSync(path.join(result.output, "data"))).toBe(false);
-  }, 25_000);
+  }, fixtureTimeoutMs + 5_000);
 
   it("标准样本选择只调用一臂，strict JSON失败保留三次读取观察而不交付无效正文", async () => {
     const result = await run("invalid-json");
@@ -141,5 +143,5 @@ describe("项目难点状态边界对照套件（本机合成控制）", () => {
     expect(record).toMatchObject({ raw: null, protocol: "error", failureStage: "call", callDeadlineExceeded: false });
     expect(record.observedRequests.map((request: { requestIndex: number; attempt: number; outcome: string }) => [request.requestIndex, request.attempt, request.outcome])).toEqual([[0, 0, "complete"], [1, 1, "complete"], [2, 2, "complete"]]);
     expect(JSON.stringify(record) + result.text).not.toContain("private-invalid-output-never-copy");
-  }, 25_000);
+  }, fixtureTimeoutMs + 5_000);
 });
