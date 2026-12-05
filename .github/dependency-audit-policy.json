@@ -5,7 +5,7 @@
   "reason": "Reviewed install-time mitigation for wildcard-in-repeated-extglob ReDoS; upstream metadata remains unchanged",
   "expiresAt": "2026-12-18T00:00:00Z",
   "scope": "development dependencies only",
-  "lockfileSha256": "97796b49e8d0ad480872f6da7277875f1f313366b07222b8835efdf0921642ba",
+  "lockfileSha256": "b78ef498025de30806f89cf256b27f878d813ac2728200e6e085b1093d6963c5",
   "package": {
     "name": "picomatch",
     "version": "4.0.7",

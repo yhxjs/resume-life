@@ -667,6 +667,8 @@ test("跨步骤草稿重启后确认岗位，部分恢复明确暂停并可继�
 
 test("空值草稿跨浏览器重启恢复设置，自动保存不能放行旧字段对应", async () => {
   test.setTimeout(60_000);
+  const pendingResume = Promise.withResolvers<void>();
+  let holdResume = false;
   const server = createServer((req, res) => {
     res.setHeader("X-Resume-Life-Workspace-Binding", "b".repeat(64));
     res.setHeader("X-Resume-Life-Data-Generation", "preferences-generation");
@@ -684,7 +686,10 @@ test("空值草稿跨浏览器重启恢复设置，自动保存不能放行旧�
         '<label><span id="caption">公司</span><input id="entry"></label><label>姓名<input id="name"></label>' +
         '<label>附加信息<textarea id="extra"></textarea></label></main></html>'); return;
     }
-    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(data));
+    res.setHeader("Content-Type", "application/json");
+    if (holdResume && url.pathname === "/api/resumes/1") {
+      holdResume = false; void pendingResume.promise.then(() => res.end(JSON.stringify(data)));
+    } else res.end(JSON.stringify(data));
   });
   await listenForFetch(server);
   const address = server.address();
@@ -711,7 +716,12 @@ test("空值草稿跨浏览器重启恢复设置，自动保存不能放行旧�
     };
     let { page, panel } = await open();
     await panel.locator("#draft-auto").uncheck();
+    holdResume = true;
     await panel.locator("#version").selectOption("11");
+    await expect(panel.getByRole("checkbox", { name: "姓名", exact: true })).toBeDisabled();
+    pendingResume.resolve();
+    // uncheck() is a no-op while loading has already cleared and disabled the field.
+    await expect(panel.getByRole("checkbox", { name: "姓名", exact: true })).toBeEnabled();
     await panel.getByRole("checkbox", { name: "姓名", exact: true }).uncheck();
     const row = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "附加信息", exact: true }) });
     await row.locator("summary").click();
@@ -741,6 +751,7 @@ test("空值草稿跨浏览器重启恢复设置，自动保存不能放行旧�
     await expect(page.locator("#entry")).toHaveValue("");
     await expect(page.locator("#name")).toHaveValue("");
   } finally {
+    pendingResume.resolve();
     await context.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     const resolved = path.resolve(profile);
