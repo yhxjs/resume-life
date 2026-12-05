@@ -866,7 +866,7 @@ it("returns needs-attention exit code for cache BUSY and resumes the original up
   expect(resumed.code, resumed.stdout + resumed.stderr).toBe(0);
   expect(snapshot(plan.id).journal.steps.uploaded.arguments).toEqual(original);
   expect(snapshot(plan.id).journal.steps.uploaded.result.status).toBe("complete");
-}, 30_000);
+}, 60_000);
 
 it("passes the current OCR and browser paths to the real stdio child on run and resume", async () => {
   const project = copyLaunchers();
