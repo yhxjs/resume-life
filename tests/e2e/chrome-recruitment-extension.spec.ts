@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import { createServer } from "node:http";
 import { listenForFetch } from "../support/http-server";
+import { bossEducationHtml, installBossEducationControls } from "../support/boss-education";
+import { bossExperienceHtml, bossIndustryHtml, bossProjectEditHtml, installBossExperienceControls } from "../support/boss-experience";
 import { publishResume } from "./resume-version-helpers";
 import { exportEncryptedBackup, postEncryptedBackup } from "./backup-helpers";
 
@@ -725,6 +727,8 @@ test("空值草稿跨浏览器重启恢复设置，自动保存不能放行旧�
     await expect(panel.getByRole("checkbox", { name: "姓名", exact: true })).not.toBeChecked();
     await expect(panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "附加信息", exact: true }) }).locator("select"))
       .toHaveValue(JSON.stringify(["basic", "name"]));
+    // Change the page after preflight to exercise the independent write-time identity check.
+    await expect(panel.locator("#preflight-status")).not.toContainText("正在");
     await page.locator("#caption").evaluate(el => { el.textContent = "学校"; });
     await page.locator("#extra").fill("触发自动保存");
     await expect.poll(() => worker.evaluate(async () => {
@@ -1312,8 +1316,11 @@ test("自定义校验随输入更新，原生约束和拒绝后的网页状态�
     const panel = job.frames().find(frame => frame.url().includes("/panel.html#"))!;
     await expect(panel.locator(`#resume option[value="${id}"]`)).toHaveCount(1);
     await panel.locator("#resume").selectOption(String(id));
+    const phoneRow = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "手机", exact: true }) });
+    await expect(phoneRow.locator(".field-check")).toContainText("网页校验未通过");
+    await expect(phoneRow.getByRole("checkbox")).toBeDisabled();
     await panel.getByRole("button", { name: "填入本页" }).click();
-    await expect(panel.getByRole("status")).toHaveText("已填入 2 项；手机 · 网页校验未通过，邮箱 · 网页校验未通过");
+    await expect(panel.getByRole("status")).toHaveText("已填入 2 项；邮箱 · 网页校验未通过");
     await expect(job.locator("#name")).toHaveValue("林示例");
     await expect(job.locator("#summary")).toHaveValue("表单开发经验");
     await expect(job.locator("#phone")).toHaveValue("");
@@ -1632,9 +1639,306 @@ test("助手内采集失败在按钮旁保留提示，重新识别不覆盖且�
   } finally { await context.close(); }
 });
 
+test("真实扩展预检修正与岗位待办同步到看板，重新打开仍可读取", async ({ request }) => {
+  const response = await request.post("/api/resumes", { data: { title: "预检跟进简历", modules: {
+    basic: { name: "预检用户", email: "workflow@example.test" }, summary: { text: "需要缩短的自我评价内容" },
+  } } });
+  const { id } = await response.json(); const version = await publishResume(request, id);
+  const sourceUrl = base + "/preflight-followup-job";
+  const created = await request.post("/api/applications", { data: { company: "跟进公司", role: "开发", source_url: sourceUrl,
+    jd, resume_id: id, resume_version_id: version.id } });
+  expect(created.status()).toBe(201); const application = await created.json();
+  const another = await request.post("/api/applications", { data: { company: "其他公司", role: "开发", source_url: sourceUrl + "-other" } });
+  const otherApplication = await another.json();
+  const interview = await request.post(`/api/applications/${application.id}/interviews`, { data: { round_name: "技术一面", interview_time: "2027-01-08T10:00:00+08:00" } });
+  expect(interview.ok()).toBe(true);
+  const extension = path.resolve("chrome-extension");
+  const context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  try {
+    await context.addCookies((await request.storageState()).cookies);
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    const settings = await context.newPage(); await settings.goto(new URL("options.html", worker.url()).href);
+    await settings.locator("input").fill(base); await settings.getByRole("button", { name: "保存" }).click();
+    await expect(settings.locator("output")).toHaveText("已保存");
+    await context.route("**/preflight-followup-job*", route => route.fulfill({ contentType: "text/html; charset=utf-8",
+      body: '<label>姓名<input id="name"></label><label>邮箱<input type="email" id="email" value="existing@example.test"></label>' +
+        '<label>自我评价<textarea id="summary" maxlength="6"></textarea></label>' }));
+    const job = await context.newPage(); await job.goto(sourceUrl); await invoke(worker, job, false);
+    const getPanel = () => job.frames().find(frame => frame.url().includes("/panel.html#"));
+    await expect.poll(() => Boolean(getPanel())).toBe(true); let panel = getPanel()!;
+    await expect(panel.locator("#fields")).toContainText("超过字数限制");
+    await expect(panel.locator("#followup-interviews")).toContainText("技术一面");
+    const summary = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "自我评价", exact: true }) });
+    await summary.getByRole("button", { name: "修改本次填写" }).click();
+    await summary.getByLabel("自我评价本次填写内容").fill("表单开发经验");
+    await expect(summary.locator(".field-check")).not.toContainText("正在");
+    await expect(summary.locator(".field-check")).not.toContainText("超过");
+    await panel.locator("#fill").click(); await expect(job.locator("#summary")).toHaveValue("表单开发经验");
+    await expect(job.locator("#name")).toHaveValue("预检用户");
+    await expect(job.locator("#email")).toHaveValue("existing@example.test");
+    await panel.locator("#task-title").fill("跟进技术面结果"); await panel.locator("#task-due").fill("2027-01-09T09:30");
+    const expectedDue = await panel.locator("#task-due").evaluate((el: HTMLInputElement) => new Date(el.value).toISOString());
+    await panel.locator("#task-create").click(); await expect(panel.locator("#followup-status")).toHaveText("已保存到看板待办");
+    const state = await (await request.get(`/api/applications/${application.id}/preparation`)).json();
+    expect(state.tasks).toHaveLength(1); expect(state.tasks[0]).toMatchObject({ title: "跟进技术面结果", due_time: expectedDue, done: false });
+    await panel.getByRole("checkbox", { name: "跟进技术面结果" }).click();
+    await expect(panel.getByRole("checkbox", { name: "跟进技术面结果" })).toBeChecked();
+    const reread = await (await request.get(`/api/applications/${application.id}/preparation`)).json();
+    expect(reread.tasks[0].done).toBe(true);
+    await job.screenshot({ path: test.info().outputPath("preflight-followup.png") });
+    await invoke(worker, job, false); await expect.poll(() => Boolean(getPanel())).toBe(true); panel = getPanel()!;
+    await expect(panel.getByRole("checkbox", { name: "跟进技术面结果" })).toBeChecked();
+    await job.goto(sourceUrl + "-other"); await invoke(worker, job, false);
+    await expect.poll(() => Boolean(getPanel())).toBe(true); panel = getPanel()!;
+    await expect(panel.locator("#followup-context")).toContainText("其他公司");
+    await expect(panel.locator("#followup-tasks")).toContainText("暂无待办");
+    expect((await (await request.get(`/api/applications/${otherApplication.id}/preparation`)).json()).tasks).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test("BOSS 教育编辑在真实扩展中完成学制修正、候选选择与草稿恢复", async ({ request }) => {
+  const created = await request.post("/api/resumes", { data: { title: "教育编辑简历", modules: {
+    basic: { name: "教育示例" }, education: [{ id: "school1", school: "示例大学", degree: "本科", field: "计算机科学与技术",
+      start: "2020-09", end: "2024-06", description: "在校项目实践" }],
+  } } });
+  expect(created.status()).toBe(201); const { id } = await created.json(); const version = await publishResume(request, id);
+  // Native menu invocation grants activeTab. The headless fixture grants only its
+  // intercepted BOSS origin in a temporary manifest, keeping the shipped scope unchanged.
+  const extension = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-boss-extension-"));
+  fs.cpSync(path.resolve("chrome-extension"), extension, { recursive: true });
+  const manifestPath = path.join(extension, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.host_permissions.push("https://www.zhipin.com/*");
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  const context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  try {
+    await context.addCookies((await request.storageState()).cookies);
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    const settings = await context.newPage(); await settings.goto(new URL("options.html", worker.url()).href);
+    await settings.locator("input").fill(base); await settings.getByRole("button", { name: "保存" }).click();
+    await expect(settings.locator("output")).toHaveText("已保存");
+    const url = "https://www.zhipin.com/web/geek/resume";
+    await context.route(url, route => route.fulfill({ contentType: "text/html; charset=utf-8", body: bossEducationHtml }));
+    const job = await context.newPage(); await job.goto(url); await job.evaluate(installBossEducationControls);
+    const showEducationList = () => job.locator("#education").evaluate(root => {
+      root.classList.remove("resume-education");
+      root.querySelector<HTMLElement>(".item-primary")!.style.display = "";
+      root.querySelector<HTMLElement>(".item-form")!.hidden = true;
+    });
+    await showEducationList();
+    await invoke(worker, job, false);
+    const getPanel = () => job.frames().find(frame => frame.url().includes("/panel.html#"));
+    await expect.poll(() => Boolean(getPanel())).toBe(true); let panel = getPanel()!;
+    await panel.locator("#resume").selectOption(String(id));
+    await expect(panel.locator("#library")).toContainText("示例大学");
+    await job.locator("#education .link-edit").click();
+    await panel.locator("#form-tab").click();
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await expect(panel.locator("#version")).toHaveValue(String(version.id));
+    const degree = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "学历", exact: true }) });
+    await expect(degree.locator(".field-check")).toContainText("请补充学制");
+    await expect(job.locator(".ui-cascader .ui-select-dropdown")).toBeHidden();
+    await degree.getByRole("button", { name: "修改本次填写" }).click();
+    await degree.getByLabel("学历本次填写内容").fill("本科 / 全日制");
+    await expect(panel.locator("#preflight-status")).toContainText("可填写 6 项，需修正 0 项");
+    const school = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "学校名称", exact: true }) });
+    await job.locator(".school-name-select").evaluate(root => { (root as HTMLElement).dataset.matches = "0"; });
+    await school.getByRole("button", { name: "修改本次填写" }).click();
+    await school.getByRole("button", { name: "填入此项" }).click();
+    await expect(panel.locator("#status")).toContainText("下拉选项不匹配");
+    await expect(job.locator(".school-name-select input")).toHaveValue("");
+    await school.getByRole("button", { name: "修改本次填写" }).click();
+    await school.getByRole("button", { name: "重试此项" }).click();
+    await expect(job.locator(".school-name-select input")).toHaveValue("示例大学");
+    await job.locator(".school-name-select input").fill("");
+    await expect(panel.locator("#status")).toContainText("字段已修改，请核对后重试");
+    await expect(panel.locator("#undo")).toBeDisabled();
+    await school.getByRole("button", { name: "修改本次填写" }).click();
+    await school.getByLabel("学校名称本次填写内容").fill("另一所大学");
+    await job.locator(".school-name-select").evaluate(root => { (root as HTMLElement).dataset.matches = "1"; });
+    await school.getByRole("button", { name: "重试此项" }).click();
+    await expect(panel.locator("#status")).toHaveText("已填入 1 项");
+    await expect(job.locator(".school-name-select input")).toHaveValue("另一所大学");
+    await panel.locator("#fill").click();
+    await expect(panel.locator("#status")).toHaveText("已填入 5 项");
+    await expect(job.locator(".ui-cascader-label")).toHaveText("本科 / 全日制");
+    await expect(job.locator(".ui-suggest")).toHaveCount(2);
+    for (const suggest of await job.locator(".ui-suggest").all()) await expect(suggest).toHaveAttribute("data-selected", "true");
+    await expect(job.locator(".scope-select .ui-select-selected-value")).toHaveText(["2020", "2024"]);
+    await expect(job.locator(".form-item-eduDescription textarea")).toHaveValue("在校项目实践");
+    await expect(job.locator("body")).not.toHaveAttribute("data-submitted", "true");
+    const saved = await (await request.get("/api/resumes/" + id + "?format=autofill&version=" + version.id)).json();
+    expect(saved.groups.find((group: { type: string }) => group.type === "education").fields)
+      .toContainEqual(expect.objectContaining({ key: "degree", value: "本科" }));
+    await panel.locator("#draft-tools summary").click();
+    await panel.locator("#draft-save").click();
+    await expect(panel.locator("#draft-restore")).toBeEnabled();
+    await job.reload(); await job.evaluate(installBossEducationControls); await showEducationList(); await invoke(worker, job, false);
+    await expect.poll(() => Boolean(getPanel())).toBe(true); panel = getPanel()!;
+    await expect(panel.locator("#library")).toContainText("示例大学");
+    await job.locator("#education .link-edit").click();
+    await panel.locator("#form-tab").click();
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await panel.locator("#draft-tools summary").click();
+    await expect(panel.locator("#draft-restore")).toBeEnabled();
+    await panel.locator("#draft-restore").click();
+    await expect(job.locator(".school-name-select input")).toHaveValue("另一所大学");
+    await expect(job.locator(".ui-cascader-label")).toHaveText("本科 / 全日制");
+    await expect(job.locator(".scope-select .ui-select-selected-value")).toHaveText(["2020", "2024"]);
+    await expect(panel.locator("#version")).toHaveValue(String(version.id));
+    await panel.locator("#undo").click();
+    await expect(job.locator(".form-item-eduDescription textarea")).toHaveValue("");
+    await expect(panel.locator("#status")).toHaveText("已撤销 1 项");
+    await panel.locator("#undo").click();
+    await expect(panel.locator("#status")).toContainText("手动清空");
+    await expect(job.locator(".school-name-select input")).toHaveValue("另一所大学");
+    await expect(job.locator("body")).not.toHaveAttribute("data-submitted", "true");
+  } finally {
+    await context.close();
+    if (path.dirname(extension) !== path.resolve(os.tmpdir()) || !path.basename(extension).startsWith("resume-life-boss-extension-")) throw new Error("Unsafe cleanup");
+    fs.rmSync(extension, { recursive: true, force: true });
+  }
+});
+
+test("BOSS 工作行业与项目在真实扩展中填写和恢复草稿，编辑项目保留原有内容", async ({ request }) => {
+  const created = await request.post("/api/resumes", { data: { title: "工作项目适配简历", modules: {
+    basic: { name: "经历示例" }, work: [
+      { id: "earlier", company: "第一家公司", title: "助理", start: "2010-01", end: "2013-12", description: "早期工作内容" },
+      { id: "current", company: "示例科技有限公司", title: "开发工程师", start: "2014-03", end: "至今", description: "负责示例系统开发" },
+    ], projects: [
+      { id: "project1", name: "示例平台", role: "负责人", start: "2024-06", end: "2025-02", description: "实现平台功能" },
+      { id: "project2", name: "另一个项目", role: "开发", start: "2025-03", end: "2026-01", description: "其他项目内容" },
+    ],
+  } } });
+  expect(created.status()).toBe(201); const { id } = await created.json(); const version = await publishResume(request, id);
+  // Only the intercepted fixture origin is granted to this temporary extension copy.
+  const extension = fs.mkdtempSync(path.join(os.tmpdir(), "resume-life-boss-extension-"));
+  fs.cpSync(path.resolve("chrome-extension"), extension, { recursive: true });
+  const manifestPath = path.join(extension, "manifest.json"), manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.host_permissions.push("https://www.zhipin.com/*"); fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  const context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true,
+    args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
+  try {
+    await context.addCookies((await request.storageState()).cookies);
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    const settings = await context.newPage(); await settings.goto(new URL("options.html", worker.url()).href);
+    await settings.locator("input").fill(base); await settings.getByRole("button", { name: "保存" }).click();
+    await expect(settings.locator("output")).toHaveText("已保存");
+    const url = "https://www.zhipin.com/web/geek/resume";
+    let formHtml = bossExperienceHtml + bossIndustryHtml;
+    await context.route(url, route => route.fulfill({ contentType: "text/html; charset=utf-8", body: formHtml }));
+    const job = await context.newPage(); await job.goto(url); await job.evaluate(installBossExperienceControls); await invoke(worker, job, false);
+    const getPanel = () => job.frames().find(frame => frame.url().includes("/panel.html#"));
+    await expect.poll(() => Boolean(getPanel())).toBe(true); let panel = getPanel()!;
+    await panel.locator("#resume").selectOption(String(id));
+    await expect(panel.locator("#version")).toHaveValue(String(version.id));
+    await panel.getByLabel("添加工作经历对应的简历条目").selectOption({ label: "示例科技有限公司" });
+    await panel.getByLabel("添加项目经历对应的简历条目").selectOption({ label: "示例平台" });
+    const industry = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "所属行业", exact: true }) });
+    await industry.getByRole("button", { name: "修改本次填写" }).click();
+    await industry.getByLabel("所属行业本次填写内容").fill("计算机软件");
+    await expect(panel.locator("#preflight-status")).toContainText("可填写 10 项，需修正 0 项");
+    await expect(job.locator(".datepicker-pannel:visible")).toHaveCount(0);
+    await expect(job.locator(".industry-dialog")).toBeHidden();
+    await panel.locator("#fill").click();
+    await expect(panel.locator("#status")).toHaveText("已填入 10 项");
+    await expect(job.locator(".industry-container input")).toHaveValue("计算机软件");
+    await expect(job.locator(".industry-dialog")).toHaveAttribute("data-selected-category", "互联网/AI");
+    await expect(job.locator(".industry-dialog")).toBeHidden();
+    await expect(job.locator("#history .ui-suggest")).toHaveAttribute("data-selected", "true");
+    await expect(job.locator("#history .ui-suggest input")).toHaveValue("示例科技有限公司");
+    await expect(job.locator("#history .datepicker-wrap input").first()).toHaveValue("2014-03");
+    await expect(job.locator("#history .prefix-totoday")).toBeVisible();
+    await expect(job.locator("#project .datepicker-wrap input").first()).toHaveValue("2024-06");
+    await expect(job.locator("#project .datepicker-wrap input").last()).toHaveValue("2025-02");
+    await expect(job.locator("#history textarea").first()).toHaveValue("负责示例系统开发");
+    await expect(job.locator("#project textarea").first()).toHaveValue("实现平台功能");
+    await expect(job.locator("#history textarea").last()).toHaveValue("");
+    await expect(job.locator("#project textarea").last()).toHaveValue("");
+    await expect(job.locator("input[placeholder='选择职位名称']")).toHaveValue("");
+    await expect(job.locator("body")).not.toHaveAttribute("data-submitted", "true");
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-save").click();
+    await expect(panel.locator("#draft-restore")).toBeEnabled();
+    await job.reload(); await job.evaluate(installBossExperienceControls); await invoke(worker, job, false);
+    await expect.poll(() => Boolean(getPanel())).toBe(true); panel = getPanel()!;
+    await panel.locator("#draft-tools summary").click(); await expect(panel.locator("#draft-restore")).toBeEnabled();
+    await panel.locator("#draft-restore").click();
+    await expect(job.locator(".industry-container input")).toHaveValue("计算机软件");
+    await expect(job.locator("#history .datepicker-wrap input").first()).toHaveValue("2014-03");
+    await expect(job.locator("#history .prefix-totoday")).toBeVisible();
+    await expect(job.locator("#project .datepicker-wrap input").last()).toHaveValue("2025-02");
+    await expect(job.locator("#project textarea").first()).toHaveValue("实现平台功能");
+    await expect(panel.locator("#version")).toHaveValue(String(version.id));
+    await expect(job.locator("body")).not.toHaveAttribute("data-submitted", "true");
+    formHtml = bossProjectEditHtml;
+    await job.reload(); await job.evaluate(installBossExperienceControls);
+    await job.locator("#project").evaluate(root => {
+      const inputs = root.querySelectorAll<HTMLInputElement>(".form-item input");
+      inputs[0]!.value = "原有项目"; inputs[1]!.value = "原有角色"; inputs[3]!.value = "2023-03"; inputs[4]!.value = "2026-12";
+      root.querySelector<HTMLTextAreaElement>("textarea")!.value = "原有项目描述";
+      for (const link of root.querySelectorAll<HTMLAnchorElement>(".item-primary .link-edit")) link.onclick = () => {
+        const first = link.closest("li")!.getAttribute("data-scroll") === "example-project-a";
+        inputs[0]!.value = first ? "原有项目" : "另一个项目";
+        root.querySelector<HTMLTextAreaElement>("textarea")!.value = first ? "原有项目描述" : "";
+        root.querySelectorAll<HTMLTextAreaElement>("textarea")[1]!.value = "";
+        root.querySelector<HTMLElement>(".item-primary")!.style.display = "none";
+        root.querySelector<HTMLElement>(".item-form")!.hidden = false;
+      };
+    });
+    await invoke(worker, job, false); await expect.poll(() => Boolean(getPanel())).toBe(true); panel = getPanel()!;
+    const showProjects = () => job.locator("#project").evaluate(root => {
+      root.querySelector<HTMLElement>(".item-primary")!.style.display = "";
+      root.querySelector<HTMLElement>(".item-form")!.hidden = true;
+    });
+    await showProjects(); await job.locator('[data-scroll="example-project-a"] .link-edit').click();
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await panel.getByLabel("编辑项目经历对应的简历条目").selectOption({ label: "示例平台" });
+    const achievement = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "项目业绩（选填）", exact: true }) });
+    await achievement.getByRole("button", { name: "修改本次填写" }).click();
+    await achievement.getByLabel("项目业绩（选填）本次填写内容").fill("独立补充项目业绩");
+    await panel.locator("#fill").click(); await expect(panel.locator("#status")).toHaveText("已填入 1 项");
+    await expect(job.locator("#project .form-item input").first()).toHaveValue("原有项目");
+    await expect(job.locator("#project textarea").first()).toHaveValue("原有项目描述");
+    await expect(job.locator("#project textarea").last()).toHaveValue("独立补充项目业绩");
+    await expect(job.locator("#project .prefix-totoday")).toBeVisible();
+    await expect(job.locator("body")).not.toHaveAttribute("data-submitted", "true");
+    await panel.locator("#draft-tools summary").click(); await panel.locator("#draft-auto").uncheck();
+    await panel.locator("#draft-save").click(); await expect(panel.locator("#status")).toContainText("草稿已保存");
+    await showProjects(); await job.locator('[data-scroll="example-project-b"] .link-edit').click();
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await expect(panel.getByLabel("编辑项目经历对应的简历条目")).toHaveValue("");
+    await panel.locator("#draft-restore").click(); await expect(panel.locator("#status")).toContainText("已恢复 0 项");
+    await expect(job.locator("#project textarea").first()).toHaveValue("");
+    await expect(job.locator("#project textarea").last()).toHaveValue("");
+    await job.locator("#project textarea").last().fill("独立补充项目业绩");
+    await panel.locator("#undo").click(); await expect(panel.locator("#status")).toContainText("已撤销");
+    await expect(job.locator("#project textarea").last()).toHaveValue("独立补充项目业绩");
+    await panel.getByLabel("编辑项目经历对应的简历条目").selectOption({ label: "另一个项目" });
+    await panel.locator("#fill").click(); await expect(panel.locator("#status")).toHaveText("已填入 1 项");
+    await expect(job.locator("#project textarea").first()).toHaveValue("其他项目内容");
+    await showProjects(); await job.locator('[data-scroll="example-project-a"] .link-edit').click();
+    await panel.locator("#scan").click(); await expect(panel.locator("#status")).toContainText("已重新识别");
+    await panel.locator("#draft-restore").click();
+    await expect(job.locator("#project textarea").last()).toHaveValue("独立补充项目业绩");
+    await expect(job.locator("#project textarea").first()).toHaveValue("原有项目描述");
+    await panel.locator("#undo").click(); await expect(panel.locator("#status")).toContainText("已撤销 1 项");
+    await expect(job.locator("#project textarea").last()).toHaveValue("");
+    await expect(job.locator("#project textarea").first()).toHaveValue("原有项目描述");
+    await expect(job.locator("body")).not.toHaveAttribute("data-submitted", "true");
+  } finally {
+    await context.close();
+    if (path.dirname(extension) !== path.resolve(os.tmpdir()) || !path.basename(extension).startsWith("resume-life-boss-extension-")) throw new Error("Unsafe cleanup");
+    fs.rmSync(extension, { recursive: true, force: true });
+  }
+});
+
 test("原生侧栏从浮窗打开并绑定目标标签，切换标签不会误填", async ({ request }) => {
   const created = await request.post("/api/resumes", { data: { title: "侧栏简历", modules: { basic: { name: "侧栏用户" } } } });
-  const { id } = await created.json(); await publishResume(request, id);
+  const { id } = await created.json(); const version = await publishResume(request, id);
+  const application = await (await request.post("/api/applications", { data: { company: "侧栏公司", role: "开发",
+    source_url: base + "/sidebar-job", resume_id: id, resume_version_id: version.id } })).json();
   const extension = path.resolve("chrome-extension");
   const context = await chromium.launchPersistentContext("", { channel: "chromium", headless: true,
     args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension] });
@@ -1674,10 +1978,18 @@ test("原生侧栏从浮窗打开并绑定目标标签，切换标签不会误�
     await expect.poll(() => sideEvaluate('document.querySelector("#resume").value')).toBe(String(id));
     await expect.poll(() => sideEvaluate('document.querySelector("#fill").disabled')).toBe(false);
     await sideEvaluate('document.querySelector("#fill").click()'); await expect(job.locator("#name")).toHaveValue("侧栏用户");
+    await expect.poll(() => sideEvaluate('document.querySelector("#followup-form").inert')).toBe(false);
+    await sideEvaluate('document.querySelector("#task-title").value = "侧栏跟进"; document.querySelector("#followup-form").requestSubmit()');
+    await expect.poll(() => sideEvaluate('document.querySelector("#followup-status").textContent')).toBe("已保存到看板待办");
+    const preparation = await (await request.get(`/api/applications/${application.id}/preparation`)).json();
+    expect(preparation.tasks).toMatchObject([{ title: "侧栏跟进", done: false }]);
     const next = await context.newPage(); await next.goto(base + "/sidebar-job-next"); await next.bringToFront();
     await sideEvaluate('document.querySelector("#scan").click()');
     await expect.poll(() => sideEvaluate('document.querySelector("#status").textContent')).toContain("上一网页");
     await expect(next.locator("#name")).toHaveValue("");
+    await sideEvaluate('document.querySelector("#followup-tasks input").click()');
+    await expect.poll(() => sideEvaluate('document.querySelector("#followup-status").textContent')).toContain("上一网页");
+    expect((await (await request.get(`/api/applications/${application.id}/preparation`)).json()).tasks[0].done).toBe(false);
     await settings.locator('select[name="mode"]').selectOption("side"); await settings.getByRole("button", { name: "保存" }).click();
     await expect(settings.locator("output")).toHaveText("已保存");
   } finally { await context.close(); }

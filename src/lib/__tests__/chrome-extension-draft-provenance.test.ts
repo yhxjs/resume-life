@@ -51,7 +51,9 @@ it.each(["label", "heading", "password", "username"])("敏感字段 %s 从历史
       .not.toContain("需要移除的私密内容");
     expect(await send({ action: "undo" })).toMatchObject({ history: [{ source }], results: [{ reason: expect.stringContaining("手动清空") }] });
     expect(await page.locator("input").inputValue()).toBe("需要移除的私密内容");
-    await page.locator("input").fill("");
+    await page.locator("input").evaluate((input: HTMLInputElement) => { input.value = ""; input.hidden = true; });
+    expect(await send({ action: "undo" })).toMatchObject({ history: [{ source }], results: [{ reason: expect.stringContaining("手动清空") }] });
+    await page.locator("input").evaluate((input: HTMLInputElement) => { input.hidden = false; });
     expect(await send({ action: "undo" })).toMatchObject({ history: [] });
   } finally { await page.close(); }
 });

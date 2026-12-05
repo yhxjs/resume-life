@@ -34,6 +34,7 @@
       <div class="actions"><button id="draft-save">保存本页草稿</button><button id="draft-load">重新读取草稿</button><button id="draft-restore" disabled>恢复草稿</button><button id="draft-delete" disabled>清除草稿</button></div>
     </details>
     <div class="actions"><button id="fill" class="primary" disabled>填入本页</button><button id="scan">重新识别</button><button id="undo" disabled>撤销上次填入</button></div>
+    <p id="preflight-status" class="muted" aria-live="polite"></p>
     <div id="fill-results" aria-live="polite" hidden></div>
     <div id="fields"></div><div id="frames"></div>
   </section>
@@ -52,6 +53,16 @@
   </section>
   <section id="application" hidden><h2>看板投递</h2><p id="job"></p><button id="mark">在看板标记已投递</button>
     <div id="confirm" hidden><p id="confirm-text"></p><button id="commit" class="primary">确认标记已投递</button> <button id="cancel">取消</button></div>
+  </section>
+  <section id="followup" hidden><h2>岗位待办与跟进</h2>
+    <p id="followup-context" class="muted"></p>
+    <button id="followup-reload">刷新待办</button><p id="followup-status" aria-live="polite"></p>
+    <div id="followup-interviews"></div><div id="followup-tasks"></div>
+    <form id="followup-form">
+      <label>下一步<input id="task-title" required maxlength="200" placeholder="如：跟进面试结果"></label>
+      <label>截止时间（浏览器本地时间）<input id="task-due" type="datetime-local"></label>
+      <button id="task-create" type="submit">添加到看板待办</button>
+    </form>
   </section>
   <section id="analysis" hidden><h2>岗位分析</h2><div class="actions"><button id="analysis-load">读取分析</button><button id="preparation">打开投递准备</button></div><div id="analysis-content"></div></section>
 </main><p id="status" role="status" aria-live="polite"></p>

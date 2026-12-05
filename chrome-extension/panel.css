@@ -40,6 +40,49 @@ button,select {
   resize: vertical;
 }
 
+.field textarea {
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  border: 1px solid #adbbb4;
+  border-radius: 4px;
+  resize: vertical;
+}
+
+.field-check[data-error=true] {
+  color: #7e3225;
+}
+
+#followup {
+  border-top: 1px solid #cbd5ce;
+  margin-top: 12px;
+  padding-top: 4px;
+}
+
+#followup-form label {
+  display: block;
+  margin: 8px 0;
+}
+
+#followup-form input {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  border: 1px solid #adbbb4;
+  border-radius: 4px;
+}
+
+#followup-tasks label {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+#followup-status[data-error=true],.overdue {
+  color: #7e3225;
+}
+
 #fill-results {
   padding: 8px;
   background: #fff6eb;

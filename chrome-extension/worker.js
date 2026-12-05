@@ -477,6 +477,7 @@ async function panelMessage(m, sender) {
       continuation: panel.continuation && panel.continuation.workspace === result.workspace && panel.continuation.generation === result.generation ? panel.continuation.href : null };
   }
   if (m.action === "focus") return sendToPage("focus", { id: m.id });
+  if (m.action === "preflight") return sendToPage("preflight", { entries: m.entries });
   if (m.action === "scan") {
     const result = await scanWithDraft();
     return { ...result, previousSources: await previousSources(panel, tabId) };
@@ -501,6 +502,34 @@ async function panelMessage(m, sender) {
   }
   if (!panel.workspace) throw new Error("请先读取看板简历");
   const sourceScope = JSON.stringify([origin, panel.workspace, panel.generation]);
+  if (["followup", "createTask", "toggleTask"].includes(m.action)) {
+    if (!link || m.applicationId !== link.id) throw new Error("岗位已变化，请重新读取待办");
+    const path = "/api/applications/" + link.id + "/preparation";
+    if (m.action === "followup") {
+      const result = await boardGet(origin, path, panel.workspace);
+      if (result.generation !== panel.generation) throw new Error("看板数据已恢复，请重新打开助手");
+      return { application: brief(result.data.application), tasks: result.data.tasks, interviews: result.data.application.interviews || [] };
+    }
+    if (m.action === "toggleTask" && (!positiveId(m.id) || typeof m.done !== "boolean")) throw new Error("待办参数无效");
+    const body = m.action === "createTask" ? { title: m.title, due_time: m.due_time } : { id: m.id, done: m.done };
+    const boardId = await boardTab(origin, link.boardId);
+    const [result] = await chrome.scripting.executeScript({ target: { tabId: boardId },
+      args: [origin, path + "/tasks", panel.workspace, panel.generation, m.action === "createTask" ? "POST" : "PATCH", body],
+      func: async (origin, path, workspace, generation, method, body) => {
+        if (location.origin !== origin || location.pathname !== "/applications") return { error: "请先登录本机看板" };
+        try {
+          const response = await fetch(path, { method, credentials: "same-origin", redirect: "error",
+            headers: { "Content-Type": "application/json", "X-Resume-Life-Workspace-Binding": workspace, "X-Resume-Life-Data-Generation": generation },
+            body: JSON.stringify(body) });
+          const data = await response.json();
+          if (!response.ok) return { error: data.error || "保存失败" };
+          if (response.headers.get("X-Resume-Life-Data-Generation") !== generation) return { error: "看板数据已变化，请刷新核对" };
+          return { ok: method === "POST" ? Number.isSafeInteger(data.id) && data.id > 0 : data.ok === true };
+        } catch { return { error: "保存结果待核对，请刷新待办，确认是否已保存" }; }
+      } });
+    if (!result.result?.ok) throw new Error(result.result?.error || "保存结果待核对，请刷新待办");
+    return true;
+  }
   if (["draftApplications", "resumeDraft"].includes(m.action)) {
     return queueOperations(["local-data"], async () => {
       if (m.action === "draftApplications") return draftApplications(panel);

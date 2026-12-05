@@ -144,6 +144,47 @@ it("打开投递准备页携带原工作区绑定，防止恢复后认领同号�
   expect(url.searchParams.get("mcpWorkspaceBinding")).toBe(saved["panel:7"]!.workspace);
 });
 
+it("待办操作只针对当前关联岗位，拒绝无关联或其他岗位", async () => {
+  const { send, submitted, saved } = linkedPanels();
+  expect((await send(7, { action: "createTask", applicationId: 10, title: "测试" })).error).toContain("岗位已变化");
+  saved["panel:7"]!.link = null;
+  expect((await send(7, { action: "createTask", applicationId: 9, title: "测试" })).error).toContain("岗位已变化");
+  expect(submitted).not.toHaveBeenCalled();
+});
+
+it.each(["createTask", "toggleTask"])("待办 %s 经看板页面发送并携带工作区和数据世代约束", async action => {
+  const { chrome, send } = linkedPanels();
+  let written: { path: string; method: string; headers: Record<string, string>; body: string } | undefined;
+  vi.spyOn(chrome.scripting, "executeScript").mockImplementation(async request => {
+    const { func, args } = request as unknown as { func: (...args: unknown[]) => Promise<unknown>; args: unknown[] };
+    const result = await runInNewContext("(" + func.toString() + ")(...args)", {
+      args, location: { origin: "http://127.0.0.1:3714", pathname: "/applications" },
+      fetch: async (path: string, options: Omit<NonNullable<typeof written>, "path">) => {
+        written = { path, ...options };
+        return Response.json(action === "createTask" ? { id: 2 } : { ok: true }, { headers: { "X-Resume-Life-Data-Generation": "generation" } });
+      },
+    });
+    return [{ result }];
+  });
+  expect(await send(7, { action, applicationId: 9, id: 2, done: true, title: "跟进", due_time: "2026-12-05T02:00:00Z" })).toEqual({ value: true });
+  expect(written!.path).toBe("/api/applications/9/preparation/tasks");
+  expect(written!.method).toBe(action === "createTask" ? "POST" : "PATCH");
+  expect(written!.headers).toMatchObject({ "X-Resume-Life-Workspace-Binding": "workspace", "X-Resume-Life-Data-Generation": "generation" });
+  expect(JSON.parse(written!.body)).toEqual(action === "createTask" ? { title: "跟进", due_time: "2026-12-05T02:00:00Z" } : { id: 2, done: true });
+});
+
+it.each([401, 404, 409, 500])("待办写入保留服务端失败状态 %s", async status => {
+  const { chrome, send } = linkedPanels();
+  vi.spyOn(chrome.scripting, "executeScript").mockImplementation(async request => {
+    const { func, args } = request as unknown as { func: (...args: unknown[]) => Promise<unknown>; args: unknown[] };
+    return [{ result: await runInNewContext("(" + func.toString() + ")(...args)", {
+      args, location: { origin: "http://127.0.0.1:3714", pathname: "/applications" },
+      fetch: async () => Response.json({ error: "失败 " + status }, { status }),
+    }) }];
+  });
+  expect(await send(7, { action: "createTask", applicationId: 9, title: "跟进" })).toEqual({ error: "失败 " + status });
+});
+
 it.each([
   { status: 401, generation: null, data: { error: "未登录或登录已过期，请重新登录" }, expected: { error: "未登录或登录已过期，请重新登录" } },
   { status: 500, generation: null, data: { error: "服务器内部错误，请稍后重试" }, expected: { error: "服务器内部错误，请稍后重试" } },

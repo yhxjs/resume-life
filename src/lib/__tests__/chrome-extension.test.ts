@@ -3,6 +3,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { resumeAutofillGroups } from "../resume-autofill";
 import type { ModuleData } from "../modules";
+import { bossEducationHtml, installBossEducationControls } from "../../../tests/support/boss-education";
+import { bossExperienceHtml, bossIndustryHtml, bossProjectEditHtml, installBossExperienceControls } from "../../../tests/support/boss-experience";
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
@@ -25,6 +27,56 @@ async function formPage(html: string, history?: unknown, url = "about:blank") {
 }
 type Scan = { fields: { id: string; fingerprint: string; label: string; key: string; reason: string }[] };
 const source = { resume: 1, version: 11, label: "测试简历 · V1" };
+
+it("预检暴露长度、格式和日期问题，不触发网页输入或改变历史", async () => {
+  const { page, send } = await formPage('<label>姓名<input maxlength="3" required></label>' +
+    '<label>邮箱<input type="email"></label><label>工作内容<textarea minlength="4"></textarea></label>' +
+    '<label>入职时间<input type="month"></label>');
+  try {
+    await page.evaluate(() => {
+      Reflect.set(window, "inputEvents", 0);
+      for (const name of ["input", "change"]) document.addEventListener(name, () => Reflect.set(window, "inputEvents", Reflect.get(window, "inputEvents") + 1));
+    });
+    const { fields } = await send({ action: "scan" }) as Scan;
+    const values = ["超过三个字", "bad-email", "短", "2026-13"];
+    const result = await send({ action: "preflight", entries: fields.map((field, i) => ({ ...field, value: values[i] })) }) as { results: { reason: string }[] };
+    expect(result.results[0]!.reason).toContain("5 / 3");
+    expect(result.results[1]!.reason).toContain("网页校验未通过");
+    expect(result.results[2]!.reason).toContain("至少需要 4 字");
+    expect(result.results[3]!.reason).toContain("网页校验未通过");
+    expect(await page.locator("input,textarea").evaluateAll(els => els.map(el => (el as HTMLInputElement).value))).toEqual(["", "", "", ""]);
+    expect(await send({ action: "scan" })).toMatchObject({ history: [], fields: [{ constraints: { maxLength: 3, required: true } }, {}, {}, {}] });
+    expect(await send({ action: "preflight", entries: [{ ...fields[3], value: "2026年12月" }] }))
+      .toMatchObject({ results: [{ reason: "" }] });
+    expect(await page.evaluate(() => Reflect.get(window, "inputEvents"))).toBe(0);
+  } finally { await page.close(); }
+});
+
+it("下拉预检不展开选项，支持按钮组合框并检查原生选项匹配", async () => {
+  const { page, send } = await formPage('<label>学历<button type="button" role="combobox" aria-controls="degrees">请选择</button></label>' +
+    '<div id="degrees" hidden><div role="option">本科</div></div>' +
+    '<label>性别<select><option value="">请选择</option><option value="male">男</option></select></label>');
+  try {
+    await page.locator("button").evaluate((button: HTMLButtonElement) => { button.onclick = () => { document.getElementById("degrees")!.hidden = false; }; });
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(await send({ action: "preflight", entries: fields.map((field, i) => ({ ...field, value: i ? "男" : "本科" })) }))
+      .toMatchObject({ results: [{ reason: "" }, { reason: "" }] });
+    expect(await page.locator("#degrees").isHidden()).toBe(true);
+    expect(await page.locator("select").inputValue()).toBe("");
+    expect(await send({ action: "preflight", entries: [{ ...fields[1], value: "女" }] }))
+      .toMatchObject({ results: [{ reason: "选项不匹配" }] });
+  } finally { await page.close(); }
+});
+
+it("预检保持敏感字段和字段身份校验，不能靠编辑内容绕过", async () => {
+  const { page, send } = await formPage('<label>姓名<input id="name"></label><label>身份证<input></label>');
+  try {
+    const { fields } = await send({ action: "scan" }) as Scan;
+    await page.locator("#name").evaluate(el => { el.setAttribute("aria-label", "密码"); });
+    const result = await send({ action: "preflight", entries: fields.map(field => ({ ...field, value: "测试" })) });
+    expect(result).toMatchObject({ results: [{ reason: "本人填写" }, { reason: "本人填写" }] });
+  } finally { await page.close(); }
+});
 
 it.each([false, true])("普通填入不会因草稿扫描而认领改变用途的字段，扫描发生在检查点：%s", async checkpoint => {
   const { page, send } = await formPage('<section id="work"><label><span id="caption">公司</span><input id="entry"></label></section>');
@@ -135,6 +187,705 @@ it.each([
     });
     await page.addScriptTag({ content: fs.readFileSync("chrome-extension/worker.js", "utf8") });
     expect(await page.evaluate(() => Reflect.get(window, "selectedJob")(true))).toMatchObject(expected);
+  } finally { await page.close(); }
+});
+
+async function bossEducationPage() {
+  const fixture = await formPage(bossEducationHtml, undefined, "https://www.zhipin.com/web/geek/resume");
+  await fixture.page.evaluate(installBossEducationControls);
+  return fixture;
+}
+
+it("BOSS 教育编辑存档识别年份、选填标签、必填与页面字数上限", async () => {
+  const { page, send } = await bossEducationPage();
+  try {
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(fields.map(field => field.key)).toEqual(["degree", "school", "field", "start", "end", "description", "", ""]);
+    expect(fields.map(field => field.reason)).toEqual(Array(8).fill(""));
+    expect(fields[1]).toMatchObject({ constraints: { required: true } });
+    expect(fields[3]).toMatchObject({ label: "入学年份", type: "education", kind: "combobox" });
+    expect(fields[4]).toMatchObject({ label: "毕业年份", type: "education", kind: "combobox" });
+    expect(fields[5]).toMatchObject({ constraints: { maxLength: 3000 } });
+    expect(fields[7]).toMatchObject({ constraints: { maxLength: 600 } });
+    expect(await send({ action: "preflight", entries: [
+      { ...fields[0], value: "本科" }, { ...fields[3], value: "2020-13" }, { ...fields[5], value: "字".repeat(3001) },
+    ] })).toMatchObject({ results: [{ reason: expect.stringContaining("学制") }, { reason: expect.stringContaining("年份") }, { reason: expect.stringContaining("3001 / 3000") }] });
+    expect(await page.locator(".ui-cascader .ui-select-dropdown").isVisible()).toBe(false);
+    expect(await page.locator(".school-name-select input").inputValue()).toBe("");
+    expect(await send({ action: "scan" })).toMatchObject({ history: [] });
+  } finally { await page.close(); }
+});
+
+it("BOSS 教育填写学校候选、学历学制及年份，不提交且保留撤销来源", async () => {
+  const { page, send } = await bossEducationPage();
+  try {
+    const { fields } = await send({ action: "scan" }) as Scan;
+    const values = ["本科 / 非全日制", "示例大学", "计算机科学与技术", "2020-09", "2024年6月", "在校经历内容"];
+    expect(await send({ action: "fill", source, entries: fields.slice(0, 6).map((field, i) => ({ ...field, value: values[i] })) }))
+      .toMatchObject({ results: Array.from({ length: 6 }, () => ({ reason: "" })) });
+    expect(await page.locator(".ui-cascader-label").textContent()).toBe("本科 / 非全日制");
+    expect(await page.locator(".school-name-select").getAttribute("data-selected")).toBe("true");
+    expect(await page.locator(".scope-select .ui-select-selected-value").allTextContents()).toEqual(["2020", "2024"]);
+    expect(await page.locator("body").getAttribute("data-submitted")).toBeNull();
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: expect.arrayContaining([
+      expect.objectContaining({ value: "示例大学", source }), expect.objectContaining({ value: "2020", source }),
+    ]) });
+    expect(await send({ action: "undo" })).toMatchObject({ results: [
+      ...Array.from({ length: 5 }, () => ({ reason: expect.stringContaining("手动清空") })), { reason: "" },
+    ] });
+    expect(await page.locator(".form-item-eduDescription textarea").inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it("BOSS 教育从展示态进入编辑后，草稿可跨页面匹配原条目", async () => {
+  const first = await bossEducationPage(), second = await bossEducationPage();
+  try {
+    for (const { page, send } of [first, second]) {
+      await page.locator("#education").evaluate(root => {
+        root.classList.remove("resume-education");
+        root.querySelector<HTMLElement>(".item-primary")!.style.display = "";
+        root.querySelector<HTMLElement>(".item-form")!.hidden = true;
+      });
+      await send({ action: "scan" });
+      await page.locator("#education .link-edit").click();
+    }
+    const field = (await first.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await first.send({ action: "fill", source, entries: [{ ...field, value: "在校项目实践" }] });
+    const draft = (await first.send({ action: "snapshot" }) as { values: object[] }).values[0]!;
+    const current = (await second.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await second.send({ action: "fill", restore: true, source, entries: [{ ...draft, id: current.id }] }))
+      .toMatchObject({ results: [{ reason: "" }] });
+    expect(await second.page.locator(".form-item-eduDescription textarea").inputValue()).toBe("在校项目实践");
+  } finally { await first.page.close(); await second.page.close(); }
+});
+
+it.each([0, 2])("BOSS 教育学校候选有 %s 项时清除未选择的查询，允许重试", async matches => {
+  const { page, send } = await bossEducationPage();
+  try {
+    await page.locator(".school-name-select").evaluate((root, matches) => { (root as HTMLElement).dataset.matches = String(matches); }, matches);
+    const school = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "school")!;
+    expect(await send({ action: "fill", source, entries: [{ ...school, value: "示例大学" }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("手动选择") }], history: [] });
+    expect(await page.locator(".school-name-select").getAttribute("data-selected")).toBeNull();
+    expect(await page.locator(".school-name-select input").inputValue()).toBe("");
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: [] });
+  } finally { await page.close(); }
+});
+
+it("BOSS 教育已有学历与年份不覆盖，年份选择只使用自身列表", async () => {
+  const { page, send } = await bossEducationPage();
+  try {
+    await page.locator(".ui-cascader-label").evaluate(el => { el.textContent = "硕士 / 全日制"; });
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(fields[0]!.reason).toBe("已有内容");
+    expect(await send({ action: "fill", source, entries: [{ ...fields[3], value: "2024" }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("手动选择") }] });
+    expect(await page.locator(".scope-select .ui-select-selected-value").allTextContents()).toEqual(["", ""]);
+    expect(await page.locator(".scope-select input[type=hidden]").first().inputValue()).toBe("");
+    await page.locator(".scope-select .ui-select-selected-value").first().evaluate(el => { el.textContent = "2019"; });
+    expect(await send({ action: "fill", source, entries: [{ ...fields[3], value: "2020" }] }))
+      .toMatchObject({ results: [{ reason: "已有内容" }] });
+    expect(await page.locator(".scope-select .ui-select-selected-value").first().textContent()).toBe("2019");
+  } finally { await page.close(); }
+});
+
+it("BOSS 教育联动清空先填的年份时报告失败", async () => {
+  const { page, send } = await bossEducationPage();
+  try {
+    await page.locator(".scope-select").last().evaluate(root => root.addEventListener("click", event => {
+      if ((event.target as Element).matches(".ui-select-item")) document.querySelector(".scope-select .ui-select-selected-value")!.textContent = "";
+    }));
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(await send({ action: "fill", source, entries: [{ ...fields[3], value: "2020" }, { ...fields[4], value: "2024" }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("联动") }, { reason: "" }] });
+  } finally { await page.close(); }
+});
+
+it.each(["ready", "edited", "reopened"])("BOSS 教育异步学校候选校验当前字段与会话：%s", async mode => {
+  const { page, send } = await bossEducationPage();
+  try {
+    await page.locator(".school-name-select").evaluate(root => { (root as HTMLElement).dataset.deferred = "true"; });
+    const school = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "school")!;
+    const pending = send({ action: "fill", source, entries: [{ ...school, value: "示例大学" }] });
+    await page.locator(".school-name-select[data-queried=true]").waitFor();
+    if (mode === "reopened") await send({ action: "open", href: page.url() }, "replacement");
+    await page.locator(".school-name-select").evaluate((root, mode) => {
+      Reflect.get(root, "showCandidates")();
+      if (mode === "edited") root.querySelector<HTMLInputElement>("input")!.value = "用户修改";
+    }, mode);
+    expect(await pending).toMatchObject({ results: [{ reason: mode === "ready" ? "" : mode === "edited" ? "已有内容" : "网页或助手已切换" }] });
+    expect(await page.locator(".school-name-select").getAttribute("data-selected")).toBe(mode === "ready" ? "true" : null);
+    expect(await page.locator(".school-name-select input").inputValue()).toBe(mode === "edited" ? "用户修改" : "示例大学");
+  } finally { await page.close(); }
+});
+
+it.each(["学校", "公司"])("BOSS %s 候选等待期间清空查询后可撤销并立即重试", async kind => {
+  const { page, send } = await (kind === "学校" ? bossEducationPage() : bossExperiencePage());
+  try {
+    const root = page.locator(".ui-suggest").first(), input = root.locator("input");
+    await input.evaluate((input: HTMLInputElement) => {
+      input.oninput = () => { (input.closest(".ui-suggest") as HTMLElement).dataset.queried = "true"; };
+    });
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === (kind === "学校" ? "school" : "company"))!;
+    const value = kind === "学校" ? "示例大学" : "示例科技有限公司";
+    const pending = send({ action: "fill", source, entries: [{ ...field, value }] });
+    await page.locator(".ui-suggest[data-queried=true]").waitFor();
+    await input.fill("");
+    expect(await pending).toMatchObject({ results: [{ reason: "字段已修改，请核对后重试" }], history: [] });
+    expect(await input.inputValue()).toBe("");
+    expect(await root.getAttribute("data-selected")).toBeNull();
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: [], skipped: [] });
+    expect(await send({ action: "undo" })).toMatchObject({ history: [] });
+    await page.evaluate(kind === "学校" ? installBossEducationControls : installBossExperienceControls);
+    expect(await send({ action: "fill", source, entries: [{ ...field, value }] }))
+      .toMatchObject({ results: [{ reason: "" }] });
+    expect(await root.getAttribute("data-selected")).toBe("true");
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: [expect.objectContaining({ value, source })], skipped: [] });
+  } finally { await page.close(); }
+});
+
+it("BOSS 教育学校候选点击后没有确认时保留失败与来源", async () => {
+  const { page, send } = await bossEducationPage();
+  try {
+    await page.locator(".school-name-select input").evaluate(input => {
+      input.addEventListener("input", () => {
+        input.closest(".ui-suggest")!.querySelectorAll<HTMLElement>(".ui-dropmenu-list-item").forEach(option => { option.onclick = null; });
+      }, { once: true });
+    });
+    const school = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "school")!;
+    expect(await send({ action: "fill", source, entries: [{ ...school, value: "示例大学" }] }))
+      .toMatchObject({ results: [{ reason: "网页未确认下拉选择，请手动核对" }], history: [{ source }] });
+    expect(await page.locator(".school-name-select").getAttribute("data-selected")).toBeNull();
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: [] });
+    expect(await send({ action: "fill", restore: true, source, entries: [{ ...school, value: "示例大学" }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("未确认") }] });
+    await page.locator(".school-name-select input").fill("");
+    await send({ action: "scan" });
+    await page.evaluate(installBossEducationControls);
+    expect(await send({ action: "fill", source, entries: [{ ...school, value: "另一所大学" }] }))
+      .toMatchObject({ results: [{ reason: "" }] });
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: [expect.objectContaining({ value: "另一所大学", source })] });
+  } finally { await page.close(); }
+});
+
+it("BOSS 教育控件规则不应用于其他域名", async () => {
+  const { page, send } = await formPage(bossEducationHtml, undefined, "https://example.test/resume");
+  try {
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(fields.some(field => field.key === "start" || field.key === "end")).toBe(false);
+    expect(fields[0]!.reason).toBe("只读");
+  } finally { await page.close(); }
+});
+
+async function bossExperiencePage(html = bossExperienceHtml) {
+  const fixture = await formPage(html, undefined, "https://www.zhipin.com/web/geek/resume");
+  await fixture.page.evaluate(installBossExperienceControls);
+  return fixture;
+}
+
+it("BOSS 工作和项目存档区分起止日期，业绩不重复映射描述，职位与技能保留手动", async () => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(fields.map(field => field.key)).toEqual(["company", "", "", "title", "start", "end", "description", "", "", "project", "role", "", "start", "end", "description", ""]);
+    expect(fields[1]).toMatchObject({ reason: "", kind: "combobox" });
+    expect(fields[3]!.reason).toBe("请手动选择");
+    expect(fields[8]!.reason).toBe("请手动选择");
+    expect(fields[4]).toMatchObject({ label: "入职时间", type: "work", kind: "combobox" });
+    expect(fields[5]).toMatchObject({ label: "离职时间", type: "work", kind: "combobox" });
+    expect(fields[12]).toMatchObject({ label: "开始时间", type: "projects", kind: "combobox" });
+    expect(fields[13]).toMatchObject({ label: "结束时间", type: "projects", kind: "combobox" });
+    expect(fields[6]).toMatchObject({ constraints: { maxLength: 3000, required: true } });
+    expect(fields[7]).toMatchObject({ constraints: { maxLength: 1000 } });
+    expect(await send({ action: "preflight", entries: [
+      { ...fields[4], value: "2026-13" }, { ...fields[4], value: "至今" }, { ...fields[13], value: "至今" },
+      { ...fields[6], value: "字".repeat(3001) }, { ...fields[15], value: "字".repeat(1001) },
+    ] })).toMatchObject({ results: [{ reason: expect.stringContaining("年月") }, { reason: expect.stringContaining("结束") }, { reason: "" },
+      { reason: expect.stringContaining("3001 / 3000") }, { reason: expect.stringContaining("1001 / 1000") }] });
+    expect(await page.locator(".datepicker-pannel:visible").count()).toBe(0);
+    expect(await send({ action: "scan" })).toMatchObject({ history: [] });
+  } finally { await page.close(); }
+});
+
+it.each(["添加工作经历", "编辑工作经历"])("BOSS %s 选择公司候选与跨十年的月份，结束至今保留来源", async heading => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    await page.locator("#history .item-form h3").evaluate((el, heading) => { el.textContent = heading; }, heading);
+    const fields = (await send({ action: "scan" }) as Scan).fields.slice(0, 9);
+    const values: Record<string, string> = { company: "示例科技有限公司", start: "2014年3月", end: "至今", description: "负责示例系统开发" };
+    expect(await send({ action: "fill", source, entries: fields.filter(field => values[field.key]).map(field => ({ ...field, value: values[field.key] })) }))
+      .toMatchObject({ results: Array.from({ length: 4 }, () => ({ reason: "" })) });
+    expect(await page.locator("#history .ui-suggest").getAttribute("data-selected")).toBe("true");
+    expect(await page.locator("#history .datepicker-wrap").first().getAttribute("data-selected")).toBe("2014-03");
+    expect(await page.locator("#history .prefix-totoday").isVisible()).toBe(true);
+    expect(await page.locator("#history textarea").last().inputValue()).toBe("");
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: expect.arrayContaining([
+      expect.objectContaining({ label: "入职时间", value: "2014-03", source }), expect.objectContaining({ label: "离职时间", value: "至今", source }),
+    ]) });
+    expect(await page.locator("body").getAttribute("data-submitted")).toBeNull();
+    expect(await send({ action: "undo" })).toMatchObject({ results: [
+      ...Array.from({ length: 3 }, () => ({ reason: expect.stringContaining("手动清空") })), { reason: "" },
+    ] });
+  } finally { await page.close(); }
+});
+
+it("BOSS 项目日期通过年月控件确认，项目链接与业绩不误填", async () => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    const fields = (await send({ action: "scan" }) as Scan).fields.slice(9);
+    const values: Record<string, string> = { project: "示例平台", role: "开发工程师", start: "2024/6", end: "2025-02", description: "实现项目功能" };
+    expect(await send({ action: "fill", source, entries: fields.filter(field => values[field.key]).map(field => ({ ...field, value: values[field.key] })) }))
+      .toMatchObject({ results: Array.from({ length: 5 }, () => ({ reason: "" })) });
+    expect(await page.locator("#project .datepicker-wrap input").evaluateAll(els => els.map(el => (el as HTMLInputElement).value))).toEqual(["2024-06", "2025-02"]);
+    expect(await page.locator("#project .datepicker-wrap").evaluateAll(els => els.map(el => (el as HTMLElement).dataset.selected))).toEqual(["2024-06", "2025-02"]);
+    expect(await page.locator("#project textarea").last().inputValue()).toBe("");
+    expect(await page.locator("#project input[placeholder*='github.com']").inputValue()).toBe("");
+    expect(await page.locator(".datepicker-pannel:visible").count()).toBe(0);
+    expect(await page.locator("body").getAttribute("data-submitted")).toBeNull();
+  } finally { await page.close(); }
+});
+
+it("BOSS 工作编辑保护已有日期和至今显示，不把存档未保存的 value 当成现场空值", async () => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    await page.locator("#history").evaluate(root => {
+      root.querySelector(".item-form h3")!.textContent = "编辑工作经历";
+      root.querySelector<HTMLInputElement>(".ui-suggest input")!.value = "原有公司";
+      const inputs = root.querySelectorAll<HTMLInputElement>(".datepicker-wrap input");
+      inputs[0]!.value = "2024-03"; inputs[1]!.value = "2026-12";
+      root.querySelector<HTMLElement>(".prefix-totoday")!.style.display = "inline";
+      root.querySelector<HTMLTextAreaElement>("textarea")!.value = "原有工作内容";
+    });
+    const fields = (await send({ action: "scan" }) as Scan).fields.slice(0, 9).filter(field => ["company", "start", "end", "description"].includes(field.key));
+    expect(fields.map(field => field.reason)).toEqual(Array(4).fill("已有内容"));
+    expect(await send({ action: "fill", source, entries: fields.map(field => ({ ...field, value: "2020-01" })) }))
+      .toMatchObject({ results: Array.from({ length: 4 }, () => ({ reason: "已有内容" })), history: [] });
+    expect(await page.locator(".datepicker-pannel:visible").count()).toBe(0);
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: expect.arrayContaining([expect.objectContaining({ label: "离职时间", value: "至今" })]) });
+  } finally { await page.close(); }
+});
+
+it.each([0, 2])("BOSS 公司候选有 %s 项时清除未选择的查询，不误报公司选择完成", async matches => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    await page.locator("#history .ui-suggest").evaluate((root, matches) => { (root as HTMLElement).dataset.matches = String(matches); }, matches);
+    const field = (await send({ action: "scan" }) as Scan).fields[0]!;
+    expect(await send({ action: "fill", source, entries: [{ ...field, value: "示例科技有限公司" }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("手动选择") }], history: [] });
+    expect(await page.locator("#history .ui-suggest").getAttribute("data-selected")).toBeNull();
+    expect(await page.locator("#history .ui-suggest input").inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it.each(["future", "disabled-month", "disabled-navigation", "stalled", "missing-menu", "unconfirmed", "before-start"])("BOSS 日期不可用或未确认时不直接写输入框：%s", async mode => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    await page.locator("#project .date-scope").evaluate((scope, mode) => {
+      const roots = scope.querySelectorAll<HTMLElement>(".datepicker-wrap"), root = roots[0]!;
+      if (mode === "disabled-month") root.dataset.disabledMonth = "2024-03";
+      if (mode === "disabled-navigation") root.querySelector(".datepicker-year .prev")!.classList.add("disabled");
+      if (mode === "stalled") root.dataset.stalled = "true";
+      if (mode === "missing-menu") { root.querySelector<HTMLInputElement>("input")!.onclick = null; root.querySelectorAll(".datepicker-pannel").forEach(el => el.remove()); }
+      if (mode === "unconfirmed") root.dataset.unconfirmed = "true";
+      if (mode === "before-start") root.querySelector<HTMLInputElement>("input")!.value = "2024-06";
+    }, mode);
+    const fields = (await send({ action: "scan" }) as Scan).fields.slice(9);
+    const field = fields.find(field => field.key === (mode === "before-start" ? "end" : "start"))!;
+    const value = mode === "future" ? "2027-01" : ["disabled-navigation", "stalled"].includes(mode) ? "2014-03" : "2024-03";
+    const result = await send({ action: "fill", source, entries: [{ ...field, value }] });
+    expect(result).toMatchObject({ results: [{ reason: expect.stringContaining(mode === "unconfirmed" ? "未确认" : "手动选择") }] });
+    expect(result).toMatchObject({ history: mode === "unconfirmed" ? [{ source, entries: [expect.objectContaining({ unsettled: expect.any(String) })] }] : [] });
+    expect(await page.locator("#project .datepicker-wrap input").nth(mode === "before-start" ? 1 : 0).inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it.each(["changed-value", "changed-heading", "remounted"])("BOSS 年份翻页期间经历发生变化时终止：%s", async mode => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "start")!;
+    await page.locator("#history .datepicker-wrap").first().evaluate((root, mode) => {
+      root.querySelector(".datepicker-year .prev")!.addEventListener("click", () => {
+        if (mode === "changed-value") root.querySelector<HTMLInputElement>("input")!.value = "2018-09";
+        if (mode === "changed-heading") root.closest(".item-form")!.querySelector("h3")!.textContent = "编辑工作经历";
+        if (mode === "remounted") root.closest(".item-form")!.replaceWith(root.closest(".item-form")!.cloneNode(true));
+      });
+    }, mode);
+    const result = await send({ action: "fill", source, entries: [{ ...field, value: "2014-03" }] });
+    expect(result).toMatchObject({ results: [{ reason: mode === "changed-value" ? "已有内容" : mode === "changed-heading" ? "字段已变化" : "输入框不可用" }], history: [] });
+    expect(await page.locator("#history .datepicker-wrap input").first().inputValue()).toBe(mode === "changed-value" ? "2018-09" : "");
+  } finally { await page.close(); }
+});
+
+it("BOSS 项目结束时间清空开始时间后报告联动失败", async () => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    await page.locator("#project .datepicker-wrap").last().evaluate(root => root.addEventListener("click", event => {
+      if ((event.target as Element).matches(".cell.month")) document.querySelector<HTMLInputElement>("#project .datepicker-wrap input")!.value = "";
+    }));
+    const fields = (await send({ action: "scan" }) as Scan).fields.slice(9).filter(field => ["start", "end"].includes(field.key));
+    expect(await send({ action: "fill", source, entries: fields.map((field, index) => ({ ...field, value: index ? "2025-02" : "2024-03" })) }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("联动") }, { reason: "" }] });
+  } finally { await page.close(); }
+});
+
+it("BOSS 重复工作编辑区不能用原草稿串填另一个条目", async () => {
+  const { page, send } = await bossExperiencePage();
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "start")!;
+    await page.locator("#history .item-form").evaluate(form => form.after(form.cloneNode(true)));
+    expect(await send({ action: "fill", restore: true, source, entries: [{ ...field, value: "2024-03" }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("重新识别") }], history: [] });
+    expect(await page.locator("#history .datepicker-wrap input").evaluateAll(els => els.map(el => (el as HTMLInputElement).value))).toEqual(["", "", "", ""]);
+  } finally { await page.close(); }
+});
+
+it("BOSS 行业预检不展开弹窗，正式分类与推荐重复时选择正式分类并保留来源", async () => {
+  const { page, send } = await bossExperiencePage(bossExperienceHtml + bossIndustryHtml);
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.label === "所属行业")!;
+    expect(field).toMatchObject({ reason: "", key: "", type: "work", kind: "combobox", constraints: { required: true } });
+    expect(await send({ action: "preflight", entries: [{ ...field, value: "计算机软件" }] })).toMatchObject({ results: [{ reason: "" }] });
+    expect(await page.locator(".industry-dialog").isVisible()).toBe(false);
+    expect(await send({ action: "fill", source, entries: [{ ...field, value: "计算机软件" }] }))
+      .toMatchObject({ results: [{ reason: "" }], history: [{ source }] });
+    expect(await page.locator(".industry-container input").inputValue()).toBe("计算机软件");
+    expect(await page.locator(".industry-dialog").getAttribute("data-selected-category")).toBe("互联网/AI");
+    expect(await page.locator(".industry-dialog").isVisible()).toBe(false);
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: [expect.objectContaining({ label: "所属行业", value: "计算机软件", source })] });
+    expect(await send({ action: "undo" })).toMatchObject({ results: [{ reason: expect.stringContaining("手动清空") }] });
+    expect(await page.locator("body").getAttribute("data-submitted")).toBeNull();
+  } finally { await page.close(); }
+});
+
+it.each(["互联网金融", "电子/硬件开发"])("BOSS 行业精确选择 %s，不把名称中的斜杠当成级联路径", async value => {
+  const { page, send } = await bossExperiencePage(bossExperienceHtml + bossIndustryHtml);
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.label === "所属行业")!;
+    expect(await send({ action: "fill", source, entries: [{ ...field, value }] })).toMatchObject({ results: [{ reason: "" }] });
+    expect(await page.locator(".industry-container input").inputValue()).toBe(value);
+  } finally { await page.close(); }
+});
+
+it.each(["missing", "duplicate", "disabled", "recommended-only", "multiple-dialogs", "multiple-select", "preopened"])("BOSS 行业选项或弹窗不明确时不点击：%s", async mode => {
+  const { page, send } = await bossExperiencePage(bossExperienceHtml + bossIndustryHtml);
+  try {
+    await page.locator(".industry-dialog").evaluate((dialog, mode) => {
+      const groups = [...dialog.querySelectorAll(".industry-item")];
+      const group = groups.find(el => el.querySelector(".industry-category")!.textContent!.trim() === "互联网/AI")!;
+      const target = [...group.querySelectorAll<HTMLElement>(".industry-category-item > span")].find(el => el.textContent === "计算机软件")!;
+      if (mode === "missing") target.textContent = "计算机软件开发";
+      if (mode === "duplicate") group.querySelector(".industry-category-item")!.append(target.cloneNode(true));
+      if (mode === "disabled") target.setAttribute("aria-disabled", "true");
+      if (mode === "recommended-only") groups.slice(1).forEach(el => el.remove());
+      if (mode === "multiple-select") { const tip = document.createElement("div"); tip.className = "industry-tip"; dialog.append(tip); }
+      if (mode === "preopened") (dialog as HTMLElement).style.display = "block";
+      if (mode === "multiple-dialogs") document.querySelector(".industry-container input")!.addEventListener("click", () => dialog.after(dialog.cloneNode(true)));
+    }, mode);
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.label === "所属行业")!;
+    const reason = mode === "preopened" ? "请先关闭已打开的行业弹窗后重试" : ["multiple-dialogs", "multiple-select"].includes(mode) ? "行业弹窗无法确认，请手动选择" : "行业选项不匹配，请手动选择";
+    expect(await send({ action: "fill", source, entries: [{ ...field, value: "计算机软件" }] })).toMatchObject({ results: [{ reason }], history: [] });
+    expect(await page.locator(".industry-container input").inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it.each(["unconfirmed", "keepOpen"])("BOSS 行业点击后未完成确认时保留失败记录：%s", async mode => {
+  const { page, send } = await bossExperiencePage(bossExperienceHtml + bossIndustryHtml);
+  try {
+    await page.locator(".industry-dialog").evaluate((dialog, mode) => { (dialog as HTMLElement).dataset[mode] = "true"; }, mode);
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.label === "所属行业")!;
+    expect(await send({ action: "fill", source, entries: [{ ...field, value: "计算机软件" }] }))
+      .toMatchObject({ results: [{ reason: "网页未确认下拉选择，请手动核对" }], history: [{ source }] });
+    expect(await page.locator(".industry-container input").inputValue()).toBe(mode === "keepOpen" ? "计算机软件" : "");
+  } finally { await page.close(); }
+});
+
+it.each(["ready", "edited", "remounted", "reopened"])("BOSS 行业异步选项只用于原字段与原会话：%s", async mode => {
+  const { page, send } = await bossExperiencePage(bossExperienceHtml + bossIndustryHtml);
+  try {
+    await page.locator(".industry-container input").evaluate(input => {
+      input.addEventListener("click", () => {
+        const dialog = document.querySelector<HTMLElement>(".industry-dialog")!, panel = dialog.querySelector(".industry-panel")!;
+        panel.remove(); dialog.dataset.waiting = "true"; Reflect.set(dialog, "showOptions", () => dialog.querySelector(".industry-content")!.append(panel));
+      });
+    });
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.label === "所属行业")!;
+    const pending = send({ action: "fill", source, entries: [{ ...field, value: "计算机软件" }] });
+    await page.locator(".industry-dialog[data-waiting=true]").waitFor();
+    if (mode === "reopened") await send({ action: "open", href: page.url() }, "replacement");
+    await page.locator(".industry-dialog").evaluate((dialog, mode) => {
+      if (mode === "edited") document.querySelector<HTMLInputElement>(".industry-container input")!.value = "银行";
+      if (mode === "remounted") { const form = document.querySelector("#history .item-form")!; form.replaceWith(form.cloneNode(true)); }
+      Reflect.get(dialog, "showOptions")();
+    }, mode);
+    expect(await pending).toMatchObject({ results: [{ reason: mode === "ready" ? "" : mode === "edited" ? "已有内容" : mode === "remounted" ? "输入框不可用" : "网页或助手已切换" }] });
+    expect(await page.locator(".industry-container input").inputValue()).toBe(mode === "ready" ? "计算机软件" : mode === "edited" ? "银行" : "");
+  } finally { await page.close(); }
+});
+
+it("BOSS 行业已有内容不覆盖，预检拒绝多个行业且不影响职位手动选择", async () => {
+  const { page, send } = await bossExperiencePage(bossExperienceHtml + bossIndustryHtml);
+  try {
+    const { fields } = await send({ action: "scan" }) as Scan, field = fields.find(field => field.label === "所属行业")!;
+    expect(fields.find(field => field.label === "职位名称")!.reason).toBe("请手动选择");
+    expect(await send({ action: "preflight", entries: [{ ...field, value: "计算机软件\n银行" }] })).toMatchObject({ results: [{ reason: "请填写单个行业名称" }] });
+    await page.locator(".industry-container input").evaluate((input: HTMLInputElement) => { input.value = "银行"; });
+    expect(await send({ action: "fill", source, entries: [{ ...field, value: "计算机软件" }] })).toMatchObject({ results: [{ reason: "已有内容" }], history: [] });
+    expect(await page.locator(".industry-dialog").getAttribute("data-opened")).toBeNull();
+  } finally { await page.close(); }
+});
+
+it("BOSS 更新后的项目编辑存档保护可见至今和已有内容，空业绩仍可独立填写", async () => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  try {
+    await page.locator("#project").evaluate(root => {
+      const inputs = root.querySelectorAll<HTMLInputElement>(".form-item input");
+      inputs[0]!.value = "原项目"; inputs[1]!.value = "原角色"; inputs[3]!.value = "2023-03"; inputs[4]!.value = "2026-12";
+      root.querySelector<HTMLTextAreaElement>("textarea")!.value = "原项目描述";
+    });
+    const { fields } = await send({ action: "scan" }) as Scan;
+    expect(fields.map(field => field.key)).toEqual(["project", "role", "", "start", "end", "description", ""]);
+    expect(fields.every(field => Reflect.get(field, "heading") === "编辑项目经历")).toBe(true);
+    expect(await send({ action: "fill", source, entries: fields.filter(field => field.key).map(field => ({ ...field, value: "新内容" })) }))
+      .toMatchObject({ results: Array.from({ length: 5 }, () => ({ reason: "已有内容" })), history: [] });
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: expect.arrayContaining([expect.objectContaining({ label: "结束时间", value: "至今" })]) });
+    expect(await send({ action: "fill", source, entries: [{ ...fields[6], value: "独立业绩" }] })).toMatchObject({ results: [{ reason: "" }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("原项目描述");
+    expect(await page.locator(".datepicker-pannel:visible").count()).toBe(0);
+    expect(await page.locator("body").getAttribute("data-submitted")).toBeNull();
+  } finally { await page.close(); }
+});
+
+it("BOSS 项目编辑补填空开始年月时保留结束至今", async () => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "start")!;
+    expect(await send({ action: "fill", source, entries: [{ ...field, value: "2023-03" }] })).toMatchObject({ results: [{ reason: "" }] });
+    expect(await page.locator(".datepicker-wrap input").first().inputValue()).toBe("2023-03");
+    expect(await page.locator(".prefix-totoday").isVisible()).toBe(true);
+    expect(await send({ action: "scan" })).toMatchObject({ fields: expect.arrayContaining([expect.objectContaining({ key: "end", reason: "已有内容" })]) });
+  } finally { await page.close(); }
+});
+
+it.each([false, true])("BOSS 切换同标题项目编辑时旧草稿不写入另一条经历，重用控件：%s", async reuse => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  try {
+    await page.locator("#project").evaluate(root => {
+      const primary = root.querySelector<HTMLElement>(".item-primary")!;
+      primary.innerHTML += '<ul><li data-scroll="project-a"><div class="primary-info"><span class="name">甲项目</span></div><div class="op"><a class="link-edit">编辑</a></div></li>' +
+        '<li data-scroll="project-b"><div class="primary-info"><span class="name">乙项目</span></div><div class="op"><a class="link-edit">编辑</a></div></li></ul>';
+      root.querySelector<HTMLInputElement>(".item-form input")!.value = "甲项目";
+    });
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await send({ action: "fill", source, entries: [{ ...field, value: "只属于甲项目的描述" }] });
+    const draft = (await send({ action: "snapshot" }) as { values: { fingerprint: string; label: string; value: string }[] }).values.find(value => value.label === "项目描述")!;
+    await page.locator("#project").evaluate((root, reuse) => {
+      const form = root.querySelector<HTMLElement>(".item-form")!;
+      form.hidden = true; root.querySelector<HTMLElement>(".item-primary")!.style.display = "";
+      const edit = root.querySelector<HTMLAnchorElement>('[data-scroll="project-b"] .link-edit')!;
+      edit.addEventListener("click", () => {
+        const next = reuse ? form : form.cloneNode(true) as HTMLElement;
+        if (!reuse) form.replaceWith(next);
+        next.hidden = false; next.querySelector<HTMLInputElement>("input")!.value = "乙项目";
+        next.querySelector<HTMLTextAreaElement>("textarea")!.value = "";
+        root.querySelector<HTMLElement>(".item-primary")!.style.display = "none";
+      });
+      edit.click();
+    }, reuse);
+    const current = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await send({ action: "fill", restore: true, source, entries: [{ ...draft, id: current.id }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("重新识别") }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("");
+    expect(await send({ action: "fill", source, entries: [{ ...current, value: "只属于乙项目的描述" }] }))
+      .toMatchObject({ results: [{ reason: "" }] });
+  } finally { await page.close(); }
+});
+
+it.each(["history", "project", "education"])("BOSS %s 已有条目的唯一标识支持重开恢复，顺序变化不串段", async section => {
+  const heading = section === "history" ? "编辑工作经历" : section === "project" ? "编辑项目经历" : "编辑教育经历";
+  const type = section === "history" ? "workExpList" : section === "project" ? "projectExpList" : "education";
+  const label = section === "history" ? "公司名称" : section === "project" ? "项目名称" : "学校名称";
+  const row = (id: string, name: string) => '<li data-scroll="' + id + '"><div class="primary-info"><span class="name school-name">' + name + '</span></div><div class="op"><a class="link-edit">编辑</a></div></li>';
+  const html = (name: string, reverse = false) => '<div id="' + section + '" class="resume-item resume-' + type + '"><div class="item-primary"><ul>' +
+    (reverse ? row("b", "乙") + row("a", "甲") : row("a", "甲") + row("b", "乙")) + '</ul></div><div class="item-form"><h3 class="title">' + heading + '</h3>' +
+    '<div class="form-item"><div class="item-label">' + label + '</div><div class="ui-suggest"><input value="' + name + '"></div></div><label>描述<textarea></textarea></label></div></div>';
+  const first = await formPage(html("甲"), undefined, "https://www.zhipin.com/web/geek/resume");
+  let reopened: Awaited<ReturnType<typeof formPage>> | undefined;
+  try {
+    await first.page.locator('li[data-scroll="a"] .link-edit').click();
+    const field = (await first.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await first.send({ action: "fill", source, entries: [{ ...field, value: "甲的内容" }] });
+    const draft = (await first.send({ action: "snapshot" }) as { values: { label: string; fingerprint: string; value: string }[] }).values.find(value => value.label === "描述")!;
+    reopened = await formPage(html("甲", true), undefined, "https://www.zhipin.com/web/geek/resume");
+    await reopened.page.locator('li[data-scroll="a"] .link-edit').click();
+    const same = (await reopened.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await reopened.send({ action: "fill", restore: true, source, entries: [{ ...draft, id: same.id }] })).toMatchObject({ results: [{ reason: "" }] });
+    await reopened.page.locator('li[data-scroll="b"] .link-edit').click();
+    await reopened.page.locator("textarea").fill("");
+    const other = (await reopened.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await reopened.send({ action: "fill", restore: true, source, entries: [{ ...draft, id: other.id }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("重新识别") }] });
+    await reopened.page.locator('li[data-scroll="a"] .link-edit').click();
+    const back = (await reopened.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await reopened.send({ action: "fill", restore: true, source, entries: [{ ...draft, id: back.id }] })).toMatchObject({ results: [{ reason: "" }] });
+  } finally { await first.page.close(); await reopened?.page.close(); }
+});
+
+it.each(["same-text", "empty"])("BOSS 复用项目控件后不认领另一条经历的来源或撤销内容：%s", async value => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await send({ action: "fill", source, entries: [{ ...field, value: "相同描述" }] });
+    await page.locator("#project").evaluate((root, value) => {
+      root.querySelector<HTMLAnchorElement>('[data-scroll="example-project-b"] .link-edit')!.click();
+      root.querySelector<HTMLInputElement>(".item-form input")!.value = "另一个项目";
+      root.querySelector<HTMLTextAreaElement>("textarea")!.value = value === "same-text" ? "相同描述" : "";
+    }, value);
+    const snapshot = await send({ action: "snapshot" }) as { values: { label: string; source?: unknown }[] };
+    expect(snapshot.values.find(item => item.label === "项目描述")?.source).toBeUndefined();
+    await send({ action: "undo" });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe(value === "same-text" ? "相同描述" : "");
+  } finally { await page.close(); }
+});
+
+it("BOSS 填到当前框在来源保存期间切换项目时停止写入", async () => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  try {
+    await page.locator('[data-scroll="example-project-a"] .link-edit').evaluate((el: HTMLElement) => el.click());
+    await page.locator("#project textarea").first().focus();
+    await page.evaluate(() => {
+      Reflect.get(window, "chrome").runtime.sendMessage = async () => {
+        document.querySelector<HTMLElement>('[data-scroll="example-project-b"] .link-edit')!.click();
+        return { value: true };
+      };
+    });
+    expect(await send({ action: "current", checkpoint: true, source, value: "只属于甲项目的描述" }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("重新识别") }], history: [] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it.each([false, true])("BOSS 切回原项目恢复来源与撤销，编辑框重建：%s", async remount => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  const edit = (id: string) => page.locator('[data-scroll="example-project-' + id + '"] .link-edit').evaluate((el: HTMLElement) => el.click());
+  try {
+    await edit("a");
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await send({ action: "fill", source, entries: [{ ...field, value: "甲项目描述" }] });
+    await send({ action: "snapshot" });
+    await edit("b");
+    await page.locator("#project textarea").first().fill("甲项目描述");
+    const other = await send({ action: "snapshot" }) as { values: { label: string; source?: unknown }[] };
+    expect(other.values.find(item => item.label === "项目描述")?.source).toBeUndefined();
+    await send({ action: "undo" });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("甲项目描述");
+    await edit("a");
+    if (remount) await page.locator("#project .item-form").evaluate(form => form.replaceWith(form.cloneNode(true)));
+    await page.locator("#project textarea").first().fill("甲项目描述");
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: expect.arrayContaining([
+      expect.objectContaining({ label: "项目描述", value: "甲项目描述", source }),
+    ]) });
+    expect(await send({ action: "undo" })).toMatchObject({ history: [], results: [{ reason: "" }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it.each(["hide", "remove"])("BOSS 复用编辑框清空并 %s 后撤销保留原项目来源", async action => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  const edit = (id: string) => page.locator('[data-scroll="example-project-' + id + '"] .link-edit').evaluate((el: HTMLElement) => el.click());
+  try {
+    await edit("a");
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await send({ action: "fill", source, entries: [{ ...field, value: "甲项目描述" }] });
+    const editor = (await page.locator("#project .item-form").elementHandle())!;
+    await edit("b");
+    await editor.evaluate((form: HTMLElement, action) => {
+      form.querySelector("textarea")!.value = "";
+      if (action === "hide") form.hidden = true; else form.remove();
+    }, action);
+    expect(await send({ action: "undo" })).toMatchObject({
+      history: [{ source, entries: [{ value: "甲项目描述" }] }],
+      results: [{ reason: "字段已修改或不可用，保留当前内容" }],
+    });
+    await editor.evaluate((form: HTMLElement) => { form.hidden = false; document.getElementById("project")!.append(form); });
+    await page.locator("#project textarea").first().fill("甲项目描述");
+    const other = await send({ action: "snapshot" }) as { values: { label: string; source?: unknown }[] };
+    expect(other.values.find(item => item.label === "项目描述")?.source).toBeUndefined();
+    expect(await send({ action: "undo" })).toMatchObject({ history: [{ source }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("甲项目描述");
+    await edit("a");
+    expect(await send({ action: "snapshot" })).toMatchObject({ values: expect.arrayContaining([
+      expect.objectContaining({ label: "项目描述", value: "甲项目描述", source }),
+    ]) });
+    expect(await send({ action: "undo" })).toMatchObject({ history: [], results: [{ reason: "" }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it("BOSS 切回原项目保留后续手填，手动清空后解除旧来源", async () => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  const edit = (id: string) => page.locator('[data-scroll="example-project-' + id + '"] .link-edit').evaluate((el: HTMLElement) => el.click());
+  try {
+    await edit("a");
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await send({ action: "fill", source, entries: [{ ...field, value: "甲项目描述" }] });
+    await edit("b"); await send({ action: "scan" });
+    await edit("a");
+    await page.locator("#project textarea").first().fill("用户后续修改");
+    expect(await send({ action: "undo" })).toMatchObject({ history: [{ source }], results: [{ reason: expect.any(String) }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("用户后续修改");
+    await page.locator("#project textarea").first().fill("");
+    expect(await send({ action: "undo" })).toMatchObject({ history: [] });
+  } finally { await page.close(); }
+});
+
+it.each(["unobserved-edit", "missing", "same-name", "duplicate-id"])("BOSS 项目不能唯一绑定条目时，旧编辑框草稿不跨页面恢复：%s", async mode => {
+  let html = bossProjectEditHtml.replace('placeholder="例如: 直聘网"', 'value="原有项目" placeholder="例如: 直聘网"');
+  if (mode === "missing") html = html.replace(/data-scroll="[^"]+"/g, "");
+  if (mode === "same-name") html = html.replace("另一个项目</span>", "原有项目</span>");
+  if (mode === "duplicate-id") html = html.replace("example-project-b", "example-project-a");
+  const first = await bossExperiencePage(html), second = await bossExperiencePage(html);
+  try {
+    if (["missing", "duplicate-id"].includes(mode)) {
+      await first.page.locator(".item-primary .link-edit").first().evaluate((el: HTMLAnchorElement) => el.click());
+      await second.page.locator(".item-primary .link-edit").first().evaluate((el: HTMLAnchorElement) => el.click());
+    }
+    const field = (await first.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await first.send({ action: "fill", source, entries: [{ ...field, value: "待核对的内容" }] });
+    const draft = (await first.send({ action: "snapshot" }) as { values: { label: string; fingerprint: string; value: string }[] }).values.find(value => value.label === "项目描述")!;
+    const current = (await second.send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await second.send({ action: "fill", restore: true, source, entries: [{ ...draft, id: current.id }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("重新识别") }] });
+    expect(await second.page.locator("#project textarea").first().inputValue()).toBe("");
+  } finally { await first.page.close(); await second.page.close(); }
+});
+
+it("BOSS 保存新项目后再次添加，旧新增草稿不恢复到下一条", async () => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml.replace("编辑项目经历</h3>", "添加项目经历</h3>"));
+  try {
+    const field = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    await send({ action: "fill", source, entries: [{ ...field, value: "已保存项目的描述" }] });
+    const draft = (await send({ action: "snapshot" }) as { values: { label: string; fingerprint: string; value: string }[] }).values.find(value => value.label === "项目描述")!;
+    await page.locator("#project").evaluate(root => {
+      const row = document.createElement("li"); row.setAttribute("data-scroll", "new-saved-project");
+      root.querySelector(".item-primary > ul")!.append(row);
+      root.querySelector<HTMLTextAreaElement>("textarea")!.value = "";
+    });
+    const current = (await send({ action: "scan" }) as Scan).fields.find(field => field.key === "description")!;
+    expect(await send({ action: "fill", restore: true, source, entries: [{ ...draft, id: current.id }] }))
+      .toMatchObject({ results: [{ reason: expect.stringContaining("重新识别") }] });
+    expect(await page.locator("#project textarea").first().inputValue()).toBe("");
+  } finally { await page.close(); }
+});
+
+it("BOSS 批次末切换同标题经历时，先填字段也报告联动变化", async () => {
+  const { page, send } = await bossExperiencePage(bossProjectEditHtml);
+  try {
+    const fields = (await send({ action: "scan" }) as Scan).fields.filter(field => ["role", "description"].includes(field.key));
+    await page.locator("#project textarea").first().evaluate(el => el.addEventListener("change", () => {
+      document.querySelector<HTMLAnchorElement>('[data-scroll="example-project-b"] .link-edit')!.click();
+    }));
+    const result = await send({ action: "fill", source, entries: fields.map(field => ({ ...field, value: field.key === "role" ? "负责人" : "项目描述" })) });
+    expect(result).toMatchObject({ results: [{ reason: expect.stringContaining("联动") }, { reason: expect.stringContaining("联动") }] });
   } finally { await page.close(); }
 });
 
@@ -749,6 +1500,51 @@ it.each(["fill", "current"])("%s 下拉选择超时后保留来源，提前撤�
   } finally { await page.close(); }
 });
 
+it.each([false, true])("下拉中断后刷新并重试，成功值仍可保存草稿，历史仅有检查点：%s", async checkpointOnly => {
+  const html = '<label>学历<button type="button" role="combobox" aria-controls="degrees">请选择</button></label>' +
+    '<div id="degrees" hidden><button type="button" role="option">本科</button></div>';
+  const first = await formPage(html);
+  let reloaded: Awaited<ReturnType<typeof formPage>> | undefined;
+  try {
+    await first.page.locator("[role=combobox]").evaluate((combo: HTMLButtonElement) => {
+      combo.onclick = () => { document.getElementById("degrees")!.hidden = false; };
+    });
+    const field = (await first.send({ action: "scan" }) as Scan).fields[0]!;
+    let history: unknown = [{ source, entries: [{ fingerprint: field.fingerprint, unique: true, label: field.label, before: "请选择", pending: true }] }];
+    if (!checkpointOnly) {
+      const failed = await first.send({ action: "fill", source, entries: [{ ...field, value: "本科" }] }) as { history: unknown };
+      expect(failed).toMatchObject({ results: [{ reason: expect.stringContaining("未确认") }], history: [{ entries: [{ pending: true }] }] });
+      history = failed.history;
+    }
+    reloaded = await formPage(html, history);
+    await reloaded.page.evaluate(() => {
+      const combo = document.querySelector<HTMLButtonElement>("[role=combobox]")!;
+      combo.onclick = () => { document.getElementById("degrees")!.hidden = false; };
+      document.querySelector<HTMLButtonElement>("[role=option]")!.onclick = () => {
+        combo.textContent = "本科"; document.getElementById("degrees")!.hidden = true;
+      };
+      Reflect.get(window, "chrome").runtime.sendMessage = async () => {
+        const scan = await new Promise(resolve => Reflect.get(window, "formListener")({ channel: "resume-life:form", action: "scan", ticket: "fixture" }, { id: "fixture" }, resolve));
+        Reflect.set(window, "checkpointHistory", structuredClone(Reflect.get(scan as object, "history")));
+        return { value: true };
+      };
+    });
+    const current = (await reloaded.send({ action: "scan" }) as Scan).fields[0]!;
+    if (checkpointOnly) {
+      expect(await reloaded.send({ action: "fill", source, entries: [{ ...current, value: "本科" }] }))
+        .toMatchObject({ results: [{ reason: expect.stringContaining("先还原此项并撤销") }] });
+      expect(await reloaded.page.locator("[role=combobox]").textContent()).toBe("请选择");
+      expect(await reloaded.send({ action: "undo" })).toMatchObject({ history: [] });
+    }
+    expect(await reloaded.send({ action: "fill", checkpoint: true, source, entries: [{ ...current, value: "本科" }] }))
+      .toMatchObject({ results: [{ reason: "" }] });
+    expect(await reloaded.page.evaluate(() => Reflect.get(window, "checkpointHistory").at(-1)))
+      .toMatchObject({ source, entries: [{ pending: true }] });
+    expect(await reloaded.send({ action: "snapshot" })).toMatchObject({ values: [expect.objectContaining({ value: "本科", source })], skipped: [] });
+    expect(await reloaded.send({ action: "scan" })).toMatchObject({ fields: [{ constraints: { hint: "" } }] });
+  } finally { await first.page.close(); await reloaded?.page.close(); }
+});
+
 it("等待下拉期间用户选择的值不记成助手写入，也不能撤销", async () => {
   const { page, send } = await formPage('<label>学历<button type="button" role="combobox" aria-controls="degrees">请选择</button></label>');
   try {
@@ -771,26 +1567,29 @@ it("等待下拉期间用户选择的值不记成助手写入，也不能撤销"
 });
 
 async function panelPage(exportIssues: Record<string, string>[] = [], capture?: () => Promise<unknown>, fixture: {
-  html?: string; groups?: ReturnType<typeof resumeAutofillGroups>; preferences?: object; sourceScope?: string; draftPreferences?: object;
+  html?: string; groups?: ReturnType<typeof resumeAutofillGroups>; preferences?: object; sourceScope?: string; draftPreferences?: object; appId?: number;
+  url?: string; setup?: (page: Page) => Promise<void>;
   saveAnswer?: () => Promise<unknown>;
   answers?: () => Promise<unknown>;
-  command?: (message: { action: string; state?: object }) => Promise<unknown>;
+  command?: (message: { action: string; state?: object; applicationId?: number; id?: number; title?: string; due_time?: string; done?: boolean }) => Promise<unknown>;
 } = {}) {
-  const form = await formPage(fixture.html ?? '<label>姓名<input id="name"></label>');
+  const form = await formPage(fixture.html ?? '<label>姓名<input id="name"></label>', undefined, fixture.url);
+  await fixture.setup?.(form.page);
   let preferences = fixture.preferences;
   const panel = await browser.newPage();
-  await panel.exposeFunction("fixtureCommand", async (message: { action: string; state?: object }) => {
+  await panel.exposeFunction("fixtureCommand", async (message: { action: string; state?: object; applicationId?: number; id?: number; title?: string; due_time?: string; done?: boolean }) => {
     const overridden = await fixture.command?.(message);
     if (overridden !== undefined) return overridden;
-    if (["scan", "fill", "current", "undo"].includes(message.action)) return { value: await form.send(message) };
+    if (["scan", "fill", "current", "undo", "preflight"].includes(message.action)) return { value: await form.send(message) };
     if (message.action === "preferences") preferences = message.state;
     if (message.action === "draft") return { value: fixture.draftPreferences ? { count: 0, savedAt: "2026-12-03T00:00:00Z" } : null };
     if (message.action === "restoreDraft") return { value: { results: [], history: [], preferences: fixture.draftPreferences } };
     if (message.action === "answers") return fixture.answers ? fixture.answers() : { value: [] };
+    if (message.action === "followup") return { value: { application: { id: fixture.appId ?? 9, company: "公司", role: "开发", stage: "interested" }, tasks: [], interviews: [] } };
     if (message.action === "saveAnswer" && fixture.saveAnswer) return fixture.saveAnswer();
     if (message.action === "catalog") return { value: {
       resumes: [{ id: 1, title: "测试简历", versions: [{ id: 11, version: 1, name: "旧版" }, { id: 12, version: 2, name: "新版" }] }],
-      app: { id: 9, company: "公司", role: "开发", stage: "interested", resume_id: 1, resume_version_id: 11 },
+      app: { id: fixture.appId ?? 9, company: "公司", role: "开发", stage: "interested", resume_id: 1, resume_version_id: 11 },
       preferences, sourceScope: fixture.sourceScope,
     } };
     if (message.action === "resume") return { value: { groups: fixture.groups ?? [{ id: "basic", type: "basic", title: "基本信息", fields: [{ key: "name", label: "姓名", value: "示例" }] }] } };
@@ -802,11 +1601,218 @@ async function panelPage(exportIssues: Record<string, string>[] = [], capture?: 
   await panel.evaluate(() => Object.assign(window, { chrome: { runtime: { sendMessage: (m: object) => Reflect.get(window, "fixtureCommand")(m) } } }));
   await panel.addScriptTag({ content: fs.readFileSync("chrome-extension/panel.js", "utf8") });
   await panel.waitForFunction(() => document.querySelector("#library .copy-field"));
+  await panel.waitForFunction(() => !document.querySelector("#preflight-status")!.textContent!.includes("正在"));
   return { panel, form: form.page, send: form.send, savedPreferences: () => preferences };
 }
 async function waitForStatus(page: Page, text: string) {
   await page.waitForFunction(text => document.querySelector("#status")!.textContent!.includes(text), text);
 }
+
+it("填写前显示超限，修正后单项重试保留其他内容与版本约束", async () => {
+  const { panel, form } = await panelPage([], undefined, {
+    html: '<label>姓名<input id="name"></label><label>自我评价<textarea maxlength="4"></textarea></label>',
+    groups: [
+      { id: "basic", type: "basic", title: "基本信息", fields: [{ key: "name", label: "姓名", value: "张三" }] },
+      { id: "summary", type: "summary", title: "自我评价", fields: [{ key: "summary", label: "自我评价", value: "需要压缩的内容" }] },
+    ],
+  });
+  try {
+    const row = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "自我评价", exact: true }) });
+    await expect.poll(() => row.locator(".field-check").textContent()).toContain("超过字数限制");
+    expect(await form.locator("#name").inputValue()).toBe("");
+    await row.getByText("修改本次填写", { exact: true }).click();
+    await row.getByLabel("自我评价本次填写内容").fill("阻止");
+    await form.locator("textarea").evaluate((el: HTMLTextAreaElement) => { el.oninput = () => el.setCustomValidity(el.value === "阻止" ? "需要修改" : ""); });
+    await expect.poll(() => row.getByRole("button", { name: "填入此项" }).isEnabled()).toBe(true);
+    await panel.locator("#fill").click(); await waitForStatus(panel, "网页校验未通过");
+    expect(await form.locator("#name").inputValue()).toBe("张三");
+    expect(await form.locator("textarea").inputValue()).toBe("");
+    await form.locator("#name").fill("本人修改");
+    await row.getByText("修改本次填写", { exact: true }).click();
+    await row.getByLabel("自我评价本次填写内容").fill("合格");
+    await expect.poll(() => row.getByRole("button", { name: "重试此项" }).isEnabled()).toBe(true);
+    await row.getByRole("button", { name: "重试此项" }).click(); await waitForStatus(panel, "已填入 1 项");
+    expect(await form.locator("textarea").inputValue()).toBe("合格");
+    expect(await form.locator("#name").inputValue()).toBe("本人修改");
+    await panel.locator("#version").selectOption("12");
+    await expect.poll(() => panel.locator("#mark").isDisabled()).toBe(true);
+  } finally { await panel.close(); await form.close(); }
+});
+
+it.each([0, 2])("BOSS 学校候选有 %s 项时面板可修改并重试单项", async matches => {
+  const { panel, form } = await panelPage([], undefined, {
+    html: bossEducationHtml, url: "https://www.zhipin.com/web/geek/resume",
+    setup: async page => {
+      await page.evaluate(installBossEducationControls);
+      await page.locator(".school-name-select").evaluate((root, matches) => { (root as HTMLElement).dataset.matches = String(matches); }, matches);
+    },
+    groups: [{ id: "school", type: "education", title: "示例大学", fields: [{ key: "school", label: "学校", value: "示例大学" }] }],
+  });
+  try {
+    await panel.locator("#fill").click(); await waitForStatus(panel, "下拉选项不匹配");
+    expect(await form.locator(".school-name-select input").inputValue()).toBe("");
+    const row = panel.locator(".field").filter({ has: panel.getByRole("checkbox", { name: "学校名称", exact: true }) });
+    await row.getByRole("button", { name: "修改本次填写" }).click();
+    await row.getByLabel("学校名称本次填写内容").fill("另一所大学");
+    await form.locator(".school-name-select").evaluate(root => { (root as HTMLElement).dataset.matches = "1"; });
+    await expect.poll(() => row.getByRole("button", { name: "重试此项" }).isEnabled()).toBe(true);
+    await row.getByRole("button", { name: "重试此项" }).click(); await waitForStatus(panel, "已填入 1 项");
+    expect(await form.locator(".school-name-select input").inputValue()).toBe("另一所大学");
+    expect(await form.locator(".school-name-select").getAttribute("data-selected")).toBe("true");
+    expect(await panel.locator("#version").inputValue()).toBe("11");
+  } finally { await panel.close(); await form.close(); }
+});
+
+it("未填入的本页修改不会带入另一个简历版本", async () => {
+  const { panel, form } = await panelPage();
+  try {
+    await panel.getByText("修改本次填写", { exact: true }).click();
+    await panel.getByLabel("姓名本次填写内容").fill("旧版修改");
+    await panel.locator("#scan").click(); await waitForStatus(panel, "已重新识别");
+    expect(await panel.getByLabel("姓名本次填写内容").inputValue()).toBe("旧版修改");
+    await panel.locator("#version").selectOption("12");
+    await expect.poll(() => panel.getByLabel("姓名本次填写内容").inputValue()).toBe("示例");
+  } finally { await panel.close(); await form.close(); }
+});
+
+it.each([false, true])("简历版本读取期间禁止本次修改与填写，读取失败：%s", async fail => {
+  const started = Promise.withResolvers<void>(), pending = Promise.withResolvers<void>();
+  let hold = false;
+  const { panel, form } = await panelPage([], undefined, { command: async message => {
+    if (hold && message.action === "resume") {
+      hold = false; started.resolve(); await pending.promise;
+      if (fail) return { error: "简历读取失败" };
+    }
+  } });
+  try {
+    await panel.waitForFunction("ready && answerLocks === 0");
+    hold = true;
+    await panel.locator("#version").selectOption("12"); await started.promise;
+    expect(await panel.getByRole("button", { name: "修改本次填写" }).count()).toBe(0);
+    expect(await panel.locator("#fill").isDisabled()).toBe(true);
+    pending.resolve();
+    if (fail) {
+      await waitForStatus(panel, "简历读取失败");
+      expect(await panel.getByRole("button", { name: "修改本次填写" }).count()).toBe(0);
+      expect(await panel.locator("#fill").isDisabled()).toBe(true);
+      await panel.locator("#version").selectOption("11");
+    }
+    await panel.getByRole("button", { name: "修改本次填写" }).click();
+    await panel.getByLabel("姓名本次填写内容").fill("保留的修改");
+    await panel.locator("#fill").click(); await waitForStatus(panel, "已填入 1 项");
+    expect(await form.locator("#name").inputValue()).toBe("保留的修改");
+  } finally { pending.resolve(); await panel.close(); await form.close(); }
+});
+
+it("简历旧响应晚到不能提前开放当前版本的本次修改", async () => {
+  const pending = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const loads: Promise<unknown>[] = [];
+  let hold = false, requests = 0;
+  const { panel, form } = await panelPage([], undefined, { command: async message => {
+    if (hold && message.action === "resume") await pending[requests++]!.promise;
+  } });
+  try {
+    await panel.waitForFunction("ready && answerLocks === 0");
+    hold = true;
+    const first = panel.evaluate("document.querySelector('#version').value = '12'; loadResume()");
+    loads.push(first);
+    await expect.poll(() => requests).toBe(1);
+    const latest = panel.evaluate("document.querySelector('#version').value = '11'; loadResume()");
+    loads.push(latest);
+    await expect.poll(() => requests).toBe(2);
+    pending[0]!.resolve(); await first;
+    expect(await panel.getByRole("button", { name: "修改本次填写" }).count()).toBe(0);
+    expect(await panel.locator("#fill").isDisabled()).toBe(true);
+    pending[1]!.resolve(); await latest;
+    expect(await panel.getByRole("button", { name: "修改本次填写" }).count()).toBe(1);
+  } finally { pending.forEach(item => item.resolve()); await Promise.allSettled(loads); await panel.close(); await form.close(); }
+});
+
+it("岗位待办按期限排列，可新增和完成，失败时保留输入并先核对结果", async () => {
+  const tasks = [{ id: 1, title: "较晚的任务", done: false, due_time: "2027-01-01T00:00:00Z" },
+    { id: 2, title: "过期笔试", done: false, due_time: "2020-01-01T00:00:00Z" }];
+  let fail = true, writes = 0;
+  const { panel, form } = await panelPage([], undefined, { command: async message => {
+    if (message.action === "followup") return { value: { application: { id: 9, company: "公司", role: "开发", stage: "applied" }, tasks,
+      interviews: [{ round_name: "技术面", status: "scheduled", interview_time: "2027-01-03T02:00:00Z" }] } };
+    if (message.action === "createTask") {
+      expect(message.applicationId).toBe(9); writes++;
+      if (fail) return { error: "保存结果待核对" };
+      expect(message.due_time).toMatch(/Z$/);
+      tasks.push({ id: 3, title: message.title!, done: false, due_time: message.due_time! }); return { value: true };
+    }
+    if (message.action === "toggleTask") { tasks.find(task => task.id === message.id)!.done = message.done!; return { value: true }; }
+  } });
+  try {
+    await expect.poll(() => panel.locator("#followup-status").textContent()).toContain("待完成 2 项");
+    expect(await panel.locator("#followup-tasks label").first().textContent()).toBe("过期笔试");
+    expect(await panel.locator("#followup-interviews").textContent()).toContain("技术面");
+    await panel.locator("#task-title").fill("跟进面试结果"); await panel.locator("#task-due").fill("2026-12-15T10:30");
+    await panel.locator("#task-create").click();
+    await expect.poll(() => panel.locator("#followup-status").textContent()).toContain("保存结果待核对");
+    expect(await panel.locator("#task-title").inputValue()).toBe("跟进面试结果");
+    expect(await panel.locator("#followup-form").getAttribute("inert")).not.toBeNull();
+    expect(writes).toBe(1); fail = false;
+    await panel.locator("#followup-reload").click();
+    await expect.poll(() => panel.locator("#followup-form").getAttribute("inert")).toBeNull();
+    await panel.locator("#task-create").click();
+    await expect.poll(() => panel.locator("#followup-status").textContent()).toBe("已保存到看板待办");
+    expect(writes).toBe(2); expect(await panel.locator("#task-title").inputValue()).toBe("");
+    await panel.getByRole("checkbox", { name: "跟进面试结果" }).click();
+    await expect.poll(() => tasks[2]!.done).toBe(true);
+    await expect.poll(() => panel.getByRole("checkbox", { name: "跟进面试结果" }).isChecked()).toBe(true);
+  } finally { await panel.close(); await form.close(); }
+});
+
+it("待办拒绝夏令时跳过的本地时间，保留输入供修正", async () => {
+  const writes: string[] = [];
+  const { panel, form } = await panelPage([], undefined, { command: async message => {
+    if (message.action === "createTask") { writes.push(message.due_time!); return { value: true }; }
+  } });
+  try {
+    const session = await panel.context().newCDPSession(panel);
+    await session.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Paris" });
+    await panel.waitForFunction(() => !document.getElementById("followup-form")!.inert);
+    await panel.locator("#task-title").fill("跟进面试");
+    await panel.locator("#task-due").fill("2027-03-28T02:30");
+    await panel.locator("#task-create").click();
+    await expect.poll(() => panel.locator("#followup-status").textContent()).toContain("请选择存在的本地日期和时间");
+    expect(writes).toEqual([]);
+    expect(await panel.locator("#task-title").inputValue()).toBe("跟进面试");
+    expect(await panel.locator("#task-due").inputValue()).toBe("2027-03-28T02:30");
+    await panel.locator("#task-due").fill("2027-03-28T03:30");
+    await panel.locator("#task-create").click();
+    await expect.poll(() => writes).toEqual(["2027-03-28T01:30:00.000Z"]);
+  } finally { await panel.close(); await form.close(); }
+});
+
+it.each(["岗位", "工作区"])("待办刷新保留未提交内容，切换%s后清空且忽略旧响应", async change => {
+  const started = Promise.withResolvers<void>(), pending = Promise.withResolvers<void>();
+  let hold = false;
+  const fixture = { appId: 9, sourceScope: "original", command: async (message: { action: string }) => {
+    if (message.action === "followup" && hold) {
+      hold = false; started.resolve(); await pending.promise;
+      return { error: "旧岗位读取失败" };
+    }
+  } };
+  const { panel, form } = await panelPage([], undefined, fixture);
+  try {
+    await expect.poll(() => panel.locator("#followup-form").getAttribute("inert")).toBeNull();
+    await panel.locator("#task-title").fill("跟进原岗位"); await panel.locator("#task-due").fill("2027-01-09T09:30");
+    await panel.locator("#followup-reload").click();
+    await expect.poll(() => panel.locator("#followup-form").getAttribute("inert")).toBeNull();
+    expect(await panel.locator("#task-title").inputValue()).toBe("跟进原岗位");
+    hold = true; const stale = panel.evaluate("loadFollowup()"); await started.promise;
+    if (change === "岗位") fixture.appId = 10; else fixture.sourceScope = "another-workspace";
+    await panel.locator("#retry").evaluate((button: HTMLButtonElement) => button.click());
+    await expect.poll(() => panel.locator("#task-title").inputValue()).toBe("");
+    await expect.poll(() => panel.locator("#followup-status").textContent()).toBe("待完成 0 项");
+    expect(await panel.locator("#task-due").inputValue()).toBe("");
+    pending.resolve(); await stale;
+    expect(await panel.locator("#followup-status").textContent()).toBe("待完成 0 项");
+    expect(await panel.locator("#followup-form").getAttribute("inert")).toBeNull();
+  } finally { pending.resolve(); await panel.close(); await form.close(); }
+});
 
 it("切换简历版本立即保存选择，读取未完成时导航不会丢失偏好", async () => {
   const started = Promise.withResolvers<void>(), pending = Promise.withResolvers<void>();
@@ -1064,7 +2070,7 @@ it.each(["补填", "清空"])("%s前面的简历字段后，邮箱映射仍指�
     fixture.groups = resumeAutofillGroups(modules);
     await panel.locator("#version").selectOption("12");
     await panel.waitForFunction(() => document.querySelector("#library .copy-field"));
-    expect(await panel.locator("#fill").isEnabled()).toBe(true);
+    await expect.poll(() => panel.locator("#fill").isEnabled()).toBe(true);
     await panel.locator("#fill").click(); await waitForStatus(panel, "已填入");
     expect(await form.locator("input").inputValue()).toBe("sample@example.test");
   } finally { await panel.close(); await form.close(); }
@@ -1085,7 +2091,7 @@ it("同名补充字段重排、改名后仍填写选中的原条目", async () =
     fixture.groups = resumeAutofillGroups(modules);
     await panel.locator("#version").selectOption("12");
     await panel.waitForFunction(() => document.querySelector("#library .copy-field"));
-    expect(await panel.locator("#fill").isEnabled()).toBe(true);
+    await expect.poll(() => panel.locator("#fill").isEnabled()).toBe(true);
     await panel.locator("#fill").click(); await waitForStatus(panel, "已填入");
     expect(await form.locator("textarea").inputValue()).toBe("乙经历");
   } finally { await panel.close(); await form.close(); }
@@ -1133,7 +2139,7 @@ it.each([false, true])("同名经历仅在标识唯一时恢复选择，旧版�
     expect(await panel.locator("#fields .value").textContent()).toBe("乙经历");
     await panel.locator("#scan").click(); await waitForStatus(panel, "已重新识别");
     expect(await choice.inputValue()).toBe(legacy ? "" : "1");
-    expect(await panel.locator("#fill").isDisabled()).toBe(legacy);
+    await expect.poll(() => panel.locator("#fill").isDisabled()).toBe(legacy);
     if (legacy) await choice.selectOption("1");
     await panel.locator("#fill").click(); await waitForStatus(panel, "已填入");
     expect(await form.locator("textarea").inputValue()).toBe("乙经历");
@@ -1299,7 +2305,7 @@ it.each([false, true])("刷新恢复后出现重名字段只保留本页重新�
       .toEqual(["", confirmed ? "1" : ""]);
     const mappings = panel.locator('select[aria-label="补充说明对应的简历字段"]');
     expect(await mappings.last().inputValue()).toBe(confirmed ? JSON.stringify(["乙", "description"]) : "");
-    expect(await panel.locator("#fill").isDisabled()).toBe(!confirmed);
+    await expect.poll(() => panel.locator("#fill").isDisabled()).toBe(!confirmed);
     await form.locator("fieldset").first().evaluate(el => el.remove());
     await panel.locator("#scan").click(); await waitForStatus(panel, "已重新识别");
     expect(await choices.inputValue()).toBe(confirmed ? "1" : "");

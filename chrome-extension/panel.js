@@ -1,7 +1,9 @@
 const byId = id => document.getElementById(id);
 const ticket = location.hash.slice(1);
 let resumes = [], app = null, groups = [], fields = [], frames = [], selection = new Map(), loading = 0;
-let writing = false;
+let writing = false, resumeReady = false;
+const fieldEdits = new Map(), fillFailures = new Map();
+let preflightSequence = 0, preflightTimer;
 let downloading = false, pendingDownload;
 let targetTabId, documentToken, sourceScope;
 const sidePanel = new URLSearchParams(location.search).has("tabId");
@@ -110,7 +112,7 @@ document.addEventListener("keydown", event => { if (event.key === "Escape") hide
 window.addEventListener("message", event => {
   if (event.source === parent && event.data?.channel === "resume-life:preview" && event.data.ticket === ticket && event.data.action === "dismiss") hidePreview();
 });
-document.addEventListener("scroll", event => { if (!preview.contains(event.target)) hidePreview(); }, true);
+document.addEventListener("scroll", event => { if (!preview.hidden && !preview.contains(event.target)) hidePreview(); }, true);
 window.addEventListener("resize", hidePreview);
 window.addEventListener("blur", hidePreview);
 function option(value, text) { return new Option(text, value); }
@@ -221,6 +223,7 @@ async function loadLocal() {
 }
 function renderApplication() {
   byId("application").hidden = !app;
+  byId("followup").hidden = !app;
   byId("analysis").hidden = !app;
   for (const kind of ["pdf", "docx"]) byId(kind).disabled = writing || downloading || !groups.length || !Number(byId("version").value);
   byId("confirm").hidden = true;
@@ -238,6 +241,80 @@ function renderApplication() {
   byId("mark").disabled = writing || downloading || conflict || !groups.length || !Number(byId("version").value);
   byId("mark").title = byId("mark").disabled ? "请选择本次投递使用的发布版" : "";
 }
+let followupSequence = 0, followupBusy = false, followupNeedsRefresh = true;
+const followupKey = () => JSON.stringify([sourceScope, app?.id]);
+const stageLabels = { interested: "意向", applied: "已投递", interviewing: "约面", interview: "面试中", reviewing: "待复盘", offer: "Offer", rejected: "流程终止" };
+function followupNotice(text, error = false) {
+  byId("followup-status").textContent = text; byId("followup-status").dataset.error = String(error);
+}
+function lockFollowup() {
+  byId("followup-form").inert = followupBusy || followupNeedsRefresh;
+  byId("followup-tasks").inert = followupBusy || followupNeedsRefresh;
+  byId("followup-reload").disabled = followupBusy;
+}
+async function loadFollowup() {
+  const key = followupKey(), seq = ++followupSequence;
+  if (!app) return false;
+  followupNotice("正在读取岗位待办…");
+  followupNeedsRefresh = true; lockFollowup();
+  try {
+    const result = await command("followup", { applicationId: app.id });
+    if (key !== followupKey() || seq !== followupSequence) return false;
+    if (result.application?.id !== app.id || !Array.isArray(result.tasks) || !Array.isArray(result.interviews)) throw new Error("待办读取未完成，请刷新重试");
+    const current = result.application;
+    byId("followup-context").textContent = current.company + " · " + current.role + " · " + (stageLabels[current.stage] || current.stage) +
+      (current.updated_at ? " · 最近更新 " + new Date(current.updated_at).toLocaleString() : "");
+    const tasks = byId("followup-tasks"); tasks.replaceChildren();
+    const ordered = [...result.tasks].sort((a, b) => Number(a.done) - Number(b.done) ||
+      (a.due_time ? Date.parse(a.due_time) : Infinity) - (b.due_time ? Date.parse(b.due_time) : Infinity) || b.id - a.id);
+    for (const task of ordered) {
+      const row = element("div", undefined, "field"), label = element("label"), check = element("input");
+      check.type = "checkbox"; check.checked = task.done;
+      check.onchange = () => { const done = check.checked; check.checked = task.done; void changeTask("toggleTask", { id: task.id, done }); };
+      label.append(check, document.createTextNode(task.title)); row.append(label);
+      if (task.due_time) row.append(element("p", (!task.done && Date.parse(task.due_time) < Date.now() ? "已逾期 · " : "截止 · ") +
+        new Date(task.due_time).toLocaleString(), !task.done && Date.parse(task.due_time) < Date.now() ? "overdue" : "muted"));
+      tasks.append(row);
+    }
+    if (!ordered.length) tasks.append(element("p", "暂无待办，可以记录下一次跟进或笔试截止时间。", "muted"));
+    const interviews = byId("followup-interviews"); interviews.replaceChildren();
+    for (const interview of result.interviews.filter(item => item.status === "scheduled" && item.interview_time)
+      .sort((a, b) => Date.parse(a.interview_time) - Date.parse(b.interview_time))) {
+      interviews.append(element("p", "面试 · " + interview.round_name + " · " + new Date(interview.interview_time).toLocaleString()));
+    }
+    followupNeedsRefresh = false; followupNotice(`待完成 ${ordered.filter(task => !task.done).length} 项`);
+    return true;
+  } catch (error) {
+    if (key === followupKey() && seq === followupSequence) {
+      byId("followup-tasks").replaceChildren(); byId("followup-interviews").replaceChildren(); followupNotice(error.message, true);
+    }
+    return false;
+  } finally { if (key === followupKey() && seq === followupSequence) lockFollowup(); }
+}
+async function changeTask(action, body) {
+  if (followupBusy || followupNeedsRefresh || !app) return;
+  const key = followupKey(); followupBusy = true; lockFollowup(); followupNotice("正在保存待办…");
+  try {
+    await command(action, { applicationId: app.id, ...body });
+    if (key !== followupKey()) return;
+    if (action === "createTask") { byId("task-title").value = ""; byId("task-due").value = ""; }
+    if (await loadFollowup()) followupNotice("已保存到看板待办");
+  } catch (error) {
+    if (key === followupKey()) { followupNeedsRefresh = true; followupNotice(error.message + "；请刷新核对后再操作。", true); }
+  } finally { followupBusy = false; lockFollowup(); }
+}
+byId("followup-reload").onclick = () => loadFollowup();
+byId("followup-form").onsubmit = event => {
+  event.preventDefault();
+  const title = byId("task-title").value.trim(), date = byId("task-due").value;
+  if (!title || title.length > 200) { followupNotice("请填写有效的待办内容和截止时间", true); return; }
+  const parsed = date ? new Date(date) : null, pad = part => String(part).padStart(2, "0");
+  const local = parsed && `${String(parsed.getFullYear()).padStart(4, "0")}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+  if (parsed && (!Number.isFinite(parsed.getTime()) || local !== date)) {
+    followupNotice("截止时间无效，请选择存在的本地日期和时间", true); return;
+  }
+  void changeTask("createTask", { title, due_time: parsed ? parsed.toISOString() : "" });
+};
 function renderLibrary() {
   hidePreview();
   const library = byId("library"); library.replaceChildren();
@@ -274,6 +351,42 @@ function renderLibrary() {
     library.append(details);
   }
 }
+function updateFillState() {
+  const items = [...selection.values()];
+  const available = item => resumeReady && item.value && !item.blocked && !item.issue && !item.pending;
+  byId("fill").disabled = writing || !items.some(item => item.check.checked && available(item));
+  for (const item of items) {
+    item.check.disabled = writing || !available(item);
+    if (item.retry) item.retry.disabled = writing || !available(item);
+    const reason = item.blocked || (item.pending ? "正在预检…" : item.issue);
+    item.status.textContent = [item.value ? item.value.length + (item.maxLength !== null ? " / " + item.maxLength : "") + " 字" : "", item.hint, reason].filter(Boolean).join(" · ");
+    item.status.dataset.error = String(Boolean(item.issue));
+  }
+  byId("preflight-status").textContent = items.some(item => item.pending) ? "正在检查填写内容…"
+    : items.length ? `可填写 ${items.filter(available).length} 项，需修正 ${items.filter(item => item.issue).length} 项。网站动态校验以填写结果为准。` : "";
+}
+function queuePreflight() {
+  const seq = ++preflightSequence; clearTimeout(preflightTimer);
+  for (const item of selection.values()) { item.pending = Boolean(resumeReady && item.value && !item.blocked); item.issue = ""; }
+  updateFillState();
+  preflightTimer = setTimeout(async () => {
+    const entries = [...selection].filter(([, item]) => item.pending).map(([id, item]) =>
+      ({ id, value: item.value, fingerprint: item.fingerprint, requireUnique: item.requireUnique }));
+    if (!entries.length) return;
+    try {
+      const result = await command("preflight", { entries });
+      if (seq !== preflightSequence) return;
+      for (const entry of entries) {
+        const item = selection.get(entry.id);
+        item.pending = false; item.issue = result.results.find(result => result.id === entry.id)?.reason ?? "预检未完成，请重新识别";
+      }
+    } catch (error) {
+      if (seq !== preflightSequence) return;
+      for (const item of selection.values()) if (item.pending) { item.pending = false; item.issue = error.message; }
+    }
+    updateFillState();
+  }, 120);
+}
 function renderFields() {
   hidePreview();
   const container = byId("fields"); container.replaceChildren(); selection = new Map();
@@ -299,7 +412,6 @@ function renderFields() {
     sections.get(key).push(field);
   }
   if (!fields.length) container.append(element("p", "本页没有可识别的输入框", "muted"));
-  const update = () => { byId("fill").disabled = writing || ![...selection.values()].some(item => item.check.checked && item.value); };
   const fieldGroups = [...sections.values()].flatMap(list => {
     const keys = list.map(field => field.key).filter(Boolean);
     const repeated = new Set(keys).size !== keys.length;
@@ -334,15 +446,18 @@ function renderFields() {
         check.type = "checkbox";
         const mapping = preferences.mappings[field.id];
         const mapped = mappingFields.get(mapping);
-        const value = (mapping ? mapped?.field.value : selected?.fields.find(f => f.key === field.key)?.value) || "";
-        const exact = text => text.toLowerCase().replace(/\s+/g, "");
-        const optionMissing = field.kind === "select" && value && field.options.filter(o => exact(o) === exact(value)).length !== 1;
-        const reason = field.reason || (optionMissing ? "选项不匹配" : "") ||
-          (!value ? (needsChoice && !selected && field.key ? "待选择简历条目" : "待手填") : "");
+        const original = (mapping ? mapped?.field.value : selected?.fields.find(f => f.key === field.key)?.value) || "";
+        const signature = JSON.stringify([currentSource(), documentToken, field.fingerprint, mapping, selected && groupId(selected), original]);
+        const edit = fieldEdits.get(field.id);
+        const value = edit?.signature === signature ? edit.value : original;
+        const choiceReason = needsChoice && !selected && field.key && !mapped ? "待选择简历条目" : "";
+        const reason = field.reason || choiceReason || (!value ? "待手填" : "");
         check.checked = Boolean(value && !reason && preferences.checks[field.id] !== false); check.disabled = Boolean(reason);
-        check.onchange = () => { setPreference("checks", field.id, check.checked); update(); remember(); };
+        check.onchange = () => { setPreference("checks", field.id, check.checked); updateFillState(); remember(); };
         label.append(check, document.createTextNode(field.label));
-        row.append(label, reason ? element("div", reason, "muted") : fieldValue(field.label, value));
+        let preview = fieldValue(field.label, value);
+        const status = element("p", "", "field-check muted"); status.setAttribute("aria-live", "polite");
+        row.append(label, preview, status);
         if (!["本人填写", "只读", "已有内容"].includes(field.reason)) {
           const mappingSelect = element("select"); mappingSelect.setAttribute("aria-label", field.label + "对应的简历字段");
           mappingSelect.add(option("", "自动匹配"));
@@ -358,9 +473,29 @@ function renderFields() {
         }
         const requireUnique = ["checks", "choices", "mappings"].some(key => preferences.restoredBindings?.[key]?.[field.id] ||
           (key === "choices" && preferences.restoredBindings?.choices?.[first.id]));
-        selection.set(field.id, { check, value, label: field.label, fingerprint: field.fingerprint, requireUnique }); rows.append(row);
+        const item = { check, value, label: field.label, fingerprint: field.fingerprint, requireUnique, status, blocked: reason,
+          maxLength: field.constraints?.maxLength ?? null, hint: [field.constraints?.required ? "必填" : "", field.constraints?.hint].filter(Boolean).join(" · ") };
+        if (!field.reason && !choiceReason && resumeReady) {
+          const details = element("div"), editor = element("textarea"); editor.rows = 4; editor.value = value;
+          details.hidden = true; details.id = "edit-field-" + field.id;
+          const editButton = button("修改本次填写", () => {
+            details.hidden = !details.hidden; editButton.setAttribute("aria-expanded", String(!details.hidden));
+            if (!details.hidden) editor.focus();
+          });
+          editButton.setAttribute("aria-expanded", "false"); editButton.setAttribute("aria-controls", details.id);
+          editor.setAttribute("aria-label", field.label + "本次填写内容");
+          item.retry = button(fillFailures.has(field.id) ? "重试此项" : "填入此项", () => fillFields([field.id]));
+          editor.oninput = () => {
+            item.value = editor.value; item.blocked = editor.value ? "" : "待手填";
+            fieldEdits.set(field.id, { signature, value: editor.value });
+            const next = fieldValue(field.label, editor.value); preview.replaceWith(next); preview = next;
+            check.checked = preferences.checks[field.id] !== false && Boolean(editor.value); queuePreflight();
+          };
+          details.append(element("p", "仅调整本页填写内容，保留所选简历版本作为来源。", "muted"), editor, item.retry); row.append(editButton, details);
+        }
+        selection.set(field.id, item); rows.append(row);
       }
-      update();
+      queuePreflight();
     }
     choice.onchange = () => {
       const selected = choice.value === "" ? undefined : candidates[Number(choice.value)];
@@ -370,7 +505,7 @@ function renderFields() {
     };
     draw(); box.append(rows); container.append(box);
   }
-  update();
+  queuePreflight();
   const links = byId("frames"); links.replaceChildren();
   for (const url of frames) links.append(button("打开嵌入页 · " + new URL(url).hostname, () => command("openFrame", { url })));
 }
@@ -388,6 +523,7 @@ async function scan() {
 }
 async function loadResume() {
   const seq = ++loading;
+  resumeReady = false;
   pendingDownload = null; byId("export-review").hidden = true;
   groups = []; renderLibrary(); renderFields(); renderApplication(); notice();
   const id = Number(byId("resume").value), version = Number(byId("version").value) || null;
@@ -398,7 +534,7 @@ async function loadResume() {
     if (loading !== seq) return;
     const result = await command("resume", { id, version });
     if (loading !== seq) return;
-    groups = result.groups; renderLibrary(); renderFields(); renderApplication();
+    groups = result.groups; resumeReady = true; renderLibrary(); renderFields(); renderApplication();
     if (groups.length && !fields.length) tab(false);
   } catch (error) { if (seq === loading) notice(error.message, true); }
 }
@@ -411,6 +547,10 @@ function versions(preferred) {
   return loadResume();
 }
 async function start() {
+  const priorFollowup = followupKey();
+  ++followupSequence; followupNeedsRefresh = true; lockFollowup();
+  followupNotice("");
+  byId("followup-context").textContent = ""; byId("followup-tasks").replaceChildren(); byId("followup-interviews").replaceChildren();
   lockAnswers(true);
   try {
     notice("正在读取本机看板…"); await scan();
@@ -418,6 +558,7 @@ async function start() {
     const priorId = Number(byId("resume").value), priorVersion = byId("version").value;
     resumes = result.resumes; app = result.app;
     sourceScope = result.sourceScope;
+    if (priorFollowup !== followupKey()) { byId("task-title").value = ""; byId("task-due").value = ""; }
     previousSources = result.previousSources || [];
     byId("analysis-content").replaceChildren();
     targetTabId = result.tabId;
@@ -436,6 +577,7 @@ async function start() {
     byId("connection").hidden = true;
     await versions(priorId ? priorVersion : preferences.resume ? preferences.version : app?.resume_id ? app.resume_version_id : undefined);
     await loadLocal();
+    if (app) void loadFollowup();
     if (!resumes.length) { notice("看板中还没有简历"); byId("connection").hidden = false; }
     return true;
   } catch (error) { byId("connection").hidden = false; notice(error.message, true); return false; }
@@ -612,26 +754,34 @@ byId("continue").onclick = async () => {
 };
 byId("login").onclick = () => command("login").catch(e => notice(e.message, true));
 byId("scan").onclick = () => scan().then(() => notice("已重新识别当前页"), e => notice(e.message, true));
-byId("fill").onclick = async () => {
-  if (writing) return;
-  const entries = [...selection].filter(([, item]) => item.check.checked && item.value)
+async function fillFields(ids) {
+  if (writing || !resumeReady) return;
+  const entries = [...selection].filter(([id, item]) => (ids ? ids.includes(id) : item.check.checked) && item.value && !item.blocked && !item.issue && !item.pending)
     .map(([id, item]) => ({ id, value: item.value, fingerprint: item.fingerprint, requireUnique: item.requireUnique }));
   if (!entries.length) return;
   writing = true; byId("fill").disabled = true; lockSource(true);
   try {
     const result = await command("fill", { entries, source: currentSource() });
     history = result.history;
+    for (const resultItem of result.results) {
+      if (resultItem.reason) fillFailures.set(resultItem.id, { ...resultItem, label: selection.get(resultItem.id)?.label });
+      else fillFailures.delete(resultItem.id);
+    }
     const issues = result.results.filter(r => r.reason);
     const summary = issues.map(r => selection.get(r.id)?.label + " · " + r.reason).join("，");
-    await scan(); showResults(result.results); notice(`已填入 ${result.results.length - issues.length} 项` + (summary ? "；" + summary : ""));
+    await scan();
+    for (const id of fillFailures.keys()) if (!fields.some(field => field.id === id)) fillFailures.delete(id);
+    showResults([...fillFailures.values()]); notice(`已填入 ${result.results.length - issues.length} 项` + (summary ? "；" + summary : ""));
   } catch (error) { notice(error.message, true); }
   finally { writing = false; lockSource(false); renderFields(); renderApplication(); }
-};
+}
+byId("fill").onclick = () => fillFields();
 function lockSource(locked) {
   locked = locked || writing || downloading;
   byId("resume").disabled = locked;
   byId("version").disabled = locked || !byId("resume").value;
   byId("scan").disabled = locked;
+  byId("fields").inert = locked;
   for (const id of ["draft-save", "draft-load"]) byId(id).disabled = locked;
   renderDraft();
 }
