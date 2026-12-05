@@ -503,7 +503,7 @@ npm run check:mcp:codex
 npm run benchmark:mcp
 ```
 
-MCP 集成测试使用临时数据库和真实 stdio 子进程，覆盖不同工作目录启动、协议输出、白名单、网页/MCP 冲突、跨进程生成认领与重启恢复、完整读取、草稿保存和取消/超时。AI 使用模拟模型响应，不产生真实模型费用。推送任意 Git tag 时，GitHub Actions 会触发 `Release checks` 和 `MCP checks`。`MCP checks` 在 Windows 和 Linux 上运行，也支持手动触发。
+MCP 集成测试使用临时数据库和真实 stdio 子进程，覆盖不同工作目录启动、协议输出、白名单、网页/MCP 冲突、跨进程生成认领与重启恢复、完整读取、草稿保存和取消/超时。AI 使用模拟模型响应，不产生真实模型费用。推送任意 Git tag 时，`Release checks` 调用 `MCP checks`，在 Windows 和 Linux 上执行 MCP 专属检查，并将结果纳入发布门禁；共用测试、类型检查、构建和浏览器检查由发布流程承担。手动触发 `MCP checks` 时仍独立执行完整检查。
 
 `check:mcp:codex` 使用隔离配置和临时数据库启动实际 Codex app-server，验证工具权限、输出契约、业务工作流、重连及备份恢复。运行方式见 [Host 兼容性](MCP-COMPATIBILITY.md)。
 

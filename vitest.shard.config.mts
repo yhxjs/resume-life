@@ -8,7 +8,7 @@ export default defineConfig({
   ...base,
   test: {
     ...base.test,
-    // Windows already runs four shards on separate machines. Within each shard,
+    // Windows runs independent groups on separate machines. Within each group,
     // serialize files so large SQLite fixtures do not starve PDF/OCR subprocesses.
     maxWorkers: process.platform === "win32" ? 1 : base.test?.maxWorkers,
     coverage: {

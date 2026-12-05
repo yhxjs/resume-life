@@ -1,15 +1,51 @@
 name: MCP checks
 on:
-  push:
-    tags:
-      - '**'
+  workflow_call:
+    inputs:
+      reuse_release_checks:
+        description: Reuse the caller's Linux and Windows unit, type, build and browser checks.
+        type: boolean
+        default: false
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: mcp-${{ github.ref }}
+  group: mcp-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # CLI 集成文件本身需要数分钟，与其余单测、真实 Host 和构建检查分别并行。
+  unit:
+    if: ${{ !inputs.reuse_release_checks }}
+    name: MCP unit tests (${{ matrix.os }}, ${{ matrix.suite.id }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        suite:
+          - id: cli
+            args: src/mcp/workflow-cli.integration.test.ts
+          - id: other
+            args: src/mcp --exclude=src/mcp/workflow-cli.integration.test.ts
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - run: npm run setup:ocr
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: npx playwright install chromium
+      - run: npm test -- ${{ matrix.suite.args }}
+
   mcp:
     strategy:
       fail-fast: false
@@ -26,8 +62,10 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix scripts/mcp-host-dependencies --ignore-scripts --no-audit --no-fund
       - run: npm run setup:ocr
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:mcp
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: npx playwright install chromium
       - run: npm run check:mcp:contract
       - run: npm run check:mcp:hosts -- --report .test-artifacts/mcp-hosts/ci-report.json
       - name: Upload real Host compatibility evidence
@@ -37,7 +75,9 @@ jobs:
           name: mcp-hosts-${{ matrix.os }}-${{ github.sha }}
           path: .test-artifacts/mcp-hosts/ci-report.json
           if-no-files-found: warn
-      - run: >-
+      # 发布流程已覆盖这些文件；独立运行时仍保留完整的跨域集成检查。
+      - if: ${{ !inputs.reuse_release_checks }}
+        run: >-
           npx vitest run src/lib/__tests__/database-schema.test.ts
           src/lib/__tests__/backup-fixture-versions.integration.test.ts
           src/lib/__tests__/mcp-cache-retention.integration.test.ts
@@ -65,6 +105,9 @@ jobs:
           src/components/settings/__tests__/mcp-job-manager.test.tsx
           src/app/api/settings/mcp/manage/route.test.ts
       - run: npm run example:mcp
-      - run: npm run typecheck
-      - run: npm run build
-      - run: npm run test:e2e -- tests/e2e/mcp-job-manager.spec.ts
+      - if: ${{ !inputs.reuse_release_checks }}
+        run: npm run typecheck
+      - if: ${{ !inputs.reuse_release_checks }}
+        run: npm run build
+      - if: ${{ !inputs.reuse_release_checks }}
+        run: npm run test:e2e -- tests/e2e/mcp-job-manager.spec.ts
