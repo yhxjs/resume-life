@@ -88,7 +88,7 @@ jobs:
           retention-days: 7
 
   # Windows 片内串行，分配六片；Linux 片内双 worker，分配两片。
-  # CLI 集成独占一组；较空闲的评测组同时承担工作流守卫和面试 ID 边界测试。
+  # CLI 集成独占一组；评测组同时承担面试 ID 边界测试。
   # 总任务数及两个系统的覆盖范围保持不变。
   unit:
     name: Unit tests (${{ matrix.os }}, ${{ matrix.partition }})
@@ -100,40 +100,40 @@ jobs:
         include:
           - os: windows-latest
             partition: shard-1
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=1/6
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=1/6
           - os: windows-latest
             partition: shard-2
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=2/6
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=2/6
           - os: windows-latest
             partition: shard-3
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=3/6
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=3/6
           - os: windows-latest
             partition: shard-4
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=4/6
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=4/6
           - os: windows-latest
             partition: shard-5
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=5/6
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=5/6
           - os: windows-latest
             partition: shard-6
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=6/6
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=6/6
           - os: windows-latest
             partition: cli
             args: src/mcp/workflow-cli.integration.test.ts
           - os: windows-latest
             partition: eval
-            args: src/lib/__tests__/prompt-eval- src/mcp/workflow-guard.integration.test.ts src/lib/__tests__/interview-id-boundaries.integration.test.ts
+            args: src/lib/__tests__/prompt-eval- src/lib/__tests__/interview-id-boundaries.integration.test.ts
           - os: ubuntu-latest
             partition: shard-1
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=1/2
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=1/2
           - os: ubuntu-latest
             partition: shard-2
-            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/mcp/workflow-guard.integration.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=2/2
+            args: --exclude=src/mcp/workflow-cli.integration.test.ts --exclude=src/lib/__tests__/prompt-eval-*.test.ts --exclude=src/lib/__tests__/interview-id-boundaries.integration.test.ts --shard=2/2
           - os: ubuntu-latest
             partition: cli
             args: src/mcp/workflow-cli.integration.test.ts
           - os: ubuntu-latest
             partition: eval
-            args: src/lib/__tests__/prompt-eval- src/mcp/workflow-guard.integration.test.ts src/lib/__tests__/interview-id-boundaries.integration.test.ts
+            args: src/lib/__tests__/prompt-eval- src/lib/__tests__/interview-id-boundaries.integration.test.ts
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
