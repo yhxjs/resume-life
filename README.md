@@ -190,7 +190,7 @@ npm run check:page-coverage
 
 `npm ci` 会安装 picomatch 安全补丁。`npm run audit:dependencies` 核对补丁与审计政策，并保存原始生产和完整依赖报告。例外的范围、到期日和阻断条件见[安全政策](SECURITY.md)。
 
-推送 Git 标签会触发 [Release checks](https://github.com/yhxjs/resume-life/actions/workflows/check.yml)，并由它调用 [MCP checks](https://github.com/yhxjs/resume-life/actions/workflows/mcp.yml)。Linux 和 Windows 的共用测试、类型检查、构建和浏览器检查各由发布流程承担，MCP 专属检查通过后才允许发布门禁成功。MCP 工作流也支持独立手动运行，此时执行完整检查；结果以对应运行记录为准。
+推送 Git 标签会触发 [Release checks](https://github.com/yhxjs/resume-life/actions/workflows/check.yml)，并由它调用 [MCP checks](https://github.com/yhxjs/resume-life/actions/workflows/mcp.yml)。Linux 和 Windows 的共用测试、类型检查、构建和浏览器检查各由发布流程承担，MCP 专属检查通过后才允许发布门禁成功。MCP 工作流也支持独立手动运行，此时执行完整检查；结果以对应运行记录为准。 Release checks 也支持手动触发完整检查；制品证明仅在标签推送通过检查后生成。
 
 ## 文档
 
